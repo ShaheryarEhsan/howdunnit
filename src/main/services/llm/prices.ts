@@ -27,10 +27,11 @@ const PRICES: Record<string, Price> = {
   'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWrite1h: 8 },
   // OpenAI. Above 272K input tokens the input price doubles; the largest prompt a role sends (the one a writer of the notes gets, about 60,000 tokens of
   // code plus what it reads) is far below that, so the tier is not implemented. Cache writes (30 minutes) are billed for the gpt-6.x models listed.
+  // Twelve-hour cache writes are listed too and are not modelled: the app does not request a cache lifetime.
   'gpt-6.2-sol': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   'gpt-6.1-terra': { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 },
   'gpt-6-luna': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
-  'gpt-6.1-sol': { input: 2, output: 10, cacheRead: 0.1 },
+  'gpt-6.1-sol': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   // Gemini. The output price includes thinking tokens. gemini-4-argon is the standard price from 2026-12-01 (introductory $2 / $10 until 2026-11-30).
   'gemini-4-hydrogen': { input: 1.5, output: 7.5, cacheRead: 0.075 },
   'gemini-3.5-flash-lite': { input: 0.3, output: 2.5, cacheRead: 0.03 },
@@ -47,8 +48,8 @@ export function estimateCost(
   /** The lifetime of the request's cache: '1h' bills writes at the one-hour rate, absent at the five-minute rate. */
   cacheTtl?: '1h',
 ): number | null {
+  if (!Object.hasOwn(PRICES, model)) return null;
   const p = PRICES[model];
-  if (!p) return null;
   const read = p.cacheRead !== undefined ? cacheReadTokens : 0;
   const writePrice = cacheTtl === '1h' ? (p.cacheWrite1h ?? p.cacheWrite) : p.cacheWrite;
   const write = writePrice !== undefined ? cacheWriteTokens : 0;
