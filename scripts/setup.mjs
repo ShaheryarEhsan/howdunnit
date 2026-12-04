@@ -32,8 +32,13 @@ export const NODE_FLOOR = /^>=(\d+)\.(\d+)\.(\d+)/
   .slice(1)
   .map(Number);
 
+function requirePackArch(arch) {
+  if (arch !== 'x64' && arch !== 'arm64') throw new Error(`setup packs x64 or arm64; got ${arch}.`);
+}
+
 /** Where electron-builder writes the installer: the `build` config of package.json says the folder and the file name. */
 export function installerPath(version, build, arch) {
+  requirePackArch(arch);
   if (!build?.artifactName)
     throw new Error('package.json build.artifactName is missing, so setup cannot tell which installer was packed.');
   // electron-builder's own default output folder, used when the config names none.
@@ -46,6 +51,7 @@ export function installerPath(version, build, arch) {
 
 /** The commands, in order: build, pack the installer for `arch`, run it silently (per user, no admin prompt). */
 export function setupSteps(version, build, arch) {
+  requirePackArch(arch);
   return [
     { label: 'Building the app', command: 'npm', args: ['run', 'build'], shell: true },
     {
