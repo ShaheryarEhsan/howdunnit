@@ -47,11 +47,14 @@ jobs:
       - run: npm run test:e2e
         env:
           HOWDUNNIT_REQUIRE_KEYSTORE: '1'
-      # Packs the installer as npm run setup does on a user's PC, to prove it still packs. It is not attached to the release:
+      # Packs the x64 installer as npm run setup does on an x64 PC, to prove it still packs. It is not attached to the release:
       # users build and install from source, so there is no downloaded exe for SmartScreen to warn about.
-      - run: npx electron-builder --win nsis --publish never
+      - run: npx electron-builder --win nsis --x64 --publish never
       # The package holds the model, the licence and the ONNX runtime, and none of the files it must not ship.
       - run: node scripts/check-package.mjs
+      # Packs the arm64 installer in its own call and checks that tree. Runtime behaviour on ARM stays unverified.
+      - run: npx electron-builder --win nsis --arm64 --publish never
+      - run: node scripts/check-package.mjs --arch=arm64 release/win-arm64-unpacked
       # A draft release: the title and the notes are that version's section of CHANGELOG.md (the step fails when there is none),
       # and only a version with a "-" in it (an alpha, say) is marked a pre-release.
       - shell: pwsh

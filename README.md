@@ -9,7 +9,7 @@
   <a href="https://github.com/TehreemFarooqi/howdunnit/actions/workflows/ci.yml"><img alt="CI on main" src="https://github.com/TehreemFarooqi/howdunnit/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/TehreemFarooqi/howdunnit/releases"><img alt="GitHub releases" src="https://img.shields.io/badge/GitHub-releases-C6DE3E?style=flat-square&amp;labelColor=1C1E20"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-C6DE3E?style=flat-square&amp;labelColor=1C1E20"></a>
-  <img alt="Windows 10 and 11, x64" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-9AA0A6?style=flat-square&amp;labelColor=1C1E20">
+  <img alt="Windows 10 and 11. A native arm64 installer can be packed. Loopback audio, the meeting bar and Prepare are unverified on arm64 hardware." src="https://img.shields.io/badge/Windows-10%20%7C%2011%20%C2%B7%20arm64%20pack%20unverified-9AA0A6?style=flat-square&amp;labelColor=1C1E20">
 </p>
 
 <p align="center">
@@ -47,7 +47,7 @@ Type a question about how a feature works or why a decision was made. Get an ans
 
 ## Install on Windows
 
-**0.1.1** installs from source on Windows 10 or 11 (x64). You’ll need [Git](https://git-scm.com/downloads) and [Node.js 24](https://nodejs.org/dist/latest-v24.x/), version 24.22.1 or later. Node 25 and newer are refused, because Electron 45 runs on Node 24.
+**0.1.1** installs from source on Windows 10 or 11. A native arm64 installer can be packed. Loopback audio capture, the meeting bar and Prepare have not been verified on real arm64 hardware. You’ll need [Git](https://git-scm.com/downloads) and [Node.js 24](https://nodejs.org/dist/latest-v24.x/), version 24.22.1 or later. Node 25 and newer are refused, because Electron 45 runs on Node 24.
 
 In PowerShell, run these one at a time, and stop if one fails:
 
@@ -92,7 +92,10 @@ Changing your answer provider also changes where existing projects send data. Ch
 - Answers can be wrong or incomplete. Check the cited sources before relying on important details.
 - Project notes reflect the last preparation. After editing the repo, select **Catch up on changes**.
 - Git history includes commit messages and changed file names, not diffs. Information found only in a README or runbook can be missed.
-- The app currently supports Windows 10 and 11 (x64). See the [roadmap](docs/roadmap.md) for planned features.
+- Windows 10 and 11. A native arm64 installer can be packed. Loopback audio capture, the meeting bar and Prepare have not been verified on real arm64 hardware. See the [roadmap](docs/roadmap.md) for planned features.
+- Loopback capture uses Chromium `getDisplayMedia` and `getUserMedia` (`src/renderer/common/audio-capture.ts`, `src/renderer/overlay/audio/meeting-capture.ts`). There is no native WASAPI module. It is untested on ARM.
+- Meeting-bar source switches are `src/main/services/meeting/meeting-audio.ts`. Hide-from-share is `src/main/windows/overlay.ts`. The level meter is `src/renderer/overlay/audio/meeting-capture.ts`. `src/renderer/common/meeting-bar.ts` is the opacity and text-size control. Show, hide-from-share, meters and source switches are untested on ARM.
+- Prepare uses `onnxruntime-node` 1.30.0, which ships win32-arm64 CPU prebuilds. Load, inference and Prepare time have not been measured on ARM.
 
 ## How it works
 
