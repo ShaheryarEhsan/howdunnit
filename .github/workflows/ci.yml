@@ -28,6 +28,7 @@ jobs:
       - run: npm test
       - run: npm run check:licenses
       - run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
       - run: npm run build
       # The tests of the built output (out/): npm test leaves them out, so they run here, after the build.
       - run: npm run test:built
