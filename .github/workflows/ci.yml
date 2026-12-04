@@ -35,6 +35,9 @@ jobs:
       - run: npm run test:e2e
         env:
           HOWDUNNIT_REQUIRE_KEYSTORE: '1'
+      # Packs the arm64 installer on this x64 runner and checks that tree. Runtime behaviour on ARM stays unverified.
+      - run: npx electron-builder --win nsis --arm64 --publish never
+      - run: node scripts/check-package.mjs --arch=arm64 release/win-arm64-unpacked
 
   secrets:
     runs-on: ubuntu-latest

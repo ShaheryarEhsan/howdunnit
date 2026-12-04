@@ -4,7 +4,7 @@ Thanks for helping. Check [open issues](https://github.com/TehreemFarooqi/howdun
 
 ## Set up
 
-Use Windows 10 or 11 on x64, Git and Node 24. CI uses the exact version in `.nvmrc` (24.22.1, the Node inside Electron 45); any Node 24 from 24.22.1 works locally, and `npm ci` refuses an older Node or Node 25 and newer. In PowerShell:
+Use Windows 10 or 11, Git and Node 24. A native arm64 installer can be packed. Loopback audio capture, the meeting bar and Prepare have not been verified on real arm64 hardware. CI uses the exact version in `.nvmrc` (24.22.1, the Node inside Electron 45); any Node 24 from 24.22.1 works locally, and `npm ci` refuses an older Node or Node 25 and newer. In PowerShell:
 
 ```powershell
 git clone https://github.com/TehreemFarooqi/howdunnit
