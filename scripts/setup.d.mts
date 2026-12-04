@@ -12,6 +12,6 @@ export interface BuilderConfig {
 }
 export const NODE_FLOOR: readonly [number, number, number];
 export function hostProblem(platform: string, nodeVersion: string, arch: string): string | null;
-export function installerPath(version: string, build: BuilderConfig): string;
-export function setupSteps(version: string, build: BuilderConfig): SetupStep[];
+export function installerPath(version: string, build: BuilderConfig, arch: string): string;
+export function setupSteps(version: string, build: BuilderConfig, arch: string): SetupStep[];
 export function startMenuShortcut(appData: string): string;

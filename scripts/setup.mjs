@@ -13,8 +13,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 /** Why this PC cannot run the setup, or null when it can. */
 export function hostProblem(platform, nodeVersion, arch) {
   if (platform !== 'win32') return 'howdunnit runs on Windows 10 and 11 only.';
-  // The installer is packed for x64 only (the supported platform), whatever this PC's own architecture is.
-  if (arch !== 'x64') return `howdunnit is built for 64-bit Intel and AMD PCs (x64); this PC reports ${arch}.`;
+  // The installer is packed for this PC: x64 or arm64. ia32 and every other architecture are refused.
+  if (arch !== 'x64' && arch !== 'arm64')
+    return `howdunnit is built for 64-bit Windows (x64 and arm64); this PC reports ${arch}.`;
   // The app runs on the Node inside Electron 45, which is Node 24, so the build uses the same major. Development and CI
   // pin the exact version in .nvmrc; a user building from source needs that version or a later 24, the range package.json
   // `engines` names.
@@ -32,25 +33,28 @@ export const NODE_FLOOR = /^>=(\d+)\.(\d+)\.(\d+)/
   .map(Number);
 
 /** Where electron-builder writes the installer: the `build` config of package.json says the folder and the file name. */
-export function installerPath(version, build) {
+export function installerPath(version, build, arch) {
   if (!build?.artifactName)
     throw new Error('package.json build.artifactName is missing, so setup cannot tell which installer was packed.');
   // electron-builder's own default output folder, used when the config names none.
   const output = build.directories?.output ?? 'dist';
-  return join(output, build.artifactName.replaceAll('${version}', version).replaceAll('${ext}', 'exe'));
+  return join(
+    output,
+    build.artifactName.replaceAll('${version}', version).replaceAll('${arch}', arch).replaceAll('${ext}', 'exe'),
+  );
 }
 
-/** The commands, in order: build, pack the installer, run it silently (per user, no admin prompt). */
-export function setupSteps(version, build) {
+/** The commands, in order: build, pack the installer for `arch`, run it silently (per user, no admin prompt). */
+export function setupSteps(version, build, arch) {
   return [
     { label: 'Building the app', command: 'npm', args: ['run', 'build'], shell: true },
     {
       label: 'Packing the installer',
       command: 'npx',
-      args: ['electron-builder', '--win', 'nsis', '--x64', '--publish', 'never'],
+      args: ['electron-builder', '--win', 'nsis', `--${arch}`, '--publish', 'never'],
       shell: true,
     },
-    { label: 'Installing for your user', command: installerPath(version, build), args: ['/S'], shell: false },
+    { label: 'Installing for your user', command: installerPath(version, build, arch), args: ['/S'], shell: false },
   ];
 }
 
@@ -66,7 +70,7 @@ function main() {
     process.exit(1);
   }
   const { version, build } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const steps = setupSteps(version, build);
+  const steps = setupSteps(version, build, process.arch);
   steps.forEach((step, i) => {
     console.log(`\n[${i + 1}/${steps.length}] ${step.label}...`);
     const r = spawnSync(step.command, step.args, { cwd: root, stdio: 'inherit', shell: step.shell });
