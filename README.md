@@ -95,7 +95,16 @@ Changing your answer provider also changes where existing projects send data. Ch
 - Windows 10 and 11. A native arm64 installer can be packed. Loopback audio capture, the meeting bar and Prepare have not been verified on real arm64 hardware. See the [roadmap](docs/roadmap.md) for planned features.
 - Loopback capture uses Chromium `getDisplayMedia` and `getUserMedia` (`src/renderer/common/audio-capture.ts`, `src/renderer/overlay/audio/meeting-capture.ts`). There is no native WASAPI module. It is untested on ARM.
 - Meeting-bar source switches are `src/main/services/meeting/meeting-audio.ts`. Hide-from-share is `src/main/windows/overlay.ts`. The level meter is `src/renderer/overlay/audio/meeting-capture.ts`. `src/renderer/common/meeting-bar.ts` is the opacity and text-size control. Show, hide-from-share, meters and source switches are untested on ARM.
-- Prepare uses `onnxruntime-node` 1.30.0, which ships win32-arm64 CPU prebuilds. Load, inference and Prepare time have not been measured on ARM.
+- Prepare uses the [onnxruntime-node 1.30.0 win32 prebuilds](https://unpkg.com/browse/onnxruntime-node@1.30.0/bin/napi-v6/win32/), which include the win32-arm64 CPU binaries. Load, inference and Prepare time have not been measured on ARM.
+
+To check on Windows on ARM hardware:
+
+- Install from this README.
+- Open the sample project.
+- Run **Prepare** and note how long it takes.
+- Ask one typed question.
+- Run **Test audio** for the microphone and for loopback.
+- Smoke-test the meeting bar: show it, collapse it, switch sources, and hide it from screen share if that is practical.
 
 ## How it works
 
