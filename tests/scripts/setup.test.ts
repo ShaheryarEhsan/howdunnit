@@ -17,7 +17,7 @@ describe('npm run setup', () => {
   it('allows an arm64 Windows PC and refuses any other architecture, naming the one it found', () => {
     expect(hostProblem('win32', '24.22.1', 'arm64')).toBeNull();
     expect(hostProblem('win32', '24.22.1', 'ia32')).toMatch(/ia32/);
-    expect(hostProblem('win32', '24.22.1', 'arm')).toMatch(/arm/);
+    expect(hostProblem('win32', '24.22.1', 'arm')).toMatch(/reports arm\./);
     expect(hostProblem('win32', '24.22.1', undefined as unknown as string)).not.toBeNull();
   });
 
