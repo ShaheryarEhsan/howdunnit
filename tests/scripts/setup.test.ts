@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { hostProblem, setupSteps, startMenuShortcut } from '../../scripts/setup.mjs';
+import { hostProblem, installerPath, setupSteps, startMenuShortcut } from '../../scripts/setup.mjs';
 import pkg from '../../package.json';
 
 describe('npm run setup', () => {
@@ -17,7 +17,13 @@ describe('npm run setup', () => {
   it('allows an arm64 Windows PC and refuses any other architecture, naming the one it found', () => {
     expect(hostProblem('win32', '24.22.1', 'arm64')).toBeNull();
     expect(hostProblem('win32', '24.22.1', 'ia32')).toMatch(/ia32/);
+    expect(hostProblem('win32', '24.22.1', 'arm')).toMatch(/arm/);
     expect(hostProblem('win32', '24.22.1', undefined as unknown as string)).not.toBeNull();
+  });
+
+  it('refuses to pack an arch other than x64 or arm64', () => {
+    expect(() => setupSteps('1.2.3', pkg.build, 'ia32')).toThrow(/ia32/);
+    expect(() => installerPath('1.2.3', pkg.build, undefined as unknown as string)).toThrow(/x64 or arm64/);
   });
 
   it('builds, packs the x64 installer, then runs that installer silently, in that order', () => {

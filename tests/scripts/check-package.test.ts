@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkPackage } from '../../scripts/check-package.mjs';
+import { checkPackage, readArchOption } from '../../scripts/check-package.mjs';
 import { tempDir } from '../helpers/temp';
 
 /** An unpacked app with everything in it that should be. */
@@ -47,6 +47,28 @@ function unpackedApp(arch: 'x64' | 'arm64', runtimeFiles = ['onnxruntime.dll', '
   );
   mkdirSync(runtime, { recursive: true });
   for (const f of runtimeFiles) writeFileSync(join(runtime, f), 'x');
+  mkdirSync(join(dir, 'resources', 'models', 'model'), { recursive: true });
+  writeFileSync(join(dir, 'resources', 'models', 'model', 'model.onnx'), 'x');
+  writeFileSync(join(dir, 'resources', 'LICENSE.txt'), 'MIT');
+  return dir;
+}
+
+/** An unpacked app whose own folder name does not say which Windows arch it is. */
+function customApp(arch: 'x64' | 'arm64'): string {
+  const dir = tempDir('check-package-custom-');
+  const runtime = join(
+    dir,
+    'resources',
+    'app.asar.unpacked',
+    'node_modules',
+    'onnxruntime-node',
+    'bin',
+    'napi-v6',
+    'win32',
+    arch,
+  );
+  mkdirSync(runtime, { recursive: true });
+  for (const f of ['onnxruntime.dll', 'onnxruntime_binding.node']) writeFileSync(join(runtime, f), 'x');
   mkdirSync(join(dir, 'resources', 'models', 'model'), { recursive: true });
   writeFileSync(join(dir, 'resources', 'models', 'model', 'model.onnx'), 'x');
   writeFileSync(join(dir, 'resources', 'LICENSE.txt'), 'MIT');
@@ -151,5 +173,39 @@ describe('checkPackage', () => {
     mkdirSync(other, { recursive: true });
     writeFileSync(join(other, 'onnxruntime.dll'), 'x');
     expect(checkPackage(dir).join('\n')).toMatch(/win32\/arm64/);
+  });
+
+  it('accepts an arm64 tree in a folder of any name when --arch=arm64 is passed', () => {
+    expect(checkPackage(customApp('arm64'), 'arm64')).toEqual([]);
+  });
+
+  it('infers arm64 from the only win32 folder when the directory name does not say', () => {
+    expect(checkPackage(customApp('arm64'))).toEqual([]);
+  });
+
+  it('asks for --arch when a folder of any name holds both Windows runtimes', () => {
+    const dir = customApp('arm64');
+    const other = join(
+      dir,
+      'resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'win32',
+      'x64',
+    );
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, 'onnxruntime.dll'), 'x');
+    expect(checkPackage(dir).join('\n')).toMatch(/--arch/);
+  });
+
+  it('reads --arch=x64 and --arch=arm64 and refuses any other value', () => {
+    expect(readArchOption(['release/win-unpacked', '--arch=arm64'])).toBe('arm64');
+    expect(readArchOption(['--arch=x64'])).toBe('x64');
+    expect(readArchOption(['release/win-unpacked'])).toBeUndefined();
+    expect(() => readArchOption(['--arch=ia32'])).toThrow(/ia32/);
+    expect(() => checkPackage(customApp('x64'), 'ppc64')).toThrow(/ppc64/);
   });
 });
