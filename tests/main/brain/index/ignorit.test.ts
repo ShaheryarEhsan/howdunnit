@@ -285,6 +285,13 @@ describe('readIgnorit', () => {
     expect(await readIgnorit(root)).toEqual(['a']);
   });
 
+  it('rejects when the project root is a file, with ENOTDIR', async () => {
+    const root = rootDir();
+    const file = join(root, 'not-a-folder');
+    writeFileSync(file, 'x');
+    await expect(readIgnorit(file)).rejects.toMatchObject({ code: 'ENOTDIR' });
+  });
+
   it('rejects a directory, a file past 64 KiB and text that is not UTF-8, with no line number', async () => {
     const asDir = rootDir();
     mkdirSync(join(asDir, '.ignorit'));
@@ -317,41 +324,43 @@ describe('readIgnorit', () => {
     await expect(readIgnorit(root)).rejects.toMatchObject({ reason: 'negation', line: 1 });
   });
 
-  it('follows a symlink whose target is a file inside the project', async () => {
+  it('follows a symlink whose target is a file inside the project', async (ctx) => {
     const root = rootDir();
     writeRel(root, 'rules.txt', 'src/drop.ts\n');
-    if (!linkTo(join(root, 'rules.txt'), join(root, '.ignorit'))) return;
+    if (!linkTo(join(root, 'rules.txt'), join(root, '.ignorit')))
+      return ctx.skip('this OS refused to create a file symlink');
     expect(await readIgnorit(root)).toEqual(['src/drop.ts']);
   });
 
-  it('follows a relative symlink to a file inside the project', async () => {
+  it('follows a relative symlink to a file inside the project', async (ctx) => {
     const root = rootDir();
     writeRel(root, 'rules.txt', 'private\n');
-    if (!linkTo('rules.txt', join(root, '.ignorit'))) return;
+    if (!linkTo('rules.txt', join(root, '.ignorit'))) return ctx.skip('this OS refused to create a file symlink');
     expect(await readIgnorit(root)).toEqual(['private']);
   });
 
-  it('rejects a symlink that leaves the project and a symlink that does not resolve', async () => {
+  it('rejects a symlink that leaves the project and a symlink that does not resolve', async (ctx) => {
     const root = rootDir();
     const outside = tempDir('ignorit-out-');
     writeFileSync(join(outside, 'rules'), 'src/drop.ts\n');
-    if (linkTo(join(outside, 'rules'), join(root, '.ignorit'))) {
-      const err = await readIgnorit(root).then(
-        () => null,
-        (e: unknown) => e,
-      );
-      expect(err).toMatchObject({ reason: 'outside', line: undefined });
-      expect(err).toBeInstanceOf(IgnoritError);
-      expect((err as IgnoritError).message).not.toContain(outside);
-      expect((err as IgnoritError).message).not.toContain('src/drop.ts');
-    }
+    if (!linkTo(join(outside, 'rules'), join(root, '.ignorit')))
+      return ctx.skip('this OS refused to create a file symlink');
+    const err = await readIgnorit(root).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toMatchObject({ reason: 'outside', line: undefined });
+    expect(err).toBeInstanceOf(IgnoritError);
+    expect((err as IgnoritError).message).not.toContain(outside);
+    expect((err as IgnoritError).message).not.toContain('src/drop.ts');
 
     const broken = rootDir();
-    if (!linkTo(join(broken, 'missing-rules'), join(broken, '.ignorit'))) return;
+    if (!linkTo(join(broken, 'missing-rules'), join(broken, '.ignorit')))
+      return ctx.skip('this OS refused to create a file symlink');
     await expect(readIgnorit(broken)).rejects.toMatchObject({ reason: 'unreadable' });
   });
 
-  it('rejects a file the account cannot read, where the operating system enforces that', async () => {
+  it('rejects a file the account cannot read, where the operating system enforces that', async (ctx) => {
     const root = rootDir();
     const abs = join(root, '.ignorit');
     writeFileSync(abs, 'src/drop.ts\n');
@@ -363,7 +372,7 @@ describe('readIgnorit', () => {
       blocked = true;
     }
     try {
-      if (!blocked) return;
+      if (!blocked) return ctx.skip('this OS still reads a mode 0 file');
       await expect(readIgnorit(root)).rejects.toMatchObject({ code: 'EACCES' });
     } finally {
       chmodSync(abs, 0o644);

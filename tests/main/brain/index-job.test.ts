@@ -1,5 +1,5 @@
 import { tempDir } from '../../helpers/temp';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Coverage } from '../../../src/main/brain/types';
@@ -261,6 +261,36 @@ describe('.ignorit through the index job', () => {
     expect(JSON.stringify(posted)).not.toContain(fx.project);
     expect(storedRows(db, fx.project)).toEqual(before);
     expect(storedRows(db, fx.project).files).not.toContain('src/fresh.ts');
+  });
+
+  it('posts Indexing failed (EACCES) when .ignorit cannot be read', async (ctx) => {
+    const fx = createFixtureProject(tempDir('job-eacces-'));
+    const abs = join(fx.project, '.ignorit');
+    writeFileSync(abs, 'private\n');
+    chmodSync(abs, 0);
+    let blocked = false;
+    try {
+      readFileSync(abs);
+    } catch {
+      blocked = true;
+    }
+    try {
+      if (!blocked) return ctx.skip('this OS still reads a mode 0 file');
+      const posted = await job(fx.project, join(fx.base, 'i.db'), fx.claudeDir);
+      expect(posted).toEqual([{ type: 'error', message: 'Indexing failed (EACCES)' }]);
+      expect(JSON.stringify(posted)).not.toContain(fx.project);
+    } finally {
+      chmodSync(abs, 0o644);
+    }
+  });
+
+  it('posts Indexing failed (ENOTDIR) when the project root is a file', async () => {
+    const fx = createFixtureProject(tempDir('job-enotdir-'));
+    const file = join(fx.base, 'not-a-folder');
+    writeFileSync(file, 'x');
+    const posted = await job(file, join(fx.base, 'i.db'), fx.claudeDir);
+    expect(posted).toEqual([{ type: 'error', message: 'Indexing failed (ENOTDIR)' }]);
+    expect(JSON.stringify(posted)).not.toContain(file);
   });
 
   it('does not index the project when the only .ignorit is a directory', async () => {
