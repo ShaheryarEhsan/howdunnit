@@ -11,9 +11,11 @@ import { Store } from './index/store';
 import { syncProject } from './sync-project';
 
 const USAGE = `Usage:
-  npm run brain -- index <projectDir> [--db <file>] [--claude-dir <dir>] [--previous <oldPath>]... [--exclude <glob>]... [--drop-deleted-history]
+  npm run brain -- index <projectDir> [--db <file>] [--claude-dir <dir>] [--no-claude-history] [--previous <oldPath>]... [--exclude <glob>]... [--drop-deleted-history]
   npm run brain -- search <projectDir> "<question>" [--db <file>] [-k <n>]
   npm run brain -- vectors <projectDir> [--db <file>]
+
+--no-claude-history leaves Claude Code sessions out of this index. It cannot be combined with --claude-dir.
 
 vectors embeds every section of the project notes that have no vector yet, with the model in
 resources/models/${EMBED_MODEL_DIR} under the current directory; run it from the repository root.
@@ -30,6 +32,7 @@ async function main(argv: string[]): Promise<number> {
       previous: { type: 'string', multiple: true },
       exclude: { type: 'string', multiple: true },
       'drop-deleted-history': { type: 'boolean' },
+      'no-claude-history': { type: 'boolean' },
       k: { type: 'string', short: 'k' },
     },
   });
@@ -40,6 +43,10 @@ async function main(argv: string[]): Promise<number> {
   }
   const { dir, dbPath } = resolveTarget(given, values.db);
   if (cmd === 'index') {
+    if (values['no-claude-history'] && values['claude-dir'] !== undefined) {
+      console.error(USAGE);
+      return 2;
+    }
     const coverage = await syncProject({
       projectDir: dir,
       dbPath,
@@ -47,6 +54,7 @@ async function main(argv: string[]): Promise<number> {
       previousLocations: values.previous,
       excludeGlobs: values.exclude,
       keepDeletedHistory: !values['drop-deleted-history'],
+      includeClaudeHistory: values['no-claude-history'] ? false : undefined,
     });
     console.log(formatCoverage(coverage));
     const st = new Store(dbPath);

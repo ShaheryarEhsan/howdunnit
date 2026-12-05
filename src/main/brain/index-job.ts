@@ -11,6 +11,8 @@ export interface IndexJobInput {
   projectDir: string;
   dbPath: string;
   claudeDir?: string;
+  /** When false, the sync leaves Claude Code history out of the index. Defaults to reading it. */
+  includeClaudeHistory?: boolean;
   /** How git is run; the real git when absent. Set by in-process callers only: a worker's data cannot carry a function. */
   git?: GitRunner;
 }

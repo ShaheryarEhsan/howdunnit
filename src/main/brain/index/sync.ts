@@ -39,6 +39,11 @@ export interface SyncOptions {
   excludeSessions?: string[];
   /** Keep snippets from sessions Claude Code has deleted (default true). */
   keepDeletedHistory?: boolean;
+  /**
+   * When false, stored Claude Code sessions, their documents and exchanges, and memory notes are removed, and the
+   * Claude folder is not opened. Defaults to reading history.
+   */
+  includeClaudeHistory?: boolean;
   /** Called as the sync moves through its phases, and per file while reading code. */
   progress?: (p: SyncProgress) => void;
   /** Runs after history and memory are read and before coverage is written. The index layer does not know what it does. */
@@ -100,7 +105,7 @@ const isRepo = (dir: string): boolean => existsSync(join(dir, '.git'));
 const unchanged = (row: { size: number; mtimeMs: number } | undefined, size: number, mtimeMs: number): boolean =>
   !!row && row.size === size && row.mtimeMs === Math.trunc(mtimeMs);
 
-/** Bring one project's index up to date and report its coverage. Reads the project and ~/.claude; writes only the index file. */
+/** Bring one project's index up to date and report its coverage. Reads the project and, unless history is left out, ~/.claude; writes only the index file. */
 export async function syncIndex(o: SyncOptions): Promise<Coverage> {
   const started = Date.now();
   const projectDir = resolve(o.projectDir);
@@ -168,47 +173,60 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
     }
 
     // An unreadable history folder leaves the index's history as it was, instead of reading as "all deleted".
+    // Leaving history out is a separate path: stored sessions are removed and the Claude folder is not opened.
+    // An empty sources list does not do this. It keeps every stored session, because the removal loop has no source to ask.
     o.progress?.({ phase: 'history' });
-    const sources = o.sources ?? [new ClaudeCodeSource(o.claudeDir)];
-    const problems = await Promise.all(sources.map((x) => x.readProblem()));
-    const historyProblem = problems.find((p) => p);
-    const readable = sources.filter((_, i) => !problems[i]);
-    // Stored sessions of a source or folder that could not be read are held as they are, but still obey the user's exclusions and today's rules.
-    const unreadable = await syncSessions(
-      store,
-      readable,
-      sources,
-      { all: roots, live, retired },
-      o,
-      reclassify,
-      sharedTemp,
-    );
+    let historyProblem: string | undefined;
+    let unreadable: string[] = [];
+    let readable: readonly HistorySource[] = [];
+    if (o.includeClaudeHistory === false) clearStoredHistory(store);
+    else {
+      const sources = o.sources ?? [new ClaudeCodeSource(o.claudeDir)];
+      const problems = await Promise.all(sources.map((x) => x.readProblem()));
+      historyProblem = problems.find((p) => p);
+      readable = sources.filter((_, i) => !problems[i]);
+      // Stored sessions of a source or folder that could not be read are held as they are, but still obey the user's exclusions and today's rules.
+      unreadable = await syncSessions(
+        store,
+        readable,
+        sources,
+        { all: roots, live, retired },
+        o,
+        reclassify,
+        sharedTemp,
+      );
+    }
     // Held sessions are not yet under today's rules or parser, so the stamps stay as they were and the next refresh
-    // that can read them applies them.
+    // that can read them applies them. Leaving history out is a finished pass: a later run that turns it on reads again.
     const incomplete = !!historyProblem || unreadable.length > 0;
     if (!incomplete) store.meta.set('classification', signature);
     o.progress?.({ phase: 'memory' });
     const shared = sharedHistoryFolders(store, roots);
     // Memory notes are pruned to the folders read: an unreadable source leaves them all as they were, and an unreadable
     // folder leaves the notes inside it (a project's history folder holds its memory folder).
-    const memoryFiles = historyProblem
-      ? store.files.all('memory').length
-      : await syncMemory(
-          store,
-          (await Promise.all(readable.map((x) => x.memoryDirs(live))))
-            .flat()
-            .filter((d) => !shared.dirs.has(pathKey(dirname(d)))),
-          // A retired worktree's notes already indexed stay and follow their file; a new note there is not taken.
-          (await Promise.all(readable.map((x) => x.memoryDirs(retired))))
-            .flat()
-            .filter((d) => !shared.dirs.has(pathKey(dirname(d)))),
-          rebuild,
-          unreadable,
-        );
+    // With history off the notes were removed with the sessions, and their folders are not opened.
+    const memoryFiles =
+      o.includeClaudeHistory === false
+        ? 0
+        : historyProblem
+          ? store.files.all('memory').length
+          : await syncMemory(
+              store,
+              (await Promise.all(readable.map((x) => x.memoryDirs(live))))
+                .flat()
+                .filter((d) => !shared.dirs.has(pathKey(dirname(d)))),
+              // A retired worktree's notes already indexed stay and follow their file; a new note there is not taken.
+              (await Promise.all(readable.map((x) => x.memoryDirs(retired))))
+                .flat()
+                .filter((d) => !shared.dirs.has(pathKey(dirname(d)))),
+              rebuild,
+              unreadable,
+            );
 
-    // Whatever follows the history gets the same prune rule: only when git and the history folder were both read this
-    // time may a record lose its place, so an unreadable source never reads as "all deleted". A held session keeps its
-    // documents in the index, so the evidence a record cites is still found and an unreadable folder does not stop pruning.
+    // Whatever follows the history gets the same prune rule: a record may lose its place only when git was read and the
+    // history folder was not unreadable, so an unreadable source never reads as "all deleted". Leaving history out is a
+    // finished pass, so a record whose evidence is gone can be dropped. A held session keeps its documents, so the
+    // evidence a record cites is still found and an unreadable folder does not stop pruning.
     if (o.afterHistory) await o.afterHistory(store, { prune: !!commits && !historyProblem });
 
     const coverage = {
@@ -420,6 +438,19 @@ async function syncRepo(
   store.meta.set('repo-schema', String(REPO_SCHEMA));
   store.meta.set('policy', policy);
   return { files: indexed, skipped, skippedExamples, tooLarge };
+}
+
+/**
+ * Remove every stored session and memory note, with the documents and exchanges filed under them.
+ * Does not open the Claude folder: a caller that turns history off must not learn whether that folder can be read.
+ */
+function clearStoredHistory(store: Store): void {
+  for (const kind of ['session', 'memory'] as const) {
+    for (const row of store.files.all(kind)) {
+      store.docs.deleteSource(row.path);
+      store.files.deleteFile(row.path);
+    }
+  }
 }
 
 /**
