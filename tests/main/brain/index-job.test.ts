@@ -353,3 +353,43 @@ describe('.ignorit through the index job', () => {
     expect(posted.some((m) => m.type === 'done')).toBe(false);
   });
 });
+
+describe('runIndexJob history option', () => {
+  it('posts a done summary with no sessions when history is left out', async () => {
+    const { fx, input } = setup();
+    const posted: IndexJobMessage[] = [];
+    await runIndexJob({ ...input, includeClaudeHistory: false }, (m) => posted.push(m));
+    expect(posted.at(-1)).toMatchObject({
+      type: 'done',
+      summary: { sessions: 0, codeFiles: fx.codeFiles, memoryNotes: 0, historyAvailable: false },
+    });
+  });
+
+  it('posts the same summary as today when the option is absent', async () => {
+    const { fx, input } = setup();
+    const direct = coverageSummary(await syncProject(input));
+    const posted: IndexJobMessage[] = [];
+    await runIndexJob(input, (m) => posted.push(m));
+    expect(direct.sessions).toBe(fx.sessions);
+    expect(posted.at(-1)).toMatchObject({
+      type: 'done',
+      summary: {
+        sessions: direct.sessions,
+        codeFiles: direct.codeFiles,
+        commits: direct.commits,
+        memoryNotes: direct.memoryNotes,
+      },
+    });
+  });
+
+  it('still posts an indexing failure when history is left out and the project is missing', async () => {
+    const { fx } = setup();
+    const missing = join(fx.base, 'does not exist');
+    const posted: IndexJobMessage[] = [];
+    await runIndexJob(
+      { projectDir: missing, dbPath: join(fx.base, 'x.db'), git: fakeGit(), includeClaudeHistory: false },
+      (m) => posted.push(m),
+    );
+    expect(posted).toEqual([{ type: 'error', message: 'Indexing failed (ENOENT)' }]);
+  });
+});
