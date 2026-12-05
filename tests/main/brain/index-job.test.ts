@@ -175,7 +175,7 @@ describe('.ignorit through the index job', () => {
     const git = fakeGit();
     await syncProject({ projectDir: fx.project, dbPath: db, claudeDir: fx.claudeDir, git });
     const before = new Store(db);
-    let policy = '';
+    let policy: string;
     try {
       policy = before.meta.get('policy') ?? '';
       rawSql(before, "UPDATE files SET content_hash = 'sentinel' WHERE kind = 'repo'").run();

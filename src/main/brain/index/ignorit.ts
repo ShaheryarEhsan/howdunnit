@@ -7,6 +7,10 @@ import { isInside } from './paths';
  * The project's own exclusion list. It is data: patterns name files to leave out of the index, and nothing in the file is
  * followed as an instruction. A leading `!` is refused, because that character re-includes a path in `--exclude`. Only the
  * file at the project root is read. Notes that were already written are left as they are; this module does not touch them.
+ *
+ * Patterns are matched from the project root and are case-insensitive. A single star does not cross a slash, and a
+ * pattern that matches a folder also covers everything under that folder. A pattern is not tried again inside every
+ * directory. Matching at any depth is left for the maintainer to decide.
  */
 export const IGNORIT_FILE = '.ignorit';
 /** Characters, counted as Unicode code points, not bytes. */

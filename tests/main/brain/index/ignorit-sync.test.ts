@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { tempDir } from '../../../helpers/temp';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { IGNORIT_FILE, readIgnorit } from '../../../../src/main/brain/index/ignorit';
 import { encodeProjectPath } from '../../../../src/main/brain/index/paths';
@@ -38,7 +38,11 @@ function writeRel(root: string, rel: string, text: string): void {
   writeFileSync(abs, text);
 }
 
-/** Runs the index job, which is what reads `.ignorit`. A line error rejects with that message. */
+/**
+ * Calls `runIndexJob`, which is what reads `.ignorit`. A line error rejects with the job's message.
+ * The `excludeGlobs` branch targets `syncProject` only: the job does not accept CLI `--exclude` globs, and that
+ * branch is about those globs combined with the patterns read from the file.
+ */
 async function index(p: Project, excludeGlobs?: string[]) {
   if (excludeGlobs) {
     const fromFile = await readIgnorit(p.root);
@@ -77,6 +81,19 @@ function texts(db: string, q: string): string[] {
 
 function rels(db: string): string[] {
   return withStore(db, (s) => s.fileTable.fileIndexRows().map((r) => r.rel)).sort();
+}
+
+function codeChunks(db: string, root: string): Array<{ rel: string; text: string }> {
+  return withStore(db, (store) => {
+    const rows = rawSql(store, "SELECT source, text FROM docs WHERE kind = 'code'").all() as Array<{
+      source: string;
+      text: string;
+    }>;
+    return rows.map((row) => ({
+      rel: relative(root, row.source).split('\\').join('/'),
+      text: row.text,
+    }));
+  });
 }
 
 function writeNote(db: string): void {
@@ -210,10 +227,10 @@ describe('root .ignorit exclusions', () => {
     writeRel(p.root, 'src/drop.ts', 'export function DropFnMarker() { return 1; }\n');
     writeRel(p.root, 'app/keep.ts', 'export function KeepFnMarker() { return 1; }\n');
     writeRel(p.root, 'src/my file.ts', 'export function SpaceFnMarker() { return 1; }\n');
-    writeRel(p.root, 'logs/out.ts', 'export function LogsFnMarker() { return 1; }\n');
+    writeRel(p.root, 'logs/out.ts', 'export function PloverOut() { return 1; }\n');
     writeRel(p.root, 'src2/keep.ts', 'export function Src2FnMarker() { return 1; }\n');
-    writeRel(p.root, 'debug.log', 'export function RootLogMarker() { return 1; }\n');
-    writeRel(p.root, 'dir/debug.log', 'export function NestedLogMarker() { return 1; }\n');
+    writeRel(p.root, 'debug.log', 'export function PloverRoot() { return 1; }\n');
+    writeRel(p.root, 'dir/debug.log', 'export function PloverNest() { return 1; }\n');
     writeRel(p.root, '.ignorit', ['SRC/DROP.TS', 'src/my file.ts', `logs${BS}`, 'src', '*.log'].join('\n'));
     writeRel(p.root, 'sub/.ignorit', 'app/keep.ts\n');
     await index(p);
@@ -228,9 +245,12 @@ describe('root .ignorit exclusions', () => {
     expect(names).not.toContain('debug.log');
     expect(texts(p.db, 'KeepFnMarker').join()).toContain('KeepFnMarker');
     expect(texts(p.db, 'Src2FnMarker').join()).toContain('Src2FnMarker');
-    expect(texts(p.db, 'NestedLogMarker').join()).toContain('NestedLogMarker');
     expect(texts(p.db, 'DropFnMarker')).toEqual([]);
     expect(texts(p.db, 'SpaceFnMarker')).toEqual([]);
+    const chunks = codeChunks(p.db, p.root);
+    expect(chunks.some((chunk) => chunk.rel === 'logs/out.ts' || chunk.text.includes('PloverOut'))).toBe(false);
+    expect(chunks.some((chunk) => chunk.rel === 'debug.log' || chunk.text.includes('PloverRoot'))).toBe(false);
+    expect(chunks.some((chunk) => chunk.rel === 'dir/debug.log' && chunk.text.includes('PloverNest'))).toBe(true);
   });
 
   it('does not let a "!" exclude glob bring an excluded file back, and still re-includes a file .ignorit does not name', async () => {
