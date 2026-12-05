@@ -60,7 +60,7 @@ const chars = (line: string): number => [...line].length;
 
 /**
  * The patterns of a `.ignorit` body, in order, with one spelling each. Blank lines and comments (`#`) are skipped.
- * Backslashes become `/`, one leading `/` is the project root, and a trailing `/` is the same as the folder name.
+ * Backslashes become `/`. A leading `/` is absolute. A trailing `/` marks a folder.
  */
 export function parseIgnorit(text: string): string[] {
   const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
@@ -85,14 +85,13 @@ export function parseIgnorit(text: string): string[] {
 
 /** One pattern, or a line-numbered refusal. A `!` left in front would re-include the path, so it is refused here. */
 function normalizePattern(trimmed: string, line: number): string {
-  if (trimmed.startsWith('!')) throw new IgnoritError('negation', line);
   const slashed = trimmed.replace(/\\/g, '/');
-  if (slashed.startsWith('//')) throw new IgnoritError('absolute', line);
-  const rooted = slashed.startsWith('/') ? slashed.slice(1) : slashed;
-  if (rooted.startsWith('//') || /^[A-Za-z]:/.test(rooted)) throw new IgnoritError('absolute', line);
-  if (rooted.startsWith('!')) throw new IgnoritError('negation', line);
-  const folder = rooted.endsWith('/');
-  const parts = rooted.split('/');
+  // A leading slash is an absolute path, including `//`, `///`, and a slash written as a backslash.
+  if (slashed.startsWith('/')) throw new IgnoritError('absolute', line);
+  if (slashed.startsWith('!')) throw new IgnoritError('negation', line);
+  if (/^[A-Za-z]:/.test(slashed)) throw new IgnoritError('absolute', line);
+  const folder = slashed.endsWith('/');
+  const parts = slashed.split('/');
   if (parts.includes('..')) throw new IgnoritError('parent', line);
   const pattern = parts.filter((part) => part !== '' && part !== '.').join('/');
   if (pattern === '') throw new IgnoritError('empty', line);

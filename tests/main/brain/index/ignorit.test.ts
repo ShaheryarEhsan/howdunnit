@@ -136,7 +136,7 @@ describe('parseIgnorit', () => {
   it('rejects a ".." segment wherever it sits, and does not resolve it away', () => {
     expect(thrown('foo/../bar\n')).toMatchObject({ reason: 'parent', line: 1 });
     expect(thrown('src/..\n').reason).toBe('parent');
-    expect(thrown('/../x\n').reason).toBe('parent');
+    expect(thrown('../x\n').reason).toBe('parent');
     expect(thrown('foo/../../x\n').reason).toBe('parent');
   });
 
@@ -152,14 +152,14 @@ describe('parseIgnorit', () => {
   });
 
   it('rejects a line that is only a slash or only a dot', () => {
-    expect(thrown('/\n')).toMatchObject({ reason: 'empty', line: 1 });
-    expect(thrown('/.\n').reason).toBe('empty');
+    expect(thrown('/\n')).toMatchObject({ reason: 'absolute', line: 1 });
+    expect(thrown('/.\n').reason).toBe('absolute');
     expect(thrown('.\n').reason).toBe('empty');
     expect(thrown('./\n').reason).toBe('empty');
   });
 
   it('rejects an empty pattern on its line and does not keep a later pattern', () => {
-    const err = thrown('src/keep.ts\n/\nprivate\n');
+    const err = thrown('src/keep.ts\n.\nprivate\n');
     expect(err).toMatchObject({ reason: 'empty', line: 2 });
     expect(err.message).toContain('2');
   });
