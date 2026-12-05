@@ -320,6 +320,7 @@ describe('parseSampleArgs', () => {
 
   it('rejects --claude-dir when no directory follows it', () => {
     expect(usageMessage(['--with-conversation', '--claude-dir'])).toContain('--claude-dir');
+    expect(usageMessage(['--with-conversation', '--claude-dir', ''])).toContain('--claude-dir');
   });
 
   it('rejects --claude-dir when the next word is a flag', () => {
@@ -480,7 +481,7 @@ describe('the sample command', { timeout: 60_000 }, () => {
     expect(relative(claude, files[0]).startsWith('..')).toBe(false);
   });
 
-  it('uses ~/.claude when CLAUDE_CONFIG_DIR is unset', () => {
+  it('uses ~/.claude when CLAUDE_CONFIG_DIR is unset or blank', () => {
     const home = join(tmp, 'home');
     const project = join(tmp, 'sample');
     mkdirSync(home);
@@ -495,6 +496,18 @@ describe('the sample command', { timeout: 60_000 }, () => {
     expect(dirname(files[0])).toBe(join(claude, 'projects', encodeProjectPath(resolve(project))));
     expect(result.stdout).toContain(files[0]);
     expect(relative(home, files[0]).startsWith('..')).toBe(false);
+
+    const blankHome = join(tmp, 'blank-home');
+    const blankProject = join(tmp, 'blank-sample');
+    mkdirSync(blankHome);
+    const blank = runSample(
+      [blankProject, '--with-conversation'],
+      childEnv({ CLAUDE_CONFIG_DIR: '', HOME: blankHome, USERPROFILE: blankHome }),
+    );
+    expect(blank.status, blank.stderr).toBe(0);
+    const blankFiles = filesIn(join(blankHome, '.claude'));
+    expect(blankFiles).toHaveLength(1);
+    expect(blank.stdout).toContain(blankFiles[0]);
   });
 
   it('refuses to overwrite an existing session file and writes no sample file', () => {

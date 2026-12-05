@@ -26,6 +26,7 @@ When the card says **Ready**, select **Ask a question**.
 | How is proration calculated? | The billing code counts calendar days. Look at `src/invoice.ts`. |
 | Why did we move off Redis? | The Git history explains how jobs could disappear from the queue and why the queue moved to Postgres. |
 | What is our GDPR data retention period? | The sample has no retention policy. Howdunnit should say so rather than invent one. |
+| Why do failure alerts go through the Logic App la-billing-alerts instead of emailing directly? | The Claude Code conversation written with `--with-conversation` gives the reason. The commits and the runbook only say what the Logic App does. |
 
 ![Howdunnit explains proration and lists the source files beneath the answer.](media/answer.png)
 
