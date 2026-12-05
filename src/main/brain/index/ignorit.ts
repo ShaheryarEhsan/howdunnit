@@ -12,6 +12,8 @@ export const IGNORIT_FILE = '.ignorit';
 /** Characters, counted as Unicode code points, not bytes. */
 export const IGNORIT_MAX_LINE_CHARS = 512;
 export const IGNORIT_MAX_FILE_BYTES = 64 * 1024;
+/** `*` and `?` characters on one pattern. More than this is rejected rather than matched. */
+export const IGNORIT_MAX_WILDCARDS = 8;
 
 export type IgnoritReason =
   | 'negation'
@@ -24,7 +26,8 @@ export type IgnoritReason =
   | 'unreadable'
   | 'invalid-utf8'
   | 'nul'
-  | 'outside';
+  | 'outside'
+  | 'wildcards';
 
 const DETAIL: Record<IgnoritReason, string> = {
   negation: 'A line cannot start with !.',
@@ -38,6 +41,7 @@ const DETAIL: Record<IgnoritReason, string> = {
   'invalid-utf8': 'It has to be UTF-8 text.',
   nul: 'A line cannot contain a NUL character.',
   outside: 'It has to stay inside the project.',
+  wildcards: 'A line cannot contain more than 8 * or ? characters.',
 };
 
 /** A `.ignorit` that cannot be used. `line` is set when one line is at fault. The message names the line and the reason, never the text. */
@@ -90,6 +94,9 @@ function normalizePattern(trimmed: string, line: number): string {
   if (slashed.startsWith('/')) throw new IgnoritError('absolute', line);
   if (slashed.startsWith('!')) throw new IgnoritError('negation', line);
   if (/^[A-Za-z]:/.test(slashed)) throw new IgnoritError('absolute', line);
+  let wildcards = 0;
+  for (const c of slashed) if (c === '*' || c === '?') wildcards++;
+  if (wildcards > IGNORIT_MAX_WILDCARDS) throw new IgnoritError('wildcards', line);
   const folder = slashed.endsWith('/');
   const parts = slashed.split('/');
   if (parts.includes('..')) throw new IgnoritError('parent', line);

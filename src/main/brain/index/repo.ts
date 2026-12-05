@@ -67,6 +67,86 @@ async function policyFingerprint(root: string, rels: string[], excludeGlobs: str
 
 export const isBinary = (buf: Buffer): boolean => buf.subarray(0, 8000).includes(0);
 
+type GlobTok = { k: 'lit'; s: string } | { k: 'star' } | { k: 'any' } | { k: 'anyslash' } | { k: 'q' };
+
+/**
+ * The same tokens `globToRegExp` would compile, with runs of `*` collapsed so `***` is one `.*`.
+ * Matching walks these tokens in one pass per character. It does not use a backtracking expression.
+ */
+function globTokens(glob: string): GlobTok[] {
+  const raw: GlobTok[] = [];
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*') {
+      if (glob[i + 1] === '*') {
+        const slash = glob[i + 2] === '/';
+        raw.push({ k: slash ? 'anyslash' : 'any' });
+        i += slash ? 2 : 1;
+      } else raw.push({ k: 'star' });
+    } else if (c === '?') raw.push({ k: 'q' });
+    else {
+      const last = raw[raw.length - 1];
+      if (last?.k === 'lit') last.s += c;
+      else raw.push({ k: 'lit', s: c });
+    }
+  }
+  const out: GlobTok[] = [];
+  for (const tok of raw) {
+    const prev = out[out.length - 1];
+    if (tok.k === 'star' && (prev?.k === 'star' || prev?.k === 'any')) continue;
+    if (tok.k === 'any' && prev?.k === 'any') continue;
+    if (tok.k === 'any' && prev?.k === 'star') {
+      out[out.length - 1] = tok;
+      continue;
+    }
+    out.push(tok);
+  }
+  return out;
+}
+
+/**
+ * Whether `glob` matches the whole of `text`, case-insensitively, with the same meaning as `globToRegExp`.
+ * A single star stays inside one path segment. Two stars cross a slash. Two stars and a slash are optional.
+ * A question mark is one character that is not a slash.
+ */
+export function globMatches(glob: string, text: string): boolean {
+  const tokens = globTokens(glob);
+  const s = text.toLowerCase();
+  const n = s.length;
+  let reach = new Uint8Array(n + 1);
+  reach[0] = 1;
+  for (const tok of tokens) {
+    const next = new Uint8Array(n + 1);
+    if (tok.k === 'lit') {
+      const lit = tok.s.toLowerCase();
+      const len = lit.length;
+      for (let j = 0; j + len <= n; j++) if (reach[j] === 1 && s.slice(j, j + len) === lit) next[j + len] = 1;
+    } else if (tok.k === 'q') {
+      for (let j = 0; j < n; j++) if (reach[j] === 1 && s[j] !== '/') next[j + 1] = 1;
+    } else if (tok.k === 'star') {
+      for (let j = 0; j <= n; j++) {
+        if (reach[j] !== 1) continue;
+        next[j] = 1;
+        for (let k = j; k < n && s[k] !== '/'; k++) next[k + 1] = 1;
+      }
+    } else if (tok.k === 'any') {
+      let seen = false;
+      for (let j = 0; j <= n; j++) {
+        if (reach[j] === 1) seen = true;
+        if (seen) next[j] = 1;
+      }
+    } else {
+      for (let j = 0; j <= n; j++) if (reach[j] === 1) next[j] = 1;
+      for (let j = 0; j <= n; j++) {
+        if (reach[j] !== 1) continue;
+        for (let k = j; k < n; k++) if (s[k] === '/') next[k + 1] = 1;
+      }
+    }
+    reach = next;
+  }
+  return reach[n] === 1;
+}
+
 export function globToRegExp(glob: string): RegExp {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
@@ -142,10 +222,10 @@ export function linkTargetSkip(
 
 /** Whether the user's exclude globs cover a path (a glob also covers everything under a folder it names; `!` patterns are not applied). */
 export function userExcluder(excludeGlobs: string[]): (rel: string) => boolean {
-  const user = excludeGlobs.filter((g) => !g.startsWith('!')).map((g) => globToRegExp(g.replace(/\/+$/, '')));
+  const user = excludeGlobs.filter((g) => !g.startsWith('!')).map((g) => g.replace(/\/+$/, ''));
   return (rel) => {
     const parts = rel.split('/');
-    return parts.some((_, i) => user.some((re) => re.test(parts.slice(0, i + 1).join('/'))));
+    return parts.some((_, i) => user.some((glob) => globMatches(glob, parts.slice(0, i + 1).join('/'))));
   };
 }
 

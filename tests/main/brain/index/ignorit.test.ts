@@ -10,7 +10,7 @@ import {
   parseIgnorit,
   readIgnorit,
 } from '../../../../src/main/brain/index/ignorit';
-import { userExcluder } from '../../../../src/main/brain/index/repo';
+import { globMatches, globToRegExp, userExcluder } from '../../../../src/main/brain/index/repo';
 
 const BS = String.fromCharCode(92);
 const NUL = String.fromCharCode(0);
@@ -197,6 +197,19 @@ describe('parseIgnorit', () => {
       reason: 'wildcards',
       line: 2,
     });
+  });
+
+  it('matches from the project root, case-insensitively, and agrees with the glob used for re-includes', () => {
+    expect(globMatches('**/*.ts', 'src/a.ts')).toBe(true);
+    expect(globMatches('**/*.ts', 'a.ts')).toBe(true);
+    expect(globMatches('docs/*.md', 'docs/x/y.md')).toBe(false);
+    expect(globMatches('SRC/DROP.TS', 'src/drop.ts')).toBe(true);
+    expect(globMatches('*.log', 'debug.log')).toBe(true);
+    expect(globMatches('*.log', 'dir/debug.log')).toBe(false);
+    const samples = ['**/*.ts', '*.log', 'docs/*.md', 'src/**', 'private/', 'a**b', '***', '?', 'SRC'];
+    const texts = ['src/a.ts', 'a.ts', 'debug.log', 'dir/debug.log', 'docs/x/y.md', 'SRC/drop.ts', 'ab', 'a/b', ''];
+    for (const glob of samples)
+      for (const text of texts) expect(globMatches(glob, text)).toBe(globToRegExp(glob).test(text));
   });
 
   it('matches an 8-wildcard pattern against a 40-character path in well under a second', () => {
