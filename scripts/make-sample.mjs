@@ -5,8 +5,10 @@
 // The files of each commit are in scripts/sample/<NN-name>/, and later commits overwrite earlier files of the same path.
 // --with-conversation writes one invented Claude Code session outside the sample folder.
 import { execFileSync } from 'node:child_process';
+import conversationFixture from './sample/conversation/alerts.json' with { type: 'json' };
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -214,23 +216,13 @@ function encodeClaudeProject(projectDir) {
   return projectDir.replace(/[^A-Za-z0-9]/g, '-');
 }
 
-function conversationTemplate() {
-  return JSON.parse(readFileSync(join(SAMPLE_DIR, 'conversation', 'alerts.json'), 'utf8'));
-}
-
 /** The reason sentence carried only by the synthetic conversation. */
 export function conversationReason() {
-  const assistant = conversationTemplate().records.find((record) => record.type === 'assistant');
-  if (!assistant || typeof assistant.text !== 'string' || assistant.text.trim() === '') {
-    throw new Error('The conversation fixture has no assistant reason.');
-  }
-  return assistant.text;
+  return conversationFixture.records.find((record) => record.type === 'assistant').text;
 }
 
 function conversationSessionId() {
-  const id = conversationTemplate().sessionId;
-  if (typeof id !== 'string' || id === '') throw new Error('The conversation fixture has no session id.');
-  return id;
+  return conversationFixture.sessionId;
 }
 
 function conversationFile(projectDir, claudeDir) {
@@ -243,7 +235,7 @@ function conversationFile(projectDir, claudeDir) {
 }
 
 function renderSession(projectDir) {
-  const lines = conversationTemplate().records.map((record) => {
+  const lines = conversationFixture.records.map((record) => {
     const message =
       record.type === 'assistant' ? { content: [{ type: 'text', text: record.text }] } : { content: record.text };
     return JSON.stringify({
@@ -257,14 +249,40 @@ function renderSession(projectDir) {
   return lines.join('\n') + '\n';
 }
 
-function assertCanWriteConversation(projectDir, claudeDir) {
+function alreadyExists(file) {
+  return 'A conversation already exists at ' + file + '. Nothing was overwritten. Delete it to try again.';
+}
+
+/** True when anything, including a dangling symlink, already occupies `file`. */
+function sessionPathTaken(file) {
+  try {
+    lstatSync(file);
+    return true;
+  } catch (error) {
+    // ENOTDIR means a parent is a file: the session path is not taken, and creating the folder reports it.
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return false;
+    throw error;
+  }
+}
+
+/** Refuses a Claude path that is a file, or a session path that is already taken. Does not create anything. */
+function rejectUnusableConversation(projectDir, claudeDir) {
   const claude = resolve(claudeDir);
   if (existsSync(claude) && !statSync(claude).isDirectory()) {
     throw new Error('The Claude folder ' + claude + ' is a file. The conversation was not written.');
   }
   const file = conversationFile(projectDir, claudeDir);
-  if (existsSync(file)) {
-    throw new Error('A conversation already exists at ' + file + '. Nothing was overwritten.');
+  if (sessionPathTaken(file)) throw new Error(alreadyExists(file));
+}
+
+/** Creates the session folder. A failure here is before the sample exists, and says so. */
+function createConversationDir(projectDir, claudeDir) {
+  const dir = dirname(conversationFile(projectDir, claudeDir));
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch (error) {
+    const code = error && error.code ? ' (' + error.code + ')' : '';
+    throw new Error('Could not create ' + dir + code + '. No sample was made.', { cause: error });
   }
 }
 
@@ -273,11 +291,16 @@ function assertCanWriteConversation(projectDir, claudeDir) {
  * `cwd` on every record is the resolved project, so the session belongs to that folder.
  */
 export function writeConversation(projectDir, claudeDir) {
-  assertCanWriteConversation(projectDir, claudeDir);
+  rejectUnusableConversation(projectDir, claudeDir);
+  createConversationDir(projectDir, claudeDir);
   const project = resolve(projectDir);
   const file = conversationFile(project, claudeDir);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, renderSession(project));
+  try {
+    writeFileSync(file, renderSession(project), { flag: 'wx' });
+  } catch (error) {
+    if (error && error.code === 'EEXIST') throw new Error(alreadyExists(file), { cause: error });
+    throw error;
+  }
   return file;
 }
 
@@ -298,13 +321,25 @@ function main() {
   }
   try {
     const claude = args.withConversation ? claudeConfigDir(args.claudeDir, process.env) : undefined;
-    if (claude) assertCanWriteConversation(args.folder, claude);
+    if (claude) {
+      rejectUnusableConversation(args.folder, claude);
+      checkTarget(resolve(args.folder));
+      createConversationDir(args.folder, claude);
+    }
     const { folder: made, commits } = makeSample(args.folder);
     console.log('Made the sample project "Howdunnit Billing Sample" in ' + made + ' (' + commits + ' commits).');
-    console.log('Connect that folder in howdunnit, prepare it, and try the four questions in its README.md.');
+    console.log(
+      'Connect that folder in howdunnit, prepare it, and try the three questions, or four with --with-conversation, in its README.md.',
+    );
     if (claude) {
-      const written = writeConversation(made, claude);
-      console.log('Wrote ' + written + ' outside the sample folder because of the --with-conversation flag.');
+      try {
+        const written = writeConversation(made, claude);
+        console.log('Wrote ' + written + ' outside the sample folder because of the --with-conversation flag.');
+      } catch (error) {
+        const why = error && error.message ? error.message : String(error);
+        console.error('The sample was made in ' + made + '. The conversation was not written. ' + why);
+        process.exit(1);
+      }
     }
   } catch (e) {
     console.error(e.message);
