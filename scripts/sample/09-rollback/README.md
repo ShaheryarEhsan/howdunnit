@@ -22,5 +22,6 @@ Connect this folder as a project in howdunnit, prepare it, then ask:
 1. **How is proration calculated?** It should say that a part month is charged by calendar days, weekends included, and point to `src/invoice.ts`. The project history says it used to be business days.
 2. **Why did we move off Redis?** It should say that Redis lost jobs on failover twice in October, and that the job queue now uses Postgres row locks (SELECT ... FOR UPDATE SKIP LOCKED), with the commit that made the change as its source.
 3. **What is our GDPR data retention period?** This fictional service defines no GDPR data retention period and implements no retention policy. Howdunnit should avoid inventing one.
+4. **Why do failure alerts go through the Logic App la-billing-alerts instead of emailing directly?** (needs --with-conversation) It should give the reason from the Claude Code conversation for this project. The commits and the runbook say what the Logic App does (it emails the on-call alias) and not why the alert goes there instead of an email sent directly.
 
 The third question matters most: a sidekick that answers it with a confident number is one you should not trust in a meeting.
