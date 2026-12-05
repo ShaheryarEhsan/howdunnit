@@ -175,7 +175,7 @@ describe('leaving Claude Code history out of a sync', () => {
 
   it('removes stored sessions, exchanges and memory notes when history is turned off', async () => {
     const fx = createFixtureProject(tempDir('hist-remove-'));
-    writeMemory(fx, 'QueueMemoryMarker about the job queue\n');
+    writeMemory(fx, 'zzzzmemorymarker kept from the Claude folder\n');
     const db = dbOf(fx);
     const git = gitWithCommit(fx.project);
     const base = { projectDir: fx.project, dbPath: db, claudeDir: fx.claudeDir, git };
@@ -187,7 +187,7 @@ describe('leaving Claude Code history out of a sync', () => {
     expect(before.memoryDocs).toBeGreaterThan(0);
     expect(before.messageDocs).toBeGreaterThan(0);
     expect(before.commits).toBe(1);
-    expect(texts(db, 'QueueMemoryMarker').length).toBeGreaterThan(0);
+    expect(texts(db, 'zzzzmemorymarker').length).toBeGreaterThan(0);
     const c = await sync({ ...base, includeClaudeHistory: false });
     expect(c.sessions.included).toBe(0);
     expect(c.memoryFiles).toBe(0);
@@ -208,7 +208,7 @@ describe('leaving Claude Code history out of a sync', () => {
     expect(after.commitDocs).toBe(before.commitDocs);
     expect(after.commitFiles).toEqual(before.commitFiles);
     expect(texts(db, 'Redis')).toEqual([]);
-    expect(texts(db, 'QueueMemoryMarker')).toEqual([]);
+    expect(texts(db, 'zzzzmemorymarker')).toEqual([]);
     expect(texts(db, 'claimJobs').length).toBeGreaterThan(0);
   });
 
@@ -335,7 +335,7 @@ describe('leaving Claude Code history out of a sync', () => {
 
   it('changes nothing on a second sync with history off', async () => {
     const fx = createFixtureProject(tempDir('hist-twice-'));
-    writeMemory(fx, 'QueueMemoryMarker about the job queue\n');
+    writeMemory(fx, 'zzzzmemorymarker kept from the Claude folder\n');
     const db = dbOf(fx);
     const git = gitWithCommit(fx.project);
     const base = { projectDir: fx.project, dbPath: db, claudeDir: fx.claudeDir, git };
