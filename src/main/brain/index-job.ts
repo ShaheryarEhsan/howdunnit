@@ -1,3 +1,5 @@
+import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { CoverageSummary, SyncProgress } from '../../shared/types';
 import { coverageSummary } from './index/coverage';
 import type { GitRunner } from './index/git';
@@ -33,8 +35,16 @@ export async function runIndexJob(
   let last = Number.NEGATIVE_INFINITY;
   try {
     // The file is read here, not inside the sync, so a caller that passes its own exclude globs is unchanged.
-    // The root file itself is left out: its text is the list of names, and it is not a source file.
-    const excludeGlobs = [...(await readIgnorit(input.projectDir)), IGNORIT_FILE];
+    // The root file is left out only when it exists: adding it for every project would change the policy
+    // fingerprint and force a full re-read of projects that have no exclusion list.
+    const ignoritPath = join(input.projectDir, IGNORIT_FILE);
+    let excludeGlobs: string[] = [];
+    try {
+      await lstat(ignoritPath);
+      excludeGlobs = [...(await readIgnorit(input.projectDir)), IGNORIT_FILE];
+    } catch (err) {
+      if (errorCode(err) !== 'ENOENT') throw err;
+    }
     const coverage = await syncProject({
       ...input,
       excludeGlobs,
