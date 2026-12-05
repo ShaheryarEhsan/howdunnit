@@ -26,6 +26,16 @@ function writeRel(root: string, rel: string, text: string | Buffer): void {
   writeFileSync(abs, text);
 }
 
+/** A symlink, or false where the operating system refuses to create one. */
+function linkTo(target: string, path: string): boolean {
+  try {
+    symlinkSync(target, path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function thrown(body: string): IgnoritError {
   try {
     parseIgnorit(body);
@@ -253,22 +263,14 @@ describe('readIgnorit', () => {
   it('follows a symlink whose target is a file inside the project', async () => {
     const root = rootDir();
     writeRel(root, 'rules.txt', 'src/drop.ts\n');
-    try {
-      symlinkSync(join(root, 'rules.txt'), join(root, '.ignorit'));
-    } catch {
-      return;
-    }
+    if (!linkTo(join(root, 'rules.txt'), join(root, '.ignorit'))) return;
     expect(await readIgnorit(root)).toEqual(['src/drop.ts']);
   });
 
   it('follows a relative symlink to a file inside the project', async () => {
     const root = rootDir();
     writeRel(root, 'rules.txt', 'private\n');
-    try {
-      symlinkSync('rules.txt', join(root, '.ignorit'));
-    } catch {
-      return;
-    }
+    if (!linkTo('rules.txt', join(root, '.ignorit'))) return;
     expect(await readIgnorit(root)).toEqual(['private']);
   });
 
@@ -276,14 +278,7 @@ describe('readIgnorit', () => {
     const root = rootDir();
     const outside = tempDir('ignorit-out-');
     writeFileSync(join(outside, 'rules'), 'src/drop.ts\n');
-    let linked = false;
-    try {
-      symlinkSync(join(outside, 'rules'), join(root, '.ignorit'));
-      linked = true;
-    } catch {
-      linked = false;
-    }
-    if (linked) {
+    if (linkTo(join(outside, 'rules'), join(root, '.ignorit'))) {
       const err = await readIgnorit(root).then(
         () => null,
         (e: unknown) => e,
@@ -295,11 +290,7 @@ describe('readIgnorit', () => {
     }
 
     const broken = rootDir();
-    try {
-      symlinkSync(join(broken, 'missing-rules'), join(broken, '.ignorit'));
-    } catch {
-      return;
-    }
+    if (!linkTo(join(broken, 'missing-rules'), join(broken, '.ignorit'))) return;
     await expect(readIgnorit(broken)).rejects.toMatchObject({ reason: 'unreadable' });
   });
 

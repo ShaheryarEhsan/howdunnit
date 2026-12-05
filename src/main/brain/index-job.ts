@@ -1,6 +1,7 @@
 import type { CoverageSummary, SyncProgress } from '../../shared/types';
 import { coverageSummary } from './index/coverage';
 import type { GitRunner } from './index/git';
+import { IgnoritError } from './index/ignorit';
 import { errorCode } from './model/errors';
 import { syncProject } from './sync-project';
 
@@ -21,7 +22,8 @@ const THROTTLE_MS = 100;
 
 /**
  * Runs one sync and reports to `post`. Phase changes and the first and last file always get through; the
- * files in between at most every 100 ms. A failure becomes a short message: no path, no upstream text.
+ * files in between at most every 100 ms. A bad `.ignorit` keeps its line and reason. Every other failure becomes a
+ * short message: no path, no upstream text.
  */
 export async function runIndexJob(
   input: IndexJobInput,
@@ -42,6 +44,10 @@ export async function runIndexJob(
     });
     post({ type: 'done', summary: coverageSummary(coverage) });
   } catch (err) {
+    if (err instanceof IgnoritError) {
+      post({ type: 'error', message: err.message });
+      return;
+    }
     const code = errorCode(err);
     post({ type: 'error', message: `Indexing failed${code === undefined ? '' : ` (${code})`}` });
   }

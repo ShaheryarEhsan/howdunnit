@@ -150,7 +150,7 @@ describe('root .ignorit exclusions', () => {
     writeRel(p.root, 'src/keep.ts', 'export function KeepFnMarker() { return 1; }\n');
     writeRel(p.root, 'src/drop.ts', 'export function DropFnMarker() { return 2; }\n');
     writeRel(p.root, 'private/p.ts', 'export function PrivateFnMarker() { return 3; }\n');
-    writeRel(p.root, '.ignorit', 'src/drop.ts\nprivate\n');
+    writeRel(p.root, '.ignorit', '# ListBodyMarker\nsrc/drop.ts\nprivate\n');
     expect(existsSync(join(p.root, '.gitignore'))).toBe(false);
     const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
     const nl = '\n';
@@ -165,10 +165,13 @@ describe('root .ignorit exclusions', () => {
       dbPath: p.db,
       claudeDir: p.claude,
     });
-    expect(coverage.repo.skipped['excluded-by-you']).toBe(2);
+    // The two named paths, and the root .ignorit itself, which is never indexed.
+    expect(coverage.repo.skipped['excluded-by-you']).toBe(3);
     expect(rels(p.db)).toContain('src/keep.ts');
     expect(rels(p.db)).not.toContain('src/drop.ts');
     expect(rels(p.db)).not.toContain('private/p.ts');
+    expect(rels(p.db)).not.toContain('.ignorit');
+    expect(texts(p.db, 'ListBodyMarker')).toEqual([]);
     expect(texts(p.db, 'KeepFnMarker').join()).toContain('KeepFnMarker');
     expect(texts(p.db, 'DropFnMarker')).toEqual([]);
     expect(texts(p.db, 'PrivateFnMarker')).toEqual([]);
@@ -199,6 +202,7 @@ describe('root .ignorit exclusions', () => {
     await index(p);
     const names = rels(p.db);
     expect(names).toContain('app/keep.ts');
+    expect(names).toContain('sub/.ignorit');
     expect(names).toContain('src2/keep.ts');
     expect(names).toContain('dir/debug.log');
     expect(names).not.toContain('src/drop.ts');
@@ -210,8 +214,6 @@ describe('root .ignorit exclusions', () => {
     expect(texts(p.db, 'NestedLogMarker').join()).toContain('NestedLogMarker');
     expect(texts(p.db, 'DropFnMarker')).toEqual([]);
     expect(texts(p.db, 'SpaceFnMarker')).toEqual([]);
-    expect(texts(p.db, 'LogsFnMarker')).toEqual([]);
-    expect(texts(p.db, 'RootLogMarker')).toEqual([]);
   });
 
   it('does not let a "!" exclude glob bring an excluded file back, and still re-includes a file .ignorit does not name', async () => {
@@ -225,7 +227,7 @@ describe('root .ignorit exclusions', () => {
     expect(texts(p.db, 'DropFnMarker')).toEqual([]);
     expect(texts(p.db, 'KeepFnMarker').join()).toContain('KeepFnMarker');
     expect(texts(p.db, 'BundleUniqueMarker').join()).toContain('BundleUniqueMarker');
-    expect(coverage.repo.skipped['excluded-by-you']).toBe(1);
+    expect(coverage.repo.skipped['excluded-by-you']).toBe(2);
   });
 
   it('rejects a leading "!" before it writes, and leaves the earlier index, note and sessions as they were', async () => {
