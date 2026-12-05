@@ -291,19 +291,25 @@ describe('.ignorit through the index job', () => {
     expect(storedRows(db, fx.project).files).not.toContain('src/fresh.ts');
   });
 
-  it('leaves a symlinked .ignorit out of the file index', async (ctx) => {
+  it('skips a symlinked .ignorit as excluded-by-you and still indexes the other files', async (ctx) => {
     const fx = createFixtureProject(tempDir('job-link-'));
-    const rules = join(fx.project, 'rules.txt');
-    writeFileSync(rules, 'private\n');
+    const keep = join(fx.project, 'src', 'keep.ts');
+    writeFileSync(keep, 'export const keep = 1;\n');
     try {
-      symlinkSync(rules, join(fx.project, '.ignorit'));
+      symlinkSync(keep, join(fx.project, '.ignorit'));
     } catch {
       return ctx.skip('this OS refused to create a file symlink');
     }
     const db = join(fx.base, 'i.db');
     const posted = await job(fx.project, db, fx.claudeDir);
-    expect(posted.at(-1)?.type).toBe('done');
-    expect(storedRows(db, fx.project).files).not.toContain('.ignorit');
+    const done = posted.at(-1);
+    expect(done?.type).toBe('done');
+    if (done?.type !== 'done') return;
+    const files = storedRows(db, fx.project).files;
+    expect(files).not.toContain('.ignorit');
+    expect(files).toEqual(expect.arrayContaining(['src/queue.ts', 'src/billing.ts', 'src/notes.ts', 'src/keep.ts']));
+    const excluded = done.summary.skipped.find((row) => row.reason === 'excluded-by-you');
+    expect(excluded?.examples ?? []).toContain('.ignorit');
   });
 
   it('posts Indexing failed (EACCES) when .ignorit cannot be read', async (ctx) => {
