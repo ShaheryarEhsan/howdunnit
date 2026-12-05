@@ -2,23 +2,35 @@ import { tempDir } from '../helpers/temp';
 import { fromRoot } from '../helpers/paths';
 import { fakeGit } from '../helpers/fake-git';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { syncProject } from '../../src/main/brain/sync-project';
 import { Store } from '../../src/main/brain/index/store';
 import { encodeProjectPath } from '../../src/main/brain/index/paths';
-import { checkTarget, commitPlan, makeSample, sampleFiles } from '../../scripts/make-sample.mjs';
-import * as sampleScript from '../../scripts/make-sample.mjs';
+import {
+  checkTarget,
+  commitPlan,
+  conversationReason,
+  makeSample,
+  parseSampleArgs,
+  sampleFiles,
+  writeConversation,
+} from '../../scripts/make-sample.mjs';
 
 /** The question whose answer lives only in the synthetic conversation. */
 const ALERT_QUESTION = 'Why do failure alerts go through the Logic App la-billing-alerts instead of emailing directly?';
-
-interface SampleArgs {
-  folder: string;
-  withConversation: boolean;
-  claudeDir?: string;
-}
 
 interface SessionLine {
   type: string;
@@ -30,41 +42,21 @@ interface SessionLine {
 
 const SCRIPT = fromRoot('scripts', 'make-sample.mjs');
 const DEFAULT_FOLDER = resolve(fromRoot(), '..', 'howdunnit-sample');
-
-function parseSampleArgs(argv: string[]): SampleArgs {
-  const fn = (sampleScript as { parseSampleArgs?: (argv: string[]) => SampleArgs }).parseSampleArgs;
-  expect(fn, 'parseSampleArgs').toBeTypeOf('function');
-  return fn!(argv);
-}
-
-function writeConversation(projectDir: string, claudeDir: string): string {
-  const fn = (sampleScript as { writeConversation?: (projectDir: string, claudeDir: string) => string })
-    .writeConversation;
-  expect(fn, 'writeConversation').toBeTypeOf('function');
-  return fn!(projectDir, claudeDir);
-}
-
-function conversationReason(): string {
-  const fn = (sampleScript as { conversationReason?: () => string }).conversationReason;
-  expect(fn, 'conversationReason').toBeTypeOf('function');
-  return fn!();
-}
-
-function isAssertion(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AssertionError';
-}
+const ALREADY_EXISTS = (file: string): string =>
+  'A conversation already exists at ' + file + '. Nothing was overwritten. Delete it to try again.';
 
 function usageMessage(argv: string[]): string {
-  try {
-    parseSampleArgs(argv);
-  } catch (error) {
-    if (isAssertion(error)) throw error;
-    const message = error instanceof Error ? error.message : String(error);
-    expect(message).not.toMatch(/\r|\n/);
-    expect(message).toMatch(/Usage:/);
-    return message;
-  }
-  expect.fail('parseSampleArgs should have thrown');
+  let message = '';
+  expect(() => {
+    try {
+      parseSampleArgs(argv);
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+      throw error;
+    }
+  }).toThrow(/Usage:/);
+  expect(message).not.toMatch(/\r|\n/);
+  return message;
 }
 
 function filesIn(dir: string): string[] {
@@ -159,6 +151,7 @@ describe('the files', () => {
       ALERT_QUESTION,
     ])
       expect(readme).toContain(q);
+    expect(readme).toContain('(needs --with-conversation)');
     expect([...files.keys()].some((p) => /(^|\/)\.env/.test(p))).toBe(false);
     for (const [path, text] of files) {
       expect(text, path).not.toMatch(/\r/);
@@ -397,7 +390,7 @@ describe('writeConversation', () => {
     const claude = join(tmp, 'claude');
     const file = writeConversation(project, claude);
     const before = readFileSync(file);
-    expect(() => writeConversation(project, claude)).toThrow(file);
+    expect(() => writeConversation(project, claude)).toThrow(ALREADY_EXISTS(file));
     expect(readFileSync(file)).toEqual(before);
   });
 
@@ -405,17 +398,30 @@ describe('writeConversation', () => {
     const claude = join(tmp, 'claude-file');
     writeFileSync(claude, 'not a directory');
     const before = readdirSync(tmp).sort();
-    let message = '';
-    try {
-      writeConversation(join(tmp, 'proj'), claude);
-    } catch (error) {
-      if (isAssertion(error)) throw error;
-      message = error instanceof Error ? error.message : String(error);
-    }
-    expect(message).toContain(claude);
-    expect(message.toLowerCase()).toContain('file');
+    expect(() => writeConversation(join(tmp, 'proj'), claude)).toThrow(
+      'The Claude folder ' + resolve(claude) + ' is a file. The conversation was not written.',
+    );
     expect(readdirSync(tmp).sort()).toEqual(before);
     expect(readFileSync(claude, 'utf8')).toBe('not a directory');
+  });
+
+  it('does not write through a dangling symlink at the session path', (context) => {
+    const project = join(tmp, 'sample');
+    const claude = join(tmp, 'claude');
+    const id = basename(writeConversation(project, join(tmp, 'probe')));
+    const dir = join(claude, 'projects', encodeProjectPath(resolve(project)));
+    mkdirSync(dir, { recursive: true });
+    const link = join(dir, id);
+    const target = join(tmp, 'not-created');
+    try {
+      symlinkSync(target, link);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? 'unknown';
+      context.skip('cannot create a symlink here (' + code + ')');
+    }
+    expect(() => writeConversation(project, claude)).toThrow(ALREADY_EXISTS(link));
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(existsSync(target)).toBe(false);
   });
 });
 
@@ -441,6 +447,7 @@ describe('the sample command', { timeout: 60_000 }, () => {
     expect(result.status, result.stderr).toBe(0);
     expect(filesIn(claude)).toEqual([]);
     expect(result.stdout).toContain(resolve(project));
+    expect(result.stdout).toContain('three questions, or four with --with-conversation');
     expect(result.stdout).not.toContain(claude);
     expect(result.stdout).not.toMatch(/outside the sample folder/);
     const count = execFileSync('git', ['rev-list', '--count', 'HEAD'], { cwd: project, encoding: 'utf8' }).trim();
@@ -517,7 +524,7 @@ describe('the sample command', { timeout: 60_000 }, () => {
     const before = readFileSync(file);
     const result = runSample([project, '--with-conversation', '--claude-dir', claude]);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(file);
+    expect(result.stderr).toContain(ALREADY_EXISTS(file));
     expect(existsSync(project)).toBe(false);
     expect(readFileSync(file)).toEqual(before);
     expect(filesIn(claude)).toEqual([file]);
@@ -563,6 +570,63 @@ describe('the sample command', { timeout: 60_000 }, () => {
 
   it('--claude-dir without the flag exits with a one-line usage error and writes nothing', () => {
     expectUsageFailure(['--claude-dir', join(tmp, 'claude')]);
+  });
+
+  it('refuses a --claude-dir that is a file and writes no sample', () => {
+    const project = join(tmp, 'sample');
+    const claude = join(tmp, 'not-a-dir');
+    writeFileSync(claude, 'x');
+    const result = runSample([project, '--with-conversation', '--claude-dir', claude]);
+    expect(result.status).toBe(1);
+    expect((result.stderr ?? '').trim()).toBe(
+      'The Claude folder ' + resolve(claude) + ' is a file. The conversation was not written.',
+    );
+    expect(existsSync(project)).toBe(false);
+    expect(readFileSync(claude, 'utf8')).toBe('x');
+  });
+
+  it('refuses a --claude-dir under a file and writes no sample', () => {
+    const project = join(tmp, 'sample');
+    const blocked = join(tmp, 'somefile');
+    writeFileSync(blocked, 'x');
+    const claude = join(blocked, 'sub');
+    const result = runSample([project, '--with-conversation', '--claude-dir', claude]);
+    expect(result.status).toBe(1);
+    const line = (result.stderr ?? '').trim();
+    expect(line).not.toMatch(/\r|\n/);
+    expect(line).toContain(resolve(claude));
+    expect(line).toContain('No sample was made');
+    expect(existsSync(project)).toBe(false);
+    expect(readFileSync(blocked, 'utf8')).toBe('x');
+  });
+
+  it('refuses a Claude folder it cannot create and makes no sample', (context) => {
+    const parent = join(tmp, 'locked');
+    const project = join(tmp, 'sample');
+    mkdirSync(parent);
+    chmodSync(parent, 0o555);
+    try {
+      let blocked = false;
+      const probe = join(parent, 'probe');
+      try {
+        writeFileSync(probe, 'x');
+        rmSync(probe);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        blocked = code === 'EACCES' || code === 'EPERM';
+      }
+      if (!blocked) context.skip('chmod does not stop a new folder here, so this check does not apply');
+      const claude = join(parent, 'claude');
+      const result = runSample([project, '--with-conversation', '--claude-dir', claude]);
+      expect(result.status).toBe(1);
+      const line = (result.stderr ?? '').trim();
+      expect(line).not.toMatch(/\r|\n/);
+      expect(line).toContain(resolve(claude));
+      expect(line).toContain('No sample was made');
+      expect(existsSync(project)).toBe(false);
+    } finally {
+      chmodSync(parent, 0o755);
+    }
   });
 });
 
