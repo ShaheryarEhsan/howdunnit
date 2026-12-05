@@ -80,11 +80,11 @@ describe('parseIgnorit', () => {
     expect(parseIgnorit('secret!\n')).toEqual(['secret!']);
   });
 
-  it('rejects a "!" once spaces are trimmed, and a "!" that normalisation would leave in front', () => {
+  it('rejects a "!" once spaces are trimmed, and a slash in front of "!" is absolute', () => {
     const spaced = thrown('  !secret\n');
     expect(spaced).toMatchObject({ reason: 'negation', line: 1 });
-    expect(thrown(`/${'!'}secret\n`).reason).toBe('negation');
-    expect(thrown(`${BS}!secret\n`).reason).toBe('negation');
+    expect(thrown(`/${'!'}secret\n`)).toMatchObject({ reason: 'absolute', line: 1 });
+    expect(thrown(`${BS}!secret\n`).reason).toBe('absolute');
     expect(thrown('!\n')).toMatchObject({ reason: 'negation', line: 1 });
   });
 
@@ -100,15 +100,22 @@ describe('parseIgnorit', () => {
     expect(parseIgnorit(`src${BS}drop.ts\n`)).toEqual(['src/drop.ts']);
   });
 
-  it('strips one leading slash, drops "." and empty segments, and collapses spellings of one pattern', () => {
-    expect(parseIgnorit('/src/drop.ts\n')).toEqual(['src/drop.ts']);
-    expect(parseIgnorit('./src/./drop.ts\n/./src//drop.ts\n')).toEqual(['src/drop.ts']);
+  it('drops "." and empty segments, and collapses spellings of one pattern', () => {
+    expect(parseIgnorit('./src/./drop.ts\nsrc//drop.ts\n')).toEqual(['src/drop.ts']);
     expect(parseIgnorit('private/\nprivate\n')).toEqual(['private/', 'private']);
     expect(parseIgnorit(`src${BS}generated\n`)).toEqual(['src/generated']);
     expect(parseIgnorit('# only\n\n# comments\n')).toEqual([]);
-    // One leading slash is the project root, so this is not an absolute path.
-    expect(parseIgnorit('/etc\n')).toEqual(['etc']);
-    expect(parseIgnorit(`src${BS}drop.ts\n/src/drop.ts\n`)).toEqual(['src/drop.ts']);
+    expect(parseIgnorit(`src${BS}drop.ts\n`)).toEqual(['src/drop.ts']);
+  });
+
+  it('rejects a leading slash as an absolute path, with the line number', () => {
+    expect(thrown('/etc\n')).toMatchObject({ reason: 'absolute', line: 1 });
+    expect(thrown('/./src/drop.ts\n').reason).toBe('absolute');
+    expect(thrown('/src/drop.ts\n')).toMatchObject({ reason: 'absolute', line: 1 });
+    const err = thrown('src/keep.ts\n/src/drop.ts\n');
+    expect(err).toMatchObject({ reason: 'absolute', line: 2 });
+    expect(err.message).toContain('2');
+    expect(err.message).not.toContain('src/drop.ts');
   });
 
   it('rejects a drive letter, a UNC path and a double slash, including one hiding behind a single slash', () => {

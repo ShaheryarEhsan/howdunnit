@@ -205,7 +205,7 @@ describe('root .ignorit exclusions', () => {
     }
   });
 
-  it('applies a backslash, one leading slash, a folder name and a different case, and ignores a nested file', async () => {
+  it('applies a backslash, a folder name and a different case, and ignores a nested file', async () => {
     const p = project();
     writeRel(p.root, 'src/drop.ts', 'export function DropFnMarker() { return 1; }\n');
     writeRel(p.root, 'app/keep.ts', 'export function KeepFnMarker() { return 1; }\n');
@@ -214,7 +214,7 @@ describe('root .ignorit exclusions', () => {
     writeRel(p.root, 'src2/keep.ts', 'export function Src2FnMarker() { return 1; }\n');
     writeRel(p.root, 'debug.log', 'export function RootLogMarker() { return 1; }\n');
     writeRel(p.root, 'dir/debug.log', 'export function NestedLogMarker() { return 1; }\n');
-    writeRel(p.root, '.ignorit', ['SRC/DROP.TS', '/src/my file.ts', `logs${BS}`, 'src', '*.log'].join('\n'));
+    writeRel(p.root, '.ignorit', ['SRC/DROP.TS', 'src/my file.ts', `logs${BS}`, 'src', '*.log'].join('\n'));
     writeRel(p.root, 'sub/.ignorit', 'app/keep.ts\n');
     await index(p);
     const names = rels(p.db);
