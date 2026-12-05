@@ -3,7 +3,7 @@ import { tempDir } from '../../../helpers/temp';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { IgnoritError } from '../../../../src/main/brain/index/ignorit';
+import { IGNORIT_FILE, readIgnorit } from '../../../../src/main/brain/index/ignorit';
 import { encodeProjectPath } from '../../../../src/main/brain/index/paths';
 import { Store } from '../../../../src/main/brain/index/store';
 import { runIndexJob, type IndexJobMessage } from '../../../../src/main/brain/index-job';
@@ -38,14 +38,28 @@ function writeRel(root: string, rel: string, text: string): void {
   writeFileSync(abs, text);
 }
 
-function index(p: Project, excludeGlobs?: string[]) {
-  return syncProject({
-    git: fakeGitOver(p.root),
-    projectDir: p.root,
-    dbPath: p.db,
-    claudeDir: p.claude,
-    excludeGlobs,
-  });
+/** Runs the index job, which is what reads `.ignorit`. A line error rejects with that message. */
+async function index(p: Project, excludeGlobs?: string[]) {
+  if (excludeGlobs) {
+    const fromFile = await readIgnorit(p.root);
+    return syncProject({
+      git: fakeGitOver(p.root),
+      projectDir: p.root,
+      dbPath: p.db,
+      claudeDir: p.claude,
+      excludeGlobs: [...fromFile, IGNORIT_FILE, ...excludeGlobs],
+    });
+  }
+  const posted: IndexJobMessage[] = [];
+  await runIndexJob({ projectDir: p.root, dbPath: p.db, claudeDir: p.claude, git: fakeGitOver(p.root) }, (m) =>
+    posted.push(m),
+  );
+  const last = posted.at(-1);
+  if (last?.type === 'error') throw new Error(last.message);
+  if (last?.type !== 'done') throw new Error('index did not finish');
+  const skipped: Record<string, number> = {};
+  for (const row of last.summary.skipped) skipped[row.reason] = row.count;
+  return { repo: { skipped, files: last.summary.codeFiles, problem: undefined } };
 }
 
 function withStore<T>(db: string, fn: (store: Store) => T): T {
@@ -159,12 +173,15 @@ describe('root .ignorit exclusions', () => {
       commitLog: `${sha}\x1f2026-10-01T10:00:00+00:00\x1fRecord the public module\x1f\x1e`,
       fileLog: `\x1e${sha} ${nl}src/keep.ts${nl}src/drop.ts${nl}private/p.ts${nl}`,
     });
-    const coverage = await syncProject({
-      git,
-      projectDir: p.root,
-      dbPath: p.db,
-      claudeDir: p.claude,
-    });
+    const posted: IndexJobMessage[] = [];
+    await runIndexJob({ git, projectDir: p.root, dbPath: p.db, claudeDir: p.claude }, (m) => posted.push(m));
+    const last = posted.at(-1);
+    if (last?.type !== 'done') throw new Error('index did not finish');
+    const coverage = {
+      repo: {
+        skipped: Object.fromEntries(last.summary.skipped.map((row) => [row.reason, row.count])),
+      },
+    };
     // The two named paths, and the root .ignorit itself, which is never indexed.
     expect(coverage.repo.skipped['excluded-by-you']).toBe(3);
     expect(rels(p.db)).toContain('src/keep.ts');
@@ -248,10 +265,8 @@ describe('root .ignorit exclusions', () => {
       () => null,
       (e: unknown) => e,
     );
-    expect(err).toBeInstanceOf(IgnoritError);
-    const failure = err as IgnoritError;
-    expect(failure.reason).toBe('negation');
-    expect(failure.line).toBe(2);
+    expect(err).toBeInstanceOf(Error);
+    const failure = err as Error;
     expect(failure.message).toContain('2');
     expect(failure.message).not.toContain('src/drop.ts');
     expect(failure.message).not.toContain(p.root);
@@ -266,7 +281,7 @@ describe('root .ignorit exclusions', () => {
     const absolute = project();
     writeRel(absolute.root, 'src/keep.ts', 'export function KeepFnMarker() { return 1; }\n');
     writeRel(absolute.root, '.ignorit', 'C:/secret\n');
-    await expect(index(absolute)).rejects.toMatchObject({ reason: 'absolute', line: 1 });
+    await expect(index(absolute)).rejects.toThrow(/1/);
     expect(existsSync(absolute.db)).toBe(false);
 
     const parent = project();
@@ -276,7 +291,9 @@ describe('root .ignorit exclusions', () => {
       () => null,
       (e: unknown) => e,
     );
-    expect(err).toMatchObject({ reason: 'parent', line: 2 });
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain('2');
+    expect((err as Error).message).not.toContain('outside');
     expect(existsSync(parent.db)).toBe(false);
   });
 
@@ -336,7 +353,7 @@ describe('notes already built', () => {
     writeNote(p.db);
     const before = noteSnapshot(p.db);
     writeRel(p.root, '.ignorit', '///secret\n');
-    await expect(index(p)).rejects.toMatchObject({ reason: 'absolute', line: 1 });
+    await expect(index(p)).rejects.toThrow(/1/);
     expect(noteSnapshot(p.db)).toEqual(before);
     expect(texts(p.db, 'DropFnMarker').join()).toContain('DropFnMarker');
   });

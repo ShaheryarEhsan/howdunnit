@@ -13,7 +13,6 @@ import { langOf, roleOf } from './facts';
 import { indexRepoFile, pathTokens } from './repo-index';
 import { contentSkip, HEAD_BYTES, WHOLE_READ_MAX, WINDOW_READ_MAX, type PolicySkip } from './file-policy';
 import { pathVerdicts } from './path-policy';
-import { IGNORIT_FILE, readIgnorit } from './ignorit';
 import { addSkipExample, isBinary, listRepoFiles, userExcluder, type RepoFile } from './repo';
 import { readWindows, WindowStop } from './window-reader';
 import { ClaudeCodeSource } from './sources/claude-code';
@@ -103,12 +102,8 @@ const unchanged = (row: { size: number; mtimeMs: number } | undefined, size: num
 
 /** Bring one project's index up to date and report its coverage. Reads the project and ~/.claude; writes only the index file. */
 export async function syncIndex(o: SyncOptions): Promise<Coverage> {
-  const projectDir = resolve(o.projectDir);
-  // Read before the index is opened: a bad .ignorit rejects the run and leaves stored notes and files as they were.
-  // The patterns are exclusions only. A leading "!" is rejected while the file is read, because that character re-includes in excludeGlobs.
-  // The file itself is left out of the index, so the names it lists are not stored or sent on a later prepare.
-  const excludeGlobs = [IGNORIT_FILE, ...(o.excludeGlobs ?? []), ...(await readIgnorit(projectDir))];
   const started = Date.now();
+  const projectDir = resolve(o.projectDir);
   const store = new Store(o.dbPath);
   const git = o.git ?? runGit;
   try {
@@ -144,7 +139,7 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
       store.meta.get('index-version') !== String(PARSER_VERSION) || !store.fileTable.hasCurrentFileIndex();
     // While a full re-read runs the file table is half old and half new: the marker comes off and goes back on after the pass.
     if (rebuild && store.meta.get('repo-schema') !== undefined) store.meta.set('repo-schema', '0');
-    const repo = await syncRepo(store, projectDir, excludeGlobs, rebuild, git, o.progress);
+    const repo = await syncRepo(store, projectDir, o.excludeGlobs ?? [], rebuild, git, o.progress);
     o.progress?.({ phase: 'git' });
     // When git can't read the repo, what earlier runs indexed is kept rather than wiped.
     let commits = repo.problem ? undefined : await gitCommits(projectDir, undefined, git);
@@ -161,7 +156,7 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
         console.warn('commit file lists could not be read; keeping the earlier ones');
       // A path is stored and (in commit summaries) sent: it passes the same rule as the working tree.
       const touched = [...new Set(files.flatMap((c) => c.paths))];
-      const verdicts = await pathVerdicts(touched, userExcluder(excludeGlobs));
+      const verdicts = await pathVerdicts(touched, userExcluder(o.excludeGlobs ?? []));
       const kept = new Set(touched.filter((_, i) => verdicts[i] === 'ok'));
       store.docs.replaceSource(
         'git',

@@ -91,11 +91,13 @@ function normalizePattern(trimmed: string, line: number): string {
   const rooted = slashed.startsWith('/') ? slashed.slice(1) : slashed;
   if (rooted.startsWith('//') || /^[A-Za-z]:/.test(rooted)) throw new IgnoritError('absolute', line);
   if (rooted.startsWith('!')) throw new IgnoritError('negation', line);
+  const folder = rooted.endsWith('/');
   const parts = rooted.split('/');
   if (parts.includes('..')) throw new IgnoritError('parent', line);
   const pattern = parts.filter((part) => part !== '' && part !== '.').join('/');
   if (pattern === '') throw new IgnoritError('empty', line);
-  return pattern;
+  // A trailing slash marks a folder. Matching still covers the folder and everything under it.
+  return folder ? `${pattern}/` : pattern;
 }
 
 /** Patterns from the root `.ignorit`, or none when that file is absent. A nested file is not read. A bad file throws. */
@@ -106,7 +108,7 @@ export async function readIgnorit(root: string): Promise<string[]> {
     info = await lstat(abs);
   } catch (err) {
     if (errno(err) === 'ENOENT') return [];
-    throw new IgnoritError('unreadable');
+    throw err;
   }
   if (info.isSymbolicLink()) {
     let target: string;
@@ -124,14 +126,12 @@ export async function readIgnorit(root: string): Promise<string[]> {
       throw new IgnoritError('unreadable');
     }
   }
+  // A directory is not an empty list: reading it fails closed with EISDIR, including on Windows,
+  // where a raw read of a directory is not always reported as EISDIR.
+  if (info.isDirectory()) throw Object.assign(new Error('EISDIR'), { code: 'EISDIR' });
   if (!info.isFile()) throw new IgnoritError('not-a-file');
   if (info.size > IGNORIT_MAX_FILE_BYTES) throw new IgnoritError('file-too-large');
-  let buf: Buffer;
-  try {
-    buf = await readFile(abs);
-  } catch {
-    throw new IgnoritError('unreadable');
-  }
+  const buf = await readFile(abs);
   if (buf.length > IGNORIT_MAX_FILE_BYTES) throw new IgnoritError('file-too-large');
   if (!isUtf8(buf)) throw new IgnoritError('invalid-utf8');
   return parseIgnorit(buf.toString('utf8'));

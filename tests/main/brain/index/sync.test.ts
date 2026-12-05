@@ -1437,7 +1437,8 @@ describe('.ignorit patterns as exclude globs', () => {
         store.close();
       }
     };
-    const covered = (list: string[]): string[] => list.filter((item) => item === 'private' || item.startsWith('private/'));
+    const covered = (list: string[]): string[] =>
+      list.filter((item) => item === 'private' || item.startsWith('private/'));
     await syncProject({ projectDir: fx.project, dbPath: db, claudeDir: fx.claudeDir, git, excludeGlobs: [] });
     expect(rows().files).toContain('private/secret.ts');
     expect(covered(rows().commits)).toEqual(['private/secret.ts']);
