@@ -5,10 +5,12 @@ import { describe, expect, it } from 'vitest';
 import {
   IGNORIT_MAX_FILE_BYTES,
   IGNORIT_MAX_LINE_CHARS,
+  IGNORIT_MAX_WILDCARDS,
   IgnoritError,
   parseIgnorit,
   readIgnorit,
 } from '../../../../src/main/brain/index/ignorit';
+import { userExcluder } from '../../../../src/main/brain/index/repo';
 
 const BS = String.fromCharCode(92);
 const NUL = String.fromCharCode(0);
@@ -50,6 +52,7 @@ describe('the .ignorit limits', () => {
   it('are 512 characters on a line and 64 KiB in the file', () => {
     expect(IGNORIT_MAX_LINE_CHARS).toBe(512);
     expect(IGNORIT_MAX_FILE_BYTES).toBe(64 * 1024);
+    expect(IGNORIT_MAX_WILDCARDS).toBe(8);
   });
 });
 
@@ -178,6 +181,32 @@ describe('parseIgnorit', () => {
     const accented = '\u00e9'.repeat(IGNORIT_MAX_LINE_CHARS);
     expect(Buffer.byteLength(accented)).toBe(IGNORIT_MAX_LINE_CHARS * 2);
     expect(parseIgnorit(accented)).toEqual([accented]);
+  });
+
+  it('accepts a pattern with 8 wildcards and rejects a line with more, by line number', () => {
+    const eight = `${'*a'.repeat(8)}b`;
+    expect(parseIgnorit(eight)).toEqual([eight]);
+    const hostile = `${'*a'.repeat(9)}b`;
+    const started = performance.now();
+    const err = thrown(`${hostile}\n`);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(err).toMatchObject({ reason: 'wildcards', line: 1 });
+    expect(err.message).toContain('1');
+    expect(err.message).not.toContain(hostile);
+    expect(thrown(`src/keep.ts\n${'?'.repeat(9)}\n`)).toMatchObject({
+      reason: 'wildcards',
+      line: 2,
+    });
+  });
+
+  it('matches an 8-wildcard pattern against a 40-character path in well under a second', () => {
+    const pattern = `${'*a'.repeat(8)}b`;
+    const path = 'a'.repeat(40);
+    const excludes = userExcluder([pattern]);
+    const started = performance.now();
+    const matched = excludes(path);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(matched).toBe(false);
   });
 
   it('rejects a line of 513 characters', () => {
