@@ -212,6 +212,15 @@ describe('parseIgnorit', () => {
       for (const text of texts) expect(globMatches(glob, text)).toBe(globToRegExp(glob).test(text));
   });
 
+  it('lets ? match one non-slash character and not a slash', () => {
+    expect(globMatches('?', 'a')).toBe(true);
+    expect(globMatches('?', 'ab')).toBe(false);
+    expect(globMatches('?', '')).toBe(false);
+    expect(globMatches('?', '/')).toBe(false);
+    expect(globMatches('a?c', 'abc')).toBe(true);
+    expect(globMatches('a?c', 'a/c')).toBe(false);
+  });
+
   it('matches an 8-wildcard pattern against a 40-character path in well under a second', () => {
     const pattern = `${'*a'.repeat(8)}b`;
     const path = 'a'.repeat(40);

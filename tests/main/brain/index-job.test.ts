@@ -1,5 +1,5 @@
 import { tempDir } from '../../helpers/temp';
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Coverage } from '../../../src/main/brain/types';
@@ -289,6 +289,21 @@ describe('.ignorit through the index job', () => {
     expect(JSON.stringify(posted)).not.toContain(fx.project);
     expect(storedRows(db, fx.project)).toEqual(before);
     expect(storedRows(db, fx.project).files).not.toContain('src/fresh.ts');
+  });
+
+  it('leaves a symlinked .ignorit out of the file index', async (ctx) => {
+    const fx = createFixtureProject(tempDir('job-link-'));
+    const rules = join(fx.project, 'rules.txt');
+    writeFileSync(rules, 'private\n');
+    try {
+      symlinkSync(rules, join(fx.project, '.ignorit'));
+    } catch {
+      return ctx.skip('this OS refused to create a file symlink');
+    }
+    const db = join(fx.base, 'i.db');
+    const posted = await job(fx.project, db, fx.claudeDir);
+    expect(posted.at(-1)?.type).toBe('done');
+    expect(storedRows(db, fx.project).files).not.toContain('.ignorit');
   });
 
   it('posts Indexing failed (EACCES) when .ignorit cannot be read', async (ctx) => {
