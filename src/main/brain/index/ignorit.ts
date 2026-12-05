@@ -117,7 +117,19 @@ export async function readIgnorit(root: string): Promise<string[]> {
   try {
     info = await lstat(abs);
   } catch (err) {
-    if (errno(err) === 'ENOENT') return [];
+    if (errno(err) === 'ENOENT') {
+      // Windows reports ENOENT, not ENOTDIR, for "<file>\\.ignorit" when the root is a file.
+      // A root that is not a directory still fails closed, with the same code both platforms use on Linux.
+      let rootInfo;
+      try {
+        rootInfo = await lstat(root);
+      } catch (rootErr) {
+        if (errno(rootErr) === 'ENOENT') return [];
+        throw rootErr;
+      }
+      if (!rootInfo.isDirectory()) throw Object.assign(new Error('ENOTDIR'), { code: 'ENOTDIR' });
+      return [];
+    }
     throw err;
   }
   if (info.isSymbolicLink()) {

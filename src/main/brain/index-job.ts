@@ -37,11 +37,11 @@ export async function runIndexJob(
     // The file is read here, not inside the sync, so a caller that passes its own exclude globs is unchanged.
     // The root file is left out only when it exists: adding it for every project would change the policy
     // fingerprint and force a full re-read of projects that have no exclusion list.
-    const ignoritPath = join(input.projectDir, IGNORIT_FILE);
-    let excludeGlobs: string[] = [];
+    const patterns = await readIgnorit(input.projectDir);
+    let excludeGlobs = patterns;
     try {
-      await lstat(ignoritPath);
-      excludeGlobs = [...(await readIgnorit(input.projectDir)), IGNORIT_FILE];
+      const st = await lstat(join(input.projectDir, IGNORIT_FILE));
+      if (st.isFile() || st.isSymbolicLink()) excludeGlobs = [...patterns, IGNORIT_FILE];
     } catch (err) {
       if (errorCode(err) !== 'ENOENT') throw err;
     }

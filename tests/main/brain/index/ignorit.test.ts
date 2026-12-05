@@ -289,6 +289,7 @@ describe('readIgnorit', () => {
     const root = rootDir();
     const file = join(root, 'not-a-folder');
     writeFileSync(file, 'x');
+    // Windows lstat of "<file>\\.ignorit" is ENOENT. The reader still reports ENOTDIR.
     await expect(readIgnorit(file)).rejects.toMatchObject({ code: 'ENOTDIR' });
   });
 
