@@ -169,6 +169,34 @@ describe('.ignorit through the index job', () => {
     );
   };
 
+  it('keeps the policy fingerprint and does not re-read when there is no .ignorit', async () => {
+    const fx = createFixtureProject(tempDir('job-fp-'));
+    const db = join(fx.base, 'i.db');
+    const git = fakeGit();
+    await syncProject({ projectDir: fx.project, dbPath: db, claudeDir: fx.claudeDir, git });
+    const before = new Store(db);
+    let policy = '';
+    try {
+      policy = before.meta.get('policy') ?? '';
+      rawSql(before, "UPDATE files SET content_hash = 'sentinel' WHERE kind = 'repo'").run();
+    } finally {
+      before.close();
+    }
+    const posted = await job(fx.project, db, fx.claudeDir, git);
+    expect(posted.at(-1)?.type).toBe('done');
+    const after = new Store(db);
+    try {
+      expect(after.meta.get('policy')).toBe(policy);
+      const hashes = rawSql(after, "SELECT content_hash AS h FROM files WHERE kind = 'repo'").all() as Array<{
+        h: string;
+      }>;
+      expect(hashes.length).toBeGreaterThan(0);
+      expect(hashes.every((row) => row.h === 'sentinel')).toBe(true);
+    } finally {
+      after.close();
+    }
+  });
+
   it('indexes the same repo rows as a sync with no exclusions when the file is absent', async () => {
     const left = createFixtureProject(tempDir('job-same-a-'));
     const right = createFixtureProject(tempDir('job-same-b-'));
