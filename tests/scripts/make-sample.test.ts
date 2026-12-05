@@ -1,9 +1,114 @@
 import { tempDir } from '../helpers/temp';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { fromRoot } from '../helpers/paths';
+import { fakeGit } from '../helpers/fake-git';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { syncProject } from '../../src/main/brain/sync-project';
+import { Store } from '../../src/main/brain/index/store';
+import { encodeProjectPath } from '../../src/main/brain/index/paths';
 import { checkTarget, commitPlan, makeSample, sampleFiles } from '../../scripts/make-sample.mjs';
+import * as sampleScript from '../../scripts/make-sample.mjs';
+
+/** The question whose answer lives only in the synthetic conversation. */
+const ALERT_QUESTION = 'Why do failure alerts go through the Logic App la-billing-alerts instead of emailing directly?';
+
+interface SampleArgs {
+  folder: string;
+  withConversation: boolean;
+  claudeDir?: string;
+}
+
+interface SessionLine {
+  type: string;
+  cwd: string;
+  timestamp: string;
+  uuid: string;
+  message: { content: unknown };
+}
+
+const SCRIPT = fromRoot('scripts', 'make-sample.mjs');
+const DEFAULT_FOLDER = resolve(fromRoot(), '..', 'howdunnit-sample');
+
+function parseSampleArgs(argv: string[]): SampleArgs {
+  const fn = (sampleScript as { parseSampleArgs?: (argv: string[]) => SampleArgs }).parseSampleArgs;
+  expect(fn, 'parseSampleArgs').toBeTypeOf('function');
+  return fn!(argv);
+}
+
+function writeConversation(projectDir: string, claudeDir: string): string {
+  const fn = (sampleScript as { writeConversation?: (projectDir: string, claudeDir: string) => string })
+    .writeConversation;
+  expect(fn, 'writeConversation').toBeTypeOf('function');
+  return fn!(projectDir, claudeDir);
+}
+
+function conversationReason(): string {
+  const fn = (sampleScript as { conversationReason?: () => string }).conversationReason;
+  expect(fn, 'conversationReason').toBeTypeOf('function');
+  return fn!();
+}
+
+function isAssertion(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AssertionError';
+}
+
+function usageMessage(argv: string[]): string {
+  try {
+    parseSampleArgs(argv);
+  } catch (error) {
+    if (isAssertion(error)) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    expect(message).not.toMatch(/\r|\n/);
+    expect(message).toMatch(/Usage:/);
+    return message;
+  }
+  expect.fail('parseSampleArgs should have thrown');
+}
+
+function filesIn(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...filesIn(full));
+    else out.push(full);
+  }
+  return out.sort();
+}
+
+function sessionLines(file: string): SessionLine[] {
+  return readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line) as SessionLine);
+}
+
+function lineText(line: SessionLine): string {
+  const content = line.message?.content;
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((block) => {
+      if (typeof block !== 'object' || block === null || !('text' in block)) return '';
+      return typeof block.text === 'string' ? block.text : '';
+    })
+    .join('\n');
+}
+
+function childEnv(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined) delete env[key];
+    else env[key] = value;
+  }
+  return env;
+}
+
+function runSample(args: string[], env: NodeJS.ProcessEnv = process.env) {
+  return spawnSync(process.execPath, [SCRIPT, ...args], { cwd: tmp, env, encoding: 'utf8' });
+}
 
 let tmp: string;
 beforeEach(() => {
@@ -43,7 +148,7 @@ describe('the files', () => {
     expect(JSON.parse(files.get('config/app.json')!)).toBeTypeOf('object');
   });
 
-  it('has the three questions in its README, and no secrets, no .env and no carriage returns', () => {
+  it('has its questions in the README, and no secrets, no .env and no carriage returns', () => {
     const readme = files.get('README.md')!;
     expect(JSON.parse(files.get('package.json')!).name).toEqual(expect.any(String));
     expect(readme).toContain('defines no GDPR data retention period');
@@ -51,6 +156,7 @@ describe('the files', () => {
       'How is proration calculated?',
       'Why did we move off Redis?',
       'What is our GDPR data retention period?',
+      ALERT_QUESTION,
     ])
       expect(readme).toContain(q);
     expect([...files.keys()].some((p) => /(^|\/)\.env/.test(p))).toBe(false);
@@ -134,5 +240,350 @@ describe('when making the sample cannot finish', { timeout: 30_000 }, () => {
       process.env.Path = saved.Path;
     }
     expect(existsSync(target)).toBe(false);
+  });
+});
+
+describe('parseSampleArgs', () => {
+  it('gives the default folder and no conversation when there are no arguments', () => {
+    const args = parseSampleArgs([]);
+    expect(args.folder).toBe(DEFAULT_FOLDER);
+    expect(args.withConversation).toBe(false);
+    expect(args.claudeDir).toBeUndefined();
+  });
+
+  it('takes a folder and nothing else', () => {
+    const args = parseSampleArgs(['out']);
+    expect(args.folder).toBe('out');
+    expect(args.withConversation).toBe(false);
+    expect(args.claudeDir).toBeUndefined();
+  });
+
+  it('treats the flag alone as the default folder with a conversation', () => {
+    const args = parseSampleArgs(['--with-conversation']);
+    expect(args.folder).toBe(DEFAULT_FOLDER);
+    expect(args.withConversation).toBe(true);
+    expect(args.claudeDir).toBeUndefined();
+    expect(args.folder).not.toContain('--with-conversation');
+  });
+
+  it('takes the folder when the flag comes first', () => {
+    const folder = join(tmp, 'out');
+    const args = parseSampleArgs(['--with-conversation', folder]);
+    expect(args.folder).toBe(folder);
+    expect(args.withConversation).toBe(true);
+    expect(args.claudeDir).toBeUndefined();
+  });
+
+  it('takes the folder when the flag comes after it', () => {
+    const folder = join(tmp, 'out');
+    const args = parseSampleArgs([folder, '--with-conversation']);
+    expect(args.folder).toBe(folder);
+    expect(args.withConversation).toBe(true);
+  });
+
+  it('keeps a --claude-dir value and never treats it as the folder', () => {
+    const folder = join(tmp, 'out');
+    const claude = join(tmp, 'claude');
+    const flagFirst = parseSampleArgs(['--with-conversation', '--claude-dir', claude, folder]);
+    expect(flagFirst).toMatchObject({ folder, withConversation: true, claudeDir: claude });
+    const folderFirst = parseSampleArgs([folder, '--claude-dir', 'x', '--with-conversation']);
+    expect(folderFirst).toMatchObject({ folder, withConversation: true, claudeDir: 'x' });
+    const flagOnly = parseSampleArgs(['--claude-dir', 'x', '--with-conversation']);
+    expect(flagOnly.folder).toBe(DEFAULT_FOLDER);
+    expect(flagOnly.claudeDir).toBe('x');
+    expect(flagOnly.withConversation).toBe(true);
+  });
+
+  it('keeps a folder that contains spaces', () => {
+    const args = parseSampleArgs(['billing sample']);
+    expect(args.folder).toBe('billing sample');
+    expect(args.withConversation).toBe(false);
+  });
+
+  it('accepts a repeated --with-conversation', () => {
+    const folder = join(tmp, 'out');
+    const args = parseSampleArgs(['--with-conversation', folder, '--with-conversation']);
+    expect(args.folder).toBe(folder);
+    expect(args.withConversation).toBe(true);
+    expect(args.claudeDir).toBeUndefined();
+  });
+
+  it('keeps a Windows path as the folder', () => {
+    const args = parseSampleArgs(['D:\\work\\sample', '--with-conversation']);
+    expect(args.folder).toBe('D:\\work\\sample');
+    expect(args.withConversation).toBe(true);
+  });
+
+  it('rejects an unknown flag with a one-line usage error', () => {
+    expect(usageMessage(['--made-up'])).toContain('--made-up');
+  });
+
+  it('rejects --claude-dir when no directory follows it', () => {
+    expect(usageMessage(['--with-conversation', '--claude-dir'])).toContain('--claude-dir');
+  });
+
+  it('rejects --claude-dir when the next word is a flag', () => {
+    expect(usageMessage(['--claude-dir', '--with-conversation'])).toContain('--claude-dir');
+  });
+
+  it('rejects two folders', () => {
+    const message = usageMessage(['one', 'two']);
+    expect(message).toContain('one');
+    expect(message).toContain('two');
+  });
+
+  it('rejects --claude-dir without --with-conversation', () => {
+    const message = usageMessage(['out', '--claude-dir', 'somewhere']);
+    expect(message).toContain('--claude-dir');
+    expect(message).toContain('--with-conversation');
+  });
+});
+
+describe('writeConversation', () => {
+  it('writes one JSONL file at the encoded project path, with the project path on every line', () => {
+    const project = join(tmp, 'sample');
+    const claude = join(tmp, 'claude');
+    mkdirSync(project);
+    const file = writeConversation(project, claude);
+    const resolved = resolve(project);
+    expect(file).toBe(join(resolve(claude), 'projects', encodeProjectPath(resolved), basename(file)));
+    expect(relative(resolve(claude), file).startsWith('..')).toBe(false);
+    expect(relative(resolved, file).startsWith('..')).toBe(true);
+    expect(filesIn(claude)).toEqual([file]);
+    const lines = sessionLines(file);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      expect(line.cwd).toBe(resolved);
+      expect(line.type).toEqual(expect.any(String));
+      expect(line.timestamp).toEqual(expect.any(String));
+      expect(line.uuid).toEqual(expect.any(String));
+      expect(line.message).toEqual(expect.any(Object));
+    }
+    const text = lines.map(lineText).join('\n');
+    expect(text).toContain(ALERT_QUESTION);
+    expect(text).toContain(conversationReason());
+  });
+
+  it('encodes a path with spaces, dots and a drive letter the way encodeProjectPath does', () => {
+    const project = 'D:\\work\\billing sample.app';
+    const claude = join(tmp, 'claude');
+    const file = writeConversation(project, claude);
+    const resolved = resolve(project);
+    expect(basename(dirname(file))).toBe(encodeProjectPath(resolved));
+    expect(file).toBe(join(resolve(claude), 'projects', encodeProjectPath(resolved), basename(file)));
+    for (const line of sessionLines(file)) expect(line.cwd).toBe(resolved);
+  });
+
+  it('creates the Claude folder when it does not exist yet', () => {
+    const claude = join(tmp, 'missing', 'claude');
+    expect(existsSync(claude)).toBe(false);
+    const file = writeConversation(join(tmp, 'proj'), claude);
+    expect(existsSync(file)).toBe(true);
+    expect(relative(claude, file).startsWith('..')).toBe(false);
+  });
+
+  it('uses the same session id on every run', () => {
+    const project = join(tmp, 'sample');
+    const first = basename(writeConversation(project, join(tmp, 'one')));
+    const second = basename(writeConversation(project, join(tmp, 'two')));
+    expect(first).toBe(second);
+    expect(first.endsWith('.jsonl')).toBe(true);
+    expect(first.length).toBeGreaterThan('.jsonl'.length);
+  });
+
+  it('throws when the session file already exists and leaves it unchanged', () => {
+    const project = join(tmp, 'sample');
+    const claude = join(tmp, 'claude');
+    const file = writeConversation(project, claude);
+    const before = readFileSync(file);
+    expect(() => writeConversation(project, claude)).toThrow(file);
+    expect(readFileSync(file)).toEqual(before);
+  });
+
+  it('throws a clear message when the Claude path is a file and leaves nothing behind', () => {
+    const claude = join(tmp, 'claude-file');
+    writeFileSync(claude, 'not a directory');
+    const before = readdirSync(tmp).sort();
+    let message = '';
+    try {
+      writeConversation(join(tmp, 'proj'), claude);
+    } catch (error) {
+      if (isAssertion(error)) throw error;
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain(claude);
+    expect(message.toLowerCase()).toContain('file');
+    expect(readdirSync(tmp).sort()).toEqual(before);
+    expect(readFileSync(claude, 'utf8')).toBe('not a directory');
+  });
+});
+
+describe('the conversation reason', () => {
+  it('appears in neither the commit plan nor the sample files', () => {
+    const reason = conversationReason();
+    expect(reason.length).toBeGreaterThan(40);
+    expect(reason).not.toContain(ALERT_QUESTION);
+    for (const commit of commitPlan()) {
+      expect(commit.subject).not.toContain(reason);
+      expect(commit.body).not.toContain(reason);
+    }
+    for (const [path, text] of sampleFiles()) expect(text, path).not.toContain(reason);
+  });
+});
+
+describe('the sample command', { timeout: 60_000 }, () => {
+  it('without the flag, writes the sample as it does today and nothing under the Claude folder', () => {
+    const project = join(tmp, 'sample');
+    const claude = join(tmp, 'claude');
+    mkdirSync(claude);
+    const result = runSample([project], childEnv({ CLAUDE_CONFIG_DIR: claude }));
+    expect(result.status, result.stderr).toBe(0);
+    expect(filesIn(claude)).toEqual([]);
+    expect(result.stdout).toContain(resolve(project));
+    expect(result.stdout).not.toContain(claude);
+    expect(result.stdout).not.toMatch(/outside the sample folder/);
+    const count = execFileSync('git', ['rev-list', '--count', 'HEAD'], { cwd: project, encoding: 'utf8' }).trim();
+    expect(count).toBe(String(commitPlan().length));
+    for (const [path, text] of sampleFiles()) expect(readFileSync(join(project, path), 'utf8'), path).toBe(text);
+  });
+
+  it('with --with-conversation and --claude-dir, writes one file and names that path', () => {
+    const project = join(tmp, 'sample');
+    const claude = join(tmp, 'claude');
+    const elsewhere = join(tmp, 'from-env');
+    mkdirSync(elsewhere);
+    const result = runSample(
+      ['--with-conversation', '--claude-dir', claude, project],
+      childEnv({ CLAUDE_CONFIG_DIR: elsewhere }),
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const files = filesIn(claude);
+    expect(files).toHaveLength(1);
+    expect(dirname(files[0])).toBe(join(claude, 'projects', encodeProjectPath(resolve(project))));
+    expect(files[0].endsWith('.jsonl')).toBe(true);
+    expect(filesIn(elsewhere)).toEqual([]);
+    expect(result.stdout).toContain(files[0]);
+    expect(result.stdout).toMatch(/outside the sample folder/);
+    expect(result.stdout).toContain('--with-conversation');
+    for (const [path, text] of sampleFiles()) expect(readFileSync(join(project, path), 'utf8'), path).toBe(text);
+  });
+
+  it('uses CLAUDE_CONFIG_DIR when --claude-dir is omitted', () => {
+    const project = join(tmp, 'sample');
+    const claude = join(tmp, 'from-env');
+    const result = runSample([project, '--with-conversation'], childEnv({ CLAUDE_CONFIG_DIR: claude }));
+    expect(result.status, result.stderr).toBe(0);
+    const files = filesIn(claude);
+    expect(files).toHaveLength(1);
+    expect(dirname(files[0])).toBe(join(claude, 'projects', encodeProjectPath(resolve(project))));
+    expect(result.stdout).toContain(files[0]);
+    expect(relative(claude, files[0]).startsWith('..')).toBe(false);
+  });
+
+  it('uses ~/.claude when CLAUDE_CONFIG_DIR is unset', () => {
+    const home = join(tmp, 'home');
+    const project = join(tmp, 'sample');
+    mkdirSync(home);
+    const result = runSample(
+      [project, '--with-conversation'],
+      childEnv({ CLAUDE_CONFIG_DIR: undefined, HOME: home, USERPROFILE: home }),
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const claude = join(home, '.claude');
+    const files = filesIn(claude);
+    expect(files).toHaveLength(1);
+    expect(dirname(files[0])).toBe(join(claude, 'projects', encodeProjectPath(resolve(project))));
+    expect(result.stdout).toContain(files[0]);
+    expect(relative(home, files[0]).startsWith('..')).toBe(false);
+  });
+
+  it('refuses to overwrite an existing session file and writes no sample file', () => {
+    const project = join(tmp, 'sample');
+    const claude = join(tmp, 'claude');
+    const file = writeConversation(project, claude);
+    const before = readFileSync(file);
+    const result = runSample([project, '--with-conversation', '--claude-dir', claude]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(file);
+    expect(existsSync(project)).toBe(false);
+    expect(readFileSync(file)).toEqual(before);
+    expect(filesIn(claude)).toEqual([file]);
+  });
+
+  it('still reports a non-empty target and writes no conversation', () => {
+    const project = join(tmp, 'busy');
+    const claude = join(tmp, 'claude');
+    mkdirSync(project);
+    writeFileSync(join(project, 'a.txt'), 'a');
+    const result = runSample([project, '--with-conversation', '--claude-dir', claude]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/not empty/);
+    expect(result.stderr).toContain(resolve(project));
+    expect(existsSync(claude)).toBe(false);
+    expect(existsSync(join(project, '.git'))).toBe(false);
+    expect(readFileSync(join(project, 'a.txt'), 'utf8')).toBe('a');
+  });
+
+  it('still reports a file target and writes no conversation', () => {
+    const project = join(tmp, 'a-file');
+    const claude = join(tmp, 'claude');
+    writeFileSync(project, 'x');
+    const result = runSample(['--with-conversation', '--claude-dir', claude, project]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/is a file/);
+    expect(result.stderr).toContain(resolve(project));
+    expect(existsSync(claude)).toBe(false);
+    expect(readFileSync(project, 'utf8')).toBe('x');
+  });
+
+  it('an unknown flag exits with a one-line usage error and writes nothing', () => {
+    expectUsageFailure(['--made-up']);
+  });
+
+  it('a missing --claude-dir value exits with a one-line usage error and writes nothing', () => {
+    expectUsageFailure(['--with-conversation', '--claude-dir']);
+  });
+
+  it('a second folder exits with a one-line usage error and writes nothing', () => {
+    expectUsageFailure([join(tmp, 'one'), join(tmp, 'two')]);
+  });
+
+  it('--claude-dir without the flag exits with a one-line usage error and writes nothing', () => {
+    expectUsageFailure(['--claude-dir', join(tmp, 'claude')]);
+  });
+});
+
+function expectUsageFailure(args: string[]): void {
+  writeFileSync(join(tmp, 'marker'), 'keep');
+  const untouched = existsSync(DEFAULT_FOLDER) ? statSync(DEFAULT_FOLDER).mtimeMs : undefined;
+  const result = runSample(args);
+  expect(result.status).toBe(1);
+  const line = (result.stderr ?? '').trim();
+  expect(line).not.toMatch(/\r|\n/);
+  expect(line).toMatch(/Usage:/);
+  expect(readdirSync(tmp).sort()).toEqual(['marker']);
+  if (untouched === undefined) expect(existsSync(DEFAULT_FOLDER)).toBe(false);
+  else expect(statSync(DEFAULT_FOLDER).mtimeMs).toBe(untouched);
+}
+
+describe('Claude Code round trip', { timeout: 60_000 }, () => {
+  it('includes the session and stores the reason in a message document', async () => {
+    const project = join(tmp, 'sample');
+    const claude = join(tmp, 'claude');
+    const db = join(tmp, 'index.db');
+    makeSample(project);
+    const file = writeConversation(project, claude);
+    const reason = conversationReason();
+    const coverage = await syncProject({ git: fakeGit(), projectDir: project, dbPath: db, claudeDir: claude });
+    expect(coverage.sessions.included).toBe(1);
+    expect(coverage.excludedSessions).toEqual([]);
+    expect(coverage.malformedLines).toBe(0);
+    const store = new Store(db);
+    try {
+      const docs = store.docs.docsOf(file);
+      expect(docs.some((doc) => doc.kind === 'message' && doc.text.includes(reason))).toBe(true);
+    } finally {
+      store.close();
+    }
   });
 });
