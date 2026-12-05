@@ -2,15 +2,18 @@ import { tempDir } from '../../../helpers/temp';
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { syncProject as syncWithGit, type SyncOptions } from '../../../../src/main/brain/sync-project';
 import { runGit, type GitRunner } from '../../../../src/main/brain/index/git';
 import { failingFs } from '../../../helpers/failing-fs';
 import { ClaudeCodeSource } from '../../../../src/main/brain/index/sources/claude-code';
+import { createFixtureProject } from '../../../helpers/fixture-project';
 import { fakeGit, fakeGitOver, filesUnder } from '../../../helpers/fake-git';
+import { rawSql } from '../../../helpers/raw-sql';
 import { REAL_GIT_LIMIT } from '../../../helpers/real-git-limit';
 import { Store } from '../../../../src/main/brain/index/store';
 import { toFtsQuery } from '../../../../src/main/brain/retrieve/query';
+import { readIgnorit } from '../../../../src/main/brain/index/ignorit';
 import { encodeProjectPath } from '../../../../src/main/brain/index/paths';
 import type { DocKind } from '../../../../src/main/brain/types';
 
@@ -1398,5 +1401,66 @@ the memory key is ${key}`,
     expect(find(t.db, 'beforebad')).toHaveLength(1);
     expect(find(t.db, 'afterbad')).toHaveLength(1);
     expect(find(t.db, 'othersession')).toHaveLength(1);
+  });
+});
+
+describe('.ignorit patterns as exclude globs', () => {
+  it('drops store rows the rule covers and restores them when the rule is removed', async () => {
+    const fx = createFixtureProject(tempDir('sync-ign-'));
+    mkdirSync(join(fx.project, 'private'), { recursive: true });
+    writeFileSync(join(fx.project, 'private', 'secret.ts'), 'export function secretMarker() { return 1; }\n');
+    const db = join(fx.base, 'idx.db');
+    const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+    const nl = '\n';
+    const git = fakeGit({
+      files: () => filesUnder(fx.project),
+      commitLog: `${sha}\x1f2026-10-01T10:00:00+00:00\x1fadd secret\x1f\x1e`,
+      fileLog: `\x1e${sha} ${nl}private/secret.ts${nl}src/queue.ts${nl}`,
+    });
+    const rel = (abs: string): string => relative(fx.project, abs).split('\\').join('/');
+    const rows = () => {
+      const store = new Store(db);
+      try {
+        const files = (
+          rawSql(store, "SELECT path FROM files WHERE kind = 'repo'").all() as Array<{ path: string }>
+        ).map((row) => rel(row.path));
+        const chunks = (
+          rawSql(store, "SELECT source FROM docs WHERE kind = 'code'").all() as Array<{ source: string }>
+        ).map((row) => rel(row.source));
+        const symbols = rawSql(
+          store,
+          'SELECT fi.rel AS rel FROM symbols s JOIN file_index fi ON fi.id = s.file_id',
+        ).all() as Array<{ rel: string }>;
+        const commits = store.docs.commitFileRows().map((row) => row.path);
+        return { files, chunks, symbols: symbols.map((row) => row.rel), commits };
+      } finally {
+        store.close();
+      }
+    };
+    const covered = (list: string[]): string[] =>
+      list.filter((item) => item === 'private' || item.startsWith('private/'));
+    await syncProject({ projectDir: fx.project, dbPath: db, claudeDir: fx.claudeDir, git, excludeGlobs: [] });
+    expect(rows().files).toContain('private/secret.ts');
+    expect(covered(rows().commits)).toEqual(['private/secret.ts']);
+
+    writeFileSync(join(fx.project, '.ignorit'), 'private\n');
+    const patterns = await readIgnorit(fx.project);
+    expect(patterns).toEqual(['private']);
+    await syncProject({ projectDir: fx.project, dbPath: db, claudeDir: fx.claudeDir, git, excludeGlobs: patterns });
+    const hidden = rows();
+    expect(covered(hidden.files)).toEqual([]);
+    expect(covered(hidden.chunks)).toEqual([]);
+    expect(covered(hidden.symbols)).toEqual([]);
+    expect(covered(hidden.commits)).toEqual([]);
+    expect(hidden.files).toContain('src/queue.ts');
+    expect(hidden.commits).toContain('src/queue.ts');
+
+    rmSync(join(fx.project, '.ignorit'));
+    await syncProject({ projectDir: fx.project, dbPath: db, claudeDir: fx.claudeDir, git, excludeGlobs: [] });
+    const restored = rows();
+    expect(restored.files).toContain('private/secret.ts');
+    expect(restored.chunks).toContain('private/secret.ts');
+    expect(restored.symbols).toContain('private/secret.ts');
+    expect(restored.commits).toContain('private/secret.ts');
   });
 });
