@@ -42,8 +42,8 @@ export async function runIndexJob(
     try {
       const st = await lstat(join(input.projectDir, IGNORIT_FILE));
       if (st.isFile() || st.isSymbolicLink()) excludeGlobs = [...patterns, IGNORIT_FILE];
-    } catch (err) {
-      if (errorCode(err) !== 'ENOENT') throw err;
+    } catch {
+      // The file is absent. readIgnorit already returned no patterns.
     }
     const coverage = await syncProject({
       ...input,

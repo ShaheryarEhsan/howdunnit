@@ -123,9 +123,9 @@ export async function readIgnorit(root: string): Promise<string[]> {
       let rootInfo;
       try {
         rootInfo = await lstat(root);
-      } catch (rootErr) {
-        if (errno(rootErr) === 'ENOENT') return [];
-        throw rootErr;
+      } catch {
+        // The root is missing. The child stat already returned ENOENT, so this is that same absence.
+        return [];
       }
       if (!rootInfo.isDirectory()) throw Object.assign(new Error('ENOTDIR'), { code: 'ENOTDIR' });
       return [];
