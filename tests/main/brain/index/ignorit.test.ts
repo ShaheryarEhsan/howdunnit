@@ -103,7 +103,11 @@ describe('parseIgnorit', () => {
   it('strips one leading slash, drops "." and empty segments, and collapses spellings of one pattern', () => {
     expect(parseIgnorit('/src/drop.ts\n')).toEqual(['src/drop.ts']);
     expect(parseIgnorit('./src/./drop.ts\n/./src//drop.ts\n')).toEqual(['src/drop.ts']);
-    expect(parseIgnorit('private/\nprivate\n')).toEqual(['private']);
+    expect(parseIgnorit('private/\nprivate\n')).toEqual(['private/', 'private']);
+    expect(parseIgnorit(`src${BS}generated\n`)).toEqual(['src/generated']);
+    expect(parseIgnorit('# only\n\n# comments\n')).toEqual([]);
+    // One leading slash is the project root, so this is not an absolute path.
+    expect(parseIgnorit('/etc\n')).toEqual(['etc']);
     expect(parseIgnorit(`src${BS}drop.ts\n/src/drop.ts\n`)).toEqual(['src/drop.ts']);
   });
 
@@ -235,8 +239,12 @@ describe('readIgnorit', () => {
   it('rejects a directory, a file past 64 KiB and text that is not UTF-8, with no line number', async () => {
     const asDir = rootDir();
     mkdirSync(join(asDir, '.ignorit'));
-    await expect(readIgnorit(asDir)).rejects.toMatchObject({ reason: 'not-a-file' });
-    await expect(readIgnorit(asDir)).rejects.toMatchObject({ line: undefined });
+    const dirErr = await readIgnorit(asDir).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(dirErr).toMatchObject({ code: 'EISDIR' });
+    expect(dirErr).not.toBeInstanceOf(IgnoritError);
 
     const big = rootDir();
     writeRel(big, '.ignorit', Buffer.alloc(IGNORIT_MAX_FILE_BYTES + 1, 0x78));
@@ -307,7 +315,7 @@ describe('readIgnorit', () => {
     }
     try {
       if (!blocked) return;
-      await expect(readIgnorit(root)).rejects.toMatchObject({ reason: 'unreadable', line: undefined });
+      await expect(readIgnorit(root)).rejects.toMatchObject({ code: 'EACCES' });
     } finally {
       chmodSync(abs, 0o644);
     }

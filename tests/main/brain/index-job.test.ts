@@ -1,6 +1,6 @@
 import { tempDir } from '../../helpers/temp';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Coverage } from '../../../src/main/brain/types';
 import { coverageSummary, storedCoverageSummary } from '../../../src/main/brain/index/coverage';
@@ -8,7 +8,8 @@ import { Store } from '../../../src/main/brain/index/store';
 import { runIndexJob, type IndexJobMessage } from '../../../src/main/brain/index-job';
 import { syncProject } from '../../../src/main/brain/sync-project';
 import { createFixtureProject } from '../../helpers/fixture-project';
-import { fakeGit } from '../../helpers/fake-git';
+import { fakeGit, filesUnder } from '../../helpers/fake-git';
+import { rawSql } from '../../helpers/raw-sql';
 
 const setup = () => {
   const fx = createFixtureProject(tempDir('job-'));
@@ -128,5 +129,148 @@ describe('runIndexJob', () => {
     await run({ projectDir: fx.project, dbPath: join(fx.base, 'y.db') }, (m) => posted.push(m));
     vi.doUnmock('../../../src/main/brain/sync-project');
     expect(posted).toEqual([{ type: 'error', message: 'Indexing failed' }]);
+  });
+});
+
+/** Repo rows the index job stores, as project-relative paths. Absolute paths are not part of the contract. */
+function storedRows(db: string, root: string) {
+  const rel = (abs: string): string => relative(root, abs).split('\\').join('/');
+  const store = new Store(db);
+  try {
+    const files = (rawSql(store, "SELECT path FROM files WHERE kind = 'repo'").all() as Array<{ path: string }>).map(
+      (row) => rel(row.path),
+    );
+    const chunks = (
+      rawSql(store, "SELECT source FROM docs WHERE kind = 'code'").all() as Array<{ source: string }>
+    ).map((row) => rel(row.source));
+    const symbols = rawSql(
+      store,
+      'SELECT fi.rel AS rel, s.name AS name FROM symbols s JOIN file_index fi ON fi.id = s.file_id',
+    ).all() as Array<{ rel: string; name: string }>;
+    const commits = store.docs.commitFileRows().map((row) => row.path);
+    return {
+      files: [...files].sort(),
+      chunks: [...new Set(chunks)].sort(),
+      symbols: symbols.map((row) => `${row.rel}:${row.name}`).sort(),
+      commits: [...commits].sort(),
+    };
+  } finally {
+    store.close();
+  }
+}
+
+const underPrivate = (rel: string): boolean => rel === 'private' || rel.startsWith('private/');
+
+describe('.ignorit through the index job', () => {
+  const job = (project: string, db: string, claude: string, git = fakeGit()) => {
+    const posted: IndexJobMessage[] = [];
+    return runIndexJob({ projectDir: project, dbPath: db, claudeDir: claude, git }, (m) => posted.push(m)).then(
+      () => posted,
+    );
+  };
+
+  it('indexes the same repo rows as a sync with no exclusions when the file is absent', async () => {
+    const left = createFixtureProject(tempDir('job-same-a-'));
+    const right = createFixtureProject(tempDir('job-same-b-'));
+    const dbLeft = join(left.base, 'i.db');
+    const dbRight = join(right.base, 'i.db');
+    const posted = await job(left.project, dbLeft, left.claudeDir);
+    expect(posted.at(-1)?.type).toBe('done');
+    await syncProject({ projectDir: right.project, dbPath: dbRight, claudeDir: right.claudeDir, git: fakeGit() });
+    expect(storedRows(dbLeft, left.project).files).toEqual(storedRows(dbRight, right.project).files);
+    expect(storedRows(dbLeft, left.project).symbols).toEqual(storedRows(dbRight, right.project).symbols);
+  });
+
+  it('stores no code chunk, symbol or commit path under private/ and still indexes the other files', async () => {
+    const fx = createFixtureProject(tempDir('job-priv-'));
+    mkdirSync(join(fx.project, 'private'), { recursive: true });
+    writeFileSync(join(fx.project, 'private', 'secret.ts'), 'export function secretMarker() { return 1; }\n');
+    writeFileSync(join(fx.project, '.ignorit'), 'private\n');
+    const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+    const nl = '\n';
+    const git = fakeGit({
+      files: () => filesUnder(fx.project),
+      commitLog: `${sha}\x1f2026-10-01T10:00:00+00:00\x1fadd secret\x1f\x1e`,
+      fileLog: `\x1e${sha} ${nl}private/secret.ts${nl}src/queue.ts${nl}`,
+    });
+    const db = join(fx.base, 'i.db');
+    const posted = await job(fx.project, db, fx.claudeDir, git);
+    expect(posted.at(-1)?.type).toBe('done');
+    const rows = storedRows(db, fx.project);
+    expect(rows.files.filter(underPrivate)).toEqual([]);
+    expect(rows.chunks.filter(underPrivate)).toEqual([]);
+    expect(rows.symbols.filter((row) => underPrivate(row.split(':')[0] ?? ''))).toEqual([]);
+    expect(rows.commits.filter(underPrivate)).toEqual([]);
+    expect(rows.files).toContain('src/queue.ts');
+    expect(rows.commits).toContain('src/queue.ts');
+    expect(rows.symbols.some((row) => row.startsWith('src/queue.ts:'))).toBe(true);
+  });
+
+  it('drops the covered rows when a rule is added and restores them when the rule is removed', async () => {
+    const fx = createFixtureProject(tempDir('job-round-'));
+    mkdirSync(join(fx.project, 'private'), { recursive: true });
+    writeFileSync(join(fx.project, 'private', 'secret.ts'), 'export function secretMarker() { return 1; }\n');
+    const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+    const nl = '\n';
+    const git = fakeGit({
+      files: () => filesUnder(fx.project),
+      commitLog: `${sha}\x1f2026-10-01T10:00:00+00:00\x1fadd secret\x1f\x1e`,
+      fileLog: `\x1e${sha} ${nl}private/secret.ts${nl}src/queue.ts${nl}`,
+    });
+    const db = join(fx.base, 'i.db');
+    const run = () => job(fx.project, db, fx.claudeDir, git);
+    await run();
+    const first = storedRows(db, fx.project);
+    expect(first.files).toContain('private/secret.ts');
+    expect(first.chunks).toContain('private/secret.ts');
+    expect(first.symbols.some((row) => row.startsWith('private/secret.ts:'))).toBe(true);
+    expect(first.commits).toContain('private/secret.ts');
+
+    writeFileSync(join(fx.project, '.ignorit'), 'private\n');
+    await run();
+    const hidden = storedRows(db, fx.project);
+    expect(hidden.files.filter(underPrivate)).toEqual([]);
+    expect(hidden.chunks.filter(underPrivate)).toEqual([]);
+    expect(hidden.symbols.filter((row) => underPrivate(row.split(':')[0] ?? ''))).toEqual([]);
+    expect(hidden.commits.filter(underPrivate)).toEqual([]);
+    expect(hidden.files).toContain('src/queue.ts');
+    expect(hidden.commits).toContain('src/queue.ts');
+
+    rmSync(join(fx.project, '.ignorit'));
+    await run();
+    const restored = storedRows(db, fx.project);
+    expect(restored.files).toContain('private/secret.ts');
+    expect(restored.chunks).toContain('private/secret.ts');
+    expect(restored.symbols.some((row) => row.startsWith('private/secret.ts:'))).toBe(true);
+    expect(restored.commits).toContain('private/secret.ts');
+    expect(restored.files).toContain('src/queue.ts');
+  });
+
+  it('posts Indexing failed (EISDIR) and indexes nothing new when .ignorit is a directory', async () => {
+    const fx = createFixtureProject(tempDir('job-eis-'));
+    const db = join(fx.base, 'i.db');
+    const git = fakeGit();
+    const first = await job(fx.project, db, fx.claudeDir, git);
+    expect(first.at(-1)?.type).toBe('done');
+    const before = storedRows(db, fx.project);
+    mkdirSync(join(fx.project, 'src'), { recursive: true });
+    writeFileSync(join(fx.project, 'src', 'fresh.ts'), 'export function freshMarker() { return 1; }\n');
+    mkdirSync(join(fx.project, '.ignorit'));
+    const posted = await job(fx.project, db, fx.claudeDir, git);
+    expect(posted).toEqual([{ type: 'error', message: 'Indexing failed (EISDIR)' }]);
+    expect(JSON.stringify(posted)).not.toContain(fx.project);
+    expect(storedRows(db, fx.project)).toEqual(before);
+    expect(storedRows(db, fx.project).files).not.toContain('src/fresh.ts');
+  });
+
+  it('does not index the project when the only .ignorit is a directory', async () => {
+    const fx = createFixtureProject(tempDir('job-eis-first-'));
+    mkdirSync(join(fx.project, 'private'), { recursive: true });
+    writeFileSync(join(fx.project, 'private', 'secret.ts'), 'export function secretMarker() { return 1; }\n');
+    mkdirSync(join(fx.project, '.ignorit'));
+    const db = join(fx.base, 'i.db');
+    const posted = await job(fx.project, db, fx.claudeDir);
+    expect(posted).toEqual([{ type: 'error', message: 'Indexing failed (EISDIR)' }]);
+    expect(posted.some((m) => m.type === 'done')).toBe(false);
   });
 });
