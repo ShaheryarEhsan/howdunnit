@@ -4,7 +4,7 @@ Thanks for helping. Check [open issues](https://github.com/TehreemFarooqi/howdun
 
 ## Set up
 
-Use Windows 10 or 11, Git and Node 24. A native arm64 installer can be packed. Loopback audio capture, the meeting bar and Prepare have not been verified on real arm64 hardware. CI uses the exact version in `.nvmrc` (24.22.1, the Node inside Electron 45); any Node 24 from 24.22.1 works locally, and `npm ci` refuses an older Node or Node 25 and newer. In PowerShell:
+Use Windows 10 or 11, Git and Node 24. GitHub's `windows-11-arm` runner has run the unit tests, packed the arm64 app, passed `check-package`, loaded `onnxruntime-node`, and confirmed `safeStorage`. Loopback audio is still unverified. The meeting bar and Prepare have not been run as the full end-to-end suite on that runner, and they have not been smoked on a personal ARM PC. CI uses the exact version in `.nvmrc` (24.22.1, the Node inside Electron 45); any Node 24 from 24.22.1 works locally, and `npm ci` refuses an older Node or Node 25 and newer. In PowerShell:
 
 ```powershell
 git clone https://github.com/TehreemFarooqi/howdunnit
