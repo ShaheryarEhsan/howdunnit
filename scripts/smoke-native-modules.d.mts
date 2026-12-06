@@ -1,7 +1,7 @@
 // Types for smoke-native-modules.mjs, which tests import; keep in step with that file.
 
-/** `--unpacked=` and optional `--require-arch=` from the command line. */
-export function readSmokeOptions(argv: readonly string[]): { unpacked: string; requireArch: string | undefined };
+/** `--unpacked=` and required `--require-arch=` from the command line. */
+export function readSmokeOptions(argv: readonly string[]): { unpacked: string; requireArch: string };
 
 /** Absolute path of the packed win32/arm64 ONNX binding inside an unpacked app tree. */
 export function resolveBindingPath(unpacked: string): string;
@@ -18,5 +18,20 @@ export function smokeNativeModules(input: {
   unpacked: string;
   requireArch?: string;
   load: (bindingPath: string) => unknown;
-  encryptionAvailable: () => boolean | Promise<boolean>;
+  encryptionAvailable: () => unknown;
 }): Promise<{ exitCode: number; lines: string[]; error?: string }>;
+
+/** CLI body. Returns the exit code after calling `exit`. */
+export function runSmokeCli(input: {
+  argv: readonly string[];
+  arch: string;
+  electron: {
+    whenReady: () => unknown;
+    encryptionAvailable: () => unknown;
+  };
+  load: (bindingPath: string) => unknown;
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  exit?: (code: number) => void;
+  readyTimeoutMs?: number;
+}): Promise<number>;
