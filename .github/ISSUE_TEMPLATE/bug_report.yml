@@ -26,7 +26,7 @@ body:
     id: cpu
     attributes:
       label: CPU
-      description: Unit tests, the arm64 pack, check-package, onnxruntime-node load and safeStorage were checked on GitHub's windows-11-arm runner. Loopback audio is still unverified. Meeting-bar flows and Prepare-class work ran on that runner's end-to-end suite. They have not been timed or smoked on a personal ARM PC. Say which CPU you have.
+      description: windows-11-arm CI packs the arm64 app and loads the packed onnxruntime binding under Electron. The packed app is not launched. Meeting-bar end-to-end tests run against the dev tree. Loopback is unverified. Say which CPU you have.
       options:
         - x64 (Intel or AMD)
         - arm64
