@@ -6,7 +6,8 @@ All notable changes to Howdunnit are listed here. The format follows [Keep a Cha
 
 ### Added
 
-- **A native Windows arm64 installer can be packed.** An arm64 PC's setup packs `howdunnit-Setup-<version>-arm64.exe`. The release workflow packs that installer and the x64 one, in separate calls. Loopback audio capture, the meeting bar and Prepare have not been verified on real arm64 hardware.
+- **A native Windows arm64 installer can be packed.** An arm64 PC's setup packs `howdunnit-Setup-<version>-arm64.exe`. The release workflow packs that installer and the x64 one, in separate calls.
+- **Arm64 CI loads the packed ONNX binding.** The `windows-11-arm` job packs the installer and loads the packed `onnxruntime-node` binding under Electron. It does not launch the installer or the packed exe. Embedding tests run under Node (`embedder.test.ts`). Meeting-bar end-to-end tests run against the dev tree. Loopback is unverified. None of this was timed on a personal ARM PC.
 
 ## [0.1.1] - 2026-12-01 · Faster indexing of long call chains
 
