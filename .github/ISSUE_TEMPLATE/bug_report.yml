@@ -26,7 +26,7 @@ body:
     id: cpu
     attributes:
       label: CPU
-      description: A native arm64 installer can be packed. Loopback audio, the meeting bar and Prepare are unverified on arm64 hardware. Say which CPU you have.
+      description: windows-11-arm CI packs the arm64 app and loads the packed onnxruntime binding under Electron. The packed app is not launched. Meeting-bar end-to-end tests run against the dev tree. Loopback is unverified. Say which CPU you have.
       options:
         - x64 (Intel or AMD)
         - arm64

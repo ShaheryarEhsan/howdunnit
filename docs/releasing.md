@@ -1,6 +1,6 @@
 # Releasing
 
-Users build and install Howdunnit from a release tag with `npm run setup`, so the installer is made on their own PC and is unsigned. The release workflow checks the tagged commit, packs the x64 installer and then the arm64 installer to prove each still packs, and creates a draft GitHub release. It never publishes. Runtime behaviour on ARM stays unverified.
+Users build and install Howdunnit from a release tag with `npm run setup`, so the installer is made on their own PC and is unsigned. The release workflow checks the tagged commit, packs the x64 installer and then the arm64 installer to prove each still packs, and creates a draft GitHub release. It never publishes. `windows-11-arm` CI loads the packed onnxruntime binding under Electron and runs meeting-bar end-to-end tests against the dev tree. That workflow does not launch the packed app. Loopback and a personal ARM PC stay unverified.
 
 Versions follow semantic versioning. A version with a hyphen, such as `0.2.0-beta.1`, is marked a prerelease.
 
