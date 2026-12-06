@@ -1,13 +1,18 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   formatSmokeLines,
   readSmokeOptions,
   resolveBindingPath,
+  runSmokeCli,
   smokeNativeModules,
 } from '../../scripts/smoke-native-modules.mjs';
 import { tempDir } from '../helpers/temp';
+
+const SCRIPT = fileURLToPath(new URL('../../scripts/smoke-native-modules.mjs', import.meta.url));
 
 const BINDING_PARTS = [
   'resources',
@@ -68,10 +73,6 @@ describe('readSmokeOptions', () => {
         '--unpacked=/opt/win-arm64-unpacked',
       ]),
     ).toEqual({ unpacked: '/opt/win-arm64-unpacked', requireArch: 'arm64' });
-    expect(readSmokeOptions(['--unpacked=release\\win-arm64-unpacked'])).toEqual({
-      unpacked: 'release\\win-arm64-unpacked',
-      requireArch: undefined,
-    });
   });
 
   it('names --unpacked when the flag is missing or empty, and rejects a repeated flag', () => {
@@ -79,6 +80,7 @@ describe('readSmokeOptions', () => {
     expect(() => readSmokeOptions(['--require-arch=arm64'])).toThrow(/--unpacked/);
     expect(() => readSmokeOptions(['--unpacked='])).toThrow(/--unpacked/);
     expect(() => readSmokeOptions(['--unpacked=release/win-arm64-unpacked', '--unpacked=other'])).toThrow(/--unpacked/);
+    expect(() => readSmokeOptions(['--unpacked=release\\win-arm64-unpacked'])).toThrow(/--require-arch/);
     expect(() => readSmokeOptions(['--unpacked=release/win-arm64-unpacked', '--require-arch='])).toThrow(
       /--require-arch/,
     );
@@ -169,17 +171,33 @@ describe('smokeNativeModules', () => {
     expect(result.error).toBeUndefined();
   });
 
-  it('allows an arch other than arm64 when --require-arch is omitted', async () => {
+  it('fails when --require-arch is omitted', async () => {
     const root = unpackedTree();
     const result = await smokeNativeModules({
-      arch: 'x64',
+      arch: 'arm64',
       unpacked: root,
       load: () => undefined,
       encryptionAvailable: () => true,
     });
-    expect(result.exitCode).toBe(0);
-    expect(result.lines[0]).toBe('smoke-native: process.arch=x64');
-    expect(result.lines[2]).toBe('smoke-native: safeStorage.isAsyncEncryptionAvailable=true');
+    expect(result.exitCode).toBe(1);
+    expect(result.lines).toEqual([]);
+    expect(result.error).toMatch(/--require-arch/);
+  });
+
+  it('fails when safeStorage.isAsyncEncryptionAvailable is truthy but not true', async () => {
+    const root = unpackedTree();
+    for (const value of [1, 'yes']) {
+      const result = await smokeNativeModules({
+        arch: 'arm64',
+        unpacked: root,
+        requireArch: 'arm64',
+        load: () => undefined,
+        encryptionAvailable: async () => value,
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result.lines).toEqual([]);
+      expect(result.error).toMatch(/isAsyncEncryptionAvailable/);
+    }
   });
 
   it('fails when process.arch is not arm64 and --require-arch=arm64 is set', async () => {
@@ -258,5 +276,124 @@ describe('smokeNativeModules', () => {
     expect(result.exitCode).toBe(1);
     expect(result.lines).toEqual([]);
     expect(result.error).toMatch(/No unpacked app/);
+  });
+});
+
+describe('runSmokeCli', () => {
+  async function run(overrides: Record<string, unknown> = {}) {
+    const root = unpackedTree();
+    const out: string[] = [];
+    const err: string[] = [];
+    let code: number | undefined;
+    let readyCalls = 0;
+    const status = await runSmokeCli({
+      argv: [`--unpacked=${root}`, '--require-arch=arm64'],
+      arch: 'arm64',
+      electron: {
+        whenReady: async () => {
+          readyCalls += 1;
+        },
+        encryptionAvailable: async () => true,
+      },
+      load: () => undefined,
+      log: (line: string) => out.push(line),
+      error: (line: string) => err.push(line),
+      exit: (next: number) => {
+        code = next;
+      },
+      readyTimeoutMs: 50,
+      ...overrides,
+    });
+    return { status, code, out, err, root, readyCalls };
+  }
+
+  it('exits 0 and prints the three smoke lines when every check passes', async () => {
+    const result = await run();
+    expect(result.status).toBe(0);
+    expect(result.code).toBe(0);
+    expect(result.out).toHaveLength(3);
+    expect(result.out[0]).toBe('smoke-native: process.arch=arm64');
+    expect(result.out[2]).toBe('smoke-native: safeStorage.isAsyncEncryptionAvailable=true');
+    expectLoadedLine(result.out[1], resolveBindingPath(result.root));
+    expect(result.err).toEqual([]);
+    expect(result.readyCalls).toBe(1);
+  });
+
+  it('exits 1 and prints the error for a bad arch, a bad binding, a missing tree, a missing flag, or safeStorage false', async () => {
+    const arch = await run({ arch: 'x64' });
+    expect(arch.status).toBe(1);
+    expect(arch.code).toBe(1);
+    expect(arch.out).toEqual([]);
+    expect(arch.err.join('\n')).toMatch(/x64/);
+    expect(arch.err.join('\n')).toMatch(/arm64/);
+
+    const binding = await run({
+      load: () => {
+        throw new Error('binding failed to open');
+      },
+    });
+    expect(binding.status).toBe(1);
+    expect(binding.out).toEqual([]);
+    expect(binding.err.join('\n')).toMatch(/binding failed to open/);
+
+    const missing = await run({
+      argv: [`--unpacked=${join(tempDir('smoke-native-'), 'missing-unpacked')}`, '--require-arch=arm64'],
+    });
+    expect(missing.status).toBe(1);
+    expect(missing.out).toEqual([]);
+    expect(missing.err.join('\n')).toMatch(/No unpacked app/);
+
+    let ready = 0;
+    const usage = await run({
+      argv: ['--require-arch=arm64'],
+      electron: {
+        whenReady: async () => {
+          ready += 1;
+        },
+        encryptionAvailable: async () => true,
+      },
+    });
+    expect(usage.status).toBe(1);
+    expect(usage.out).toEqual([]);
+    expect(usage.err.join('\n')).toMatch(/--unpacked/);
+    expect(ready).toBe(0);
+
+    const locked = await run({
+      electron: {
+        whenReady: async () => undefined,
+        encryptionAvailable: async () => false,
+      },
+    });
+    expect(locked.status).toBe(1);
+    expect(locked.out).toEqual([]);
+    expect(locked.err.join('\n')).toMatch(/isAsyncEncryptionAvailable/);
+  });
+
+  it('exits 1 when Electron does not become ready in time', async () => {
+    const result = await run({
+      electron: {
+        whenReady: () => new Promise(() => undefined),
+        encryptionAvailable: async () => true,
+      },
+    });
+    expect(result.status).toBe(1);
+    expect(result.out).toEqual([]);
+    expect(result.err.join('\n')).toMatch(/ready/);
+  });
+});
+
+describe('plain Node entry', () => {
+  it('prints a usage error and exits non-zero, without a whenReady TypeError', () => {
+    const missing = join(tempDir('smoke-native-'), 'missing-unpacked');
+    const result = spawnSync(process.execPath, [SCRIPT, '--require-arch=arm64', `--unpacked=${missing}`], {
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    expect(result.status).toBeGreaterThan(0);
+    const text = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+    expect(text).toMatch(/--unpacked/);
+    expect(text).toMatch(/--require-arch/);
+    expect(text).not.toMatch(/whenReady/);
+    expect(text).not.toMatch(/TypeError/);
   });
 });
