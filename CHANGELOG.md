@@ -7,7 +7,7 @@ All notable changes to Howdunnit are listed here. The format follows [Keep a Cha
 ### Added
 
 - **A native Windows arm64 installer can be packed.** An arm64 PC's setup packs `howdunnit-Setup-<version>-arm64.exe`. The release workflow packs that installer and the x64 one, in separate calls.
-- **The packed arm64 app is smoked on GitHub's `windows-11-arm` runner.** That job runs the unit tests, packs the arm64 installer, passes `check-package`, loads `onnxruntime-node`, and confirms `safeStorage`. Loopback audio is still unverified. Meeting-bar flows and Prepare have not been run as the full end-to-end suite on that runner, and they have not been timed or smoked on a personal ARM PC.
+- **The packed arm64 app is smoked on GitHub's `windows-11-arm` runner.** That job runs the unit tests, packs the arm64 installer, passes `check-package`, loads `onnxruntime-node`, and confirms `safeStorage`. Loopback audio is still unverified. Meeting-bar flows and Prepare-class work ran on that runner's end-to-end suite. They have not been timed or smoked on a personal ARM PC.
 
 ## [0.1.1] - 2026-12-01 · Faster indexing of long call chains
 
