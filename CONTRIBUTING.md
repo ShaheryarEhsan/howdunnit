@@ -4,7 +4,7 @@ Thanks for helping. Check [open issues](https://github.com/TehreemFarooqi/howdun
 
 ## Set up
 
-Use Windows 10 or 11, Git and Node 24. GitHub's `windows-11-arm` runner has run the unit tests, packed the arm64 app, passed `check-package`, loaded `onnxruntime-node`, and confirmed `safeStorage`. Loopback audio is still unverified. Meeting-bar flows and Prepare-class work ran on that runner's end-to-end suite. They have not been timed or smoked on a personal ARM PC. CI uses the exact version in `.nvmrc` (24.22.1, the Node inside Electron 45); any Node 24 from 24.22.1 works locally, and `npm ci` refuses an older Node or Node 25 and newer. In PowerShell:
+Use Windows 10 or 11, Git and Node 24. `windows-11-arm` CI packs the arm64 app, loads the packed onnxruntime binding under Electron, and runs meeting-bar end-to-end tests against the dev tree. It does not launch the packed app. Loopback is unverified, and this has not been timed on a personal ARM PC. CI uses the exact version in `.nvmrc` (24.22.1, the Node inside Electron 45); any Node 24 from 24.22.1 works locally, and `npm ci` refuses an older Node or Node 25 and newer. In PowerShell:
 
 ```powershell
 git clone https://github.com/TehreemFarooqi/howdunnit
