@@ -11,6 +11,7 @@ const RUNTIME_ROOT = join(ONNX, 'bin', 'napi-v6');
 const FORBIDDEN_FILES = ['DirectML.dll', 'dxcompiler.dll', 'dxil.dll'];
 const FORBIDDEN_FOLDERS = ['darwin', 'linux'];
 const WINDOWS_ARCHS = ['x64', 'arm64'];
+const USAGE = 'Usage: node scripts/check-package.mjs [<unpacked app folder>] [--arch=x64|arm64]';
 
 /** The `--arch=` value on the command line, or undefined when the flag was omitted. */
 export function readArchOption(argv) {
@@ -25,14 +26,22 @@ export function readArchOption(argv) {
   return arch;
 }
 
+/** The folder and `--arch=` on the command line. Any other `--` flag is refused. */
+export function parseArgs(argv) {
+  for (const arg of argv) {
+    if (arg.startsWith('--') && !arg.startsWith('--arch=')) throw new Error(`Unknown flag ${arg}.\n${USAGE}`);
+  }
+  const arch = readArchOption(argv);
+  const positional = argv.filter((arg) => !arg.startsWith('--'));
+  if (positional.length > 1) throw new Error('check-package takes one unpacked folder.');
+  return { folder: positional[0], arch };
+}
+
 // electron-builder names the x64 tree `win-unpacked` and the arm64 tree `win-arm64-unpacked`.
 // `--arch=` overrides that. A folder with neither name is the one Windows arch it actually holds,
 // or x64 when it holds neither (the shape of an empty fixture).
 function packageArch(dir, override) {
-  if (override !== undefined && override !== null) {
-    if (override !== 'x64' && override !== 'arm64') throw new Error(`--arch must be x64 or arm64; got ${override}.`);
-    return override;
-  }
+  if (override != null) return override;
   const name = basename(dir);
   if (name === 'win-arm64-unpacked') return 'arm64';
   if (name === 'win-unpacked') return 'x64';
@@ -72,8 +81,7 @@ export function checkPackage(dir, arch) {
     problems.push("resources/LICENSE.txt is missing: the project's licence is not in the package");
   if (resolved == null) {
     problems.push('win32 holds both x64 and arm64, so the architecture is ambiguous; pass --arch=x64 or --arch=arm64');
-  }
-  if (resolved != null) {
+  } else {
     const runtime = join(RUNTIME_ROOT, 'win32', resolved);
     for (const file of ['onnxruntime.dll', 'onnxruntime_binding.node']) {
       if (!existsSync(join(dir, runtime, file)))
@@ -98,24 +106,19 @@ export function checkPackage(dir, arch) {
 }
 
 function main() {
-  let arch;
+  let parsed;
   try {
-    arch = readArchOption(process.argv.slice(2));
+    parsed = parseArgs(process.argv.slice(2));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
   }
-  const positional = process.argv.slice(2).filter((arg) => !arg.startsWith('--'));
-  if (positional.length > 1) {
-    console.error('check-package takes one unpacked folder.');
-    process.exit(1);
-  }
-  const dir = resolve(positional[0] ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'release', 'win-unpacked'));
+  const dir = resolve(parsed.folder ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'release', 'win-unpacked'));
   if (!existsSync(dir)) {
     console.error(`No unpacked app at ${dir}: pack the installer first.`);
     process.exit(1);
   }
-  const problems = checkPackage(dir, arch);
+  const problems = checkPackage(dir, parsed.arch);
   for (const p of problems) console.error(p);
   if (problems.length) process.exit(1);
   console.log(`The package at ${dir} holds what it should.`);

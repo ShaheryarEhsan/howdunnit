@@ -4,3 +4,5 @@
 export function checkPackage(dir: string, arch?: string): string[];
 /** The `--arch=` value from the command line, or undefined when the flag was omitted. */
 export function readArchOption(argv: readonly string[]): string | undefined;
+/** The folder and `--arch=` on the command line. Any other `--` flag is refused. */
+export function parseArgs(argv: readonly string[]): { folder: string | undefined; arch: string | undefined };

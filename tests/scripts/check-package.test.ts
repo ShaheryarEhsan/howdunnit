@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkPackage, readArchOption } from '../../scripts/check-package.mjs';
+import { checkPackage, parseArgs, readArchOption } from '../../scripts/check-package.mjs';
+import { fromRoot } from '../helpers/paths';
 import { tempDir } from '../helpers/temp';
 
 /** An unpacked app with everything in it that should be. */
@@ -206,6 +208,88 @@ describe('checkPackage', () => {
     expect(readArchOption(['--arch=x64'])).toBe('x64');
     expect(readArchOption(['release/win-unpacked'])).toBeUndefined();
     expect(() => readArchOption(['--arch=ia32'])).toThrow(/ia32/);
-    expect(() => checkPackage(customApp('x64'), 'ppc64')).toThrow(/ppc64/);
+  });
+});
+
+describe('parseArgs', () => {
+  const message = (argv: string[]): string => {
+    try {
+      parseArgs(argv);
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+    return '';
+  };
+
+  it('reads a folder and no arch when no flag is given', () => {
+    expect(parseArgs(['release/win-unpacked'])).toEqual({ folder: 'release/win-unpacked', arch: undefined });
+  });
+
+  it('reads --arch with the folder in either position', () => {
+    expect(parseArgs(['release/win-arm64-unpacked', '--arch=arm64'])).toEqual({
+      folder: 'release/win-arm64-unpacked',
+      arch: 'arm64',
+    });
+    expect(parseArgs(['--arch=x64', 'release/win-unpacked'])).toEqual({ folder: 'release/win-unpacked', arch: 'x64' });
+    expect(parseArgs(['--arch=arm64'])).toEqual({ folder: undefined, arch: 'arm64' });
+  });
+
+  it('refuses a flag other than --arch=, naming it and giving a usage line', () => {
+    const typo = message(['release/win-unpacked', '--arh=arm64']);
+    expect(typo).toContain('--arh=arm64');
+    expect(typo).toMatch(/Usage:/);
+    expect(typo).toMatch(/--arch=/);
+    // A valid --arch= does not excuse a second, unknown flag.
+    expect(message(['--arch=arm64', '--arh=x64'])).toContain('--arh=x64');
+
+    const help = message(['--help']);
+    expect(help.split('\n')[0]).toContain('--help');
+    expect(help).toMatch(/Usage:/);
+
+    // `--arch` without a value is not the accepted flag.
+    const bare = message(['--arch']);
+    expect(bare.split('\n')[0]).toContain('--arch');
+    expect(bare.split('\n')[0]).not.toContain('--arch=');
+    expect(bare).toMatch(/Usage:/);
+  });
+
+  it('still refuses a bad --arch value, a repeated --arch and a second folder', () => {
+    const badValue = message(['--arch=ia32']);
+    expect(badValue).toContain('ia32');
+    expect(badValue).not.toMatch(/Usage:/);
+    expect(message(['--arch=x64', '--arch=arm64'])).toMatch(/more than once/);
+    expect(message(['release/win-unpacked', 'other'])).toMatch(/one unpacked folder/);
+  });
+});
+
+describe('check-package command line', () => {
+  const script = fromRoot('scripts/check-package.mjs');
+  const run = (args: string[]): { status: number; stderr: string } => {
+    try {
+      execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: 'pipe' });
+      return { status: 0, stderr: '' };
+    } catch (error) {
+      const failed = error as { status?: number; stderr?: string };
+      return { status: failed.status ?? 1, stderr: failed.stderr ?? '' };
+    }
+  };
+
+  it('checks a folder, and honours --arch=', () => {
+    expect(run([unpackedApp('x64')]).status).toBe(0);
+    const arm = customApp('arm64');
+    expect(run([arm, '--arch=arm64']).status).toBe(0);
+    // The flag chooses the runtime. Ignoring it would accept this folder, which holds arm64 only.
+    const overridden = run([arm, '--arch=x64']);
+    expect(overridden.status).toBe(1);
+    expect(overridden.stderr).toMatch(/win32\/x64/);
+  });
+
+  it('refuses an unknown flag, prints a usage line and exits non-zero', () => {
+    // A good x64 package: ignoring --arh= would report success and take the arch from the folder name.
+    const result = run([unpackedApp('x64'), '--arh=arm64']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--arh=arm64');
+    expect(result.stderr).toMatch(/Usage:/);
+    expect(result.stderr).toMatch(/--arch=/);
   });
 });
