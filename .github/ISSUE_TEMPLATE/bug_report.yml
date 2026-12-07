@@ -26,7 +26,7 @@ body:
     id: cpu
     attributes:
       label: CPU
-      description: Howdunnit is built for x64 only. Tell us if yours is something else.
+      description: Windows x64 is the verified build. An arm64 installer can be packed, and has not been verified on Arm hardware.
       options:
         - x64 (Intel or AMD)
         - arm64

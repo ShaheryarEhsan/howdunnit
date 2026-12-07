@@ -188,7 +188,7 @@ Enforced in `src/main/services/notes/decision-mining.ts` and `src/main/brain/und
 
 The model runs in main on the CPU through `onnxruntime-node`, with no network code in the path; no dependency downloads models. Text is only tokenised, cut to a fixed length and turned into numbers that order topics the app already holds. Vectors of speech and questions are never stored or logged. The model files ship in the installer, pinned by SHA-256 in a test. Every use has a time bound and falls back to keywords, and a model that fails to load is reported once.
 
-Enforced in `src/main/brain/embed/embedder.ts` and `src/main/services/notes/semantic.ts`; `scripts/check-package.mjs`, run by the release workflow, checks that only the Windows x64 CPU runtime is packaged.
+Enforced in `src/main/brain/embed/embedder.ts` and `src/main/services/notes/semantic.ts`; `scripts/check-package.mjs`, run by the release workflow, checks that only the Windows CPU runtime of the architecture being packed is packaged.
 
 ### T25. A compromised main-window page gives consent for the user
 
