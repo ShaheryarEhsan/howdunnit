@@ -2,12 +2,6 @@
 
 All notable changes to Howdunnit are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
-
-### Added
-
-- **A native Windows arm64 installer can be packed.** An arm64 PC's setup packs `howdunnit-Setup-<version>-arm64.exe`. The release workflow packs that installer and the x64 one, in separate calls. Loopback audio capture, the meeting bar and Prepare have not been verified on real arm64 hardware.
-
 ## [0.1.1] - 2026-12-01 · Faster indexing of long call chains
 
 ### Fixed
