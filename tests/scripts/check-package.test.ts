@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkPackage } from '../../scripts/check-package.mjs';
+import { checkPackage, parseArgs, readArchOption } from '../../scripts/check-package.mjs';
+import { fromRoot } from '../helpers/paths';
 import { tempDir } from '../helpers/temp';
 
 /** An unpacked app with everything in it that should be. */
@@ -27,6 +29,53 @@ function goodApp(): string {
 }
 const runtimeOf = (dir: string): string =>
   join(dir, 'resources', 'app.asar.unpacked', 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6', 'win32', 'x64');
+
+/**
+ * An unpacked app in the folder electron-builder writes for `arch`
+ * (`win-unpacked` for x64, `win-arm64-unpacked` for arm64).
+ */
+function unpackedApp(arch: 'x64' | 'arm64', runtimeFiles = ['onnxruntime.dll', 'onnxruntime_binding.node']): string {
+  const dir = join(tempDir('check-package-'), arch === 'arm64' ? 'win-arm64-unpacked' : 'win-unpacked');
+  const runtime = join(
+    dir,
+    'resources',
+    'app.asar.unpacked',
+    'node_modules',
+    'onnxruntime-node',
+    'bin',
+    'napi-v6',
+    'win32',
+    arch,
+  );
+  mkdirSync(runtime, { recursive: true });
+  for (const f of runtimeFiles) writeFileSync(join(runtime, f), 'x');
+  mkdirSync(join(dir, 'resources', 'models', 'model'), { recursive: true });
+  writeFileSync(join(dir, 'resources', 'models', 'model', 'model.onnx'), 'x');
+  writeFileSync(join(dir, 'resources', 'LICENSE.txt'), 'MIT');
+  return dir;
+}
+
+/** An unpacked app whose own folder name does not say which Windows arch it is. */
+function customApp(arch: 'x64' | 'arm64'): string {
+  const dir = tempDir('check-package-custom-');
+  const runtime = join(
+    dir,
+    'resources',
+    'app.asar.unpacked',
+    'node_modules',
+    'onnxruntime-node',
+    'bin',
+    'napi-v6',
+    'win32',
+    arch,
+  );
+  mkdirSync(runtime, { recursive: true });
+  for (const f of ['onnxruntime.dll', 'onnxruntime_binding.node']) writeFileSync(join(runtime, f), 'x');
+  mkdirSync(join(dir, 'resources', 'models', 'model'), { recursive: true });
+  writeFileSync(join(dir, 'resources', 'models', 'model', 'model.onnx'), 'x');
+  writeFileSync(join(dir, 'resources', 'LICENSE.txt'), 'MIT');
+  return dir;
+}
 
 describe('checkPackage', () => {
   it('accepts an app with the model, the licence and the runtime', () => {
@@ -60,5 +109,187 @@ describe('checkPackage', () => {
     const problems = checkPackage(dir);
     expect(problems.some((p) => /darwin/.test(p))).toBe(true);
     expect(problems.some((p) => /linux/.test(p))).toBe(true);
+  });
+
+  it('accepts an arm64 app with the model, the licence and the arm64 runtime', () => {
+    expect(checkPackage(unpackedApp('arm64'))).toEqual([]);
+  });
+
+  it('names the arm64 runtime when that unpacked folder is missing it', () => {
+    const problems = checkPackage(unpackedApp('arm64', [])).join('\n');
+    expect(problems).toMatch(/win32\/arm64\/onnxruntime\.dll/);
+    expect(problems).toMatch(/win32\/arm64\/onnxruntime_binding\.node/);
+  });
+
+  it('refuses the DirectML files under the arm64 runtime, which are not open source', () => {
+    const dir = unpackedApp('arm64');
+    const runtime = join(
+      dir,
+      'resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'win32',
+      'arm64',
+    );
+    for (const f of ['DirectML.dll', 'dxcompiler.dll', 'dxil.dll']) writeFileSync(join(runtime, f), 'x');
+    const problems = checkPackage(dir);
+    expect(problems).toHaveLength(3);
+    for (const f of ['DirectML.dll', 'dxcompiler.dll', 'dxil.dll']) expect(problems.join('\n')).toContain(f);
+  });
+
+  it('refuses the other Windows architecture runtime in an arm64 package', () => {
+    const dir = unpackedApp('arm64');
+    const other = join(
+      dir,
+      'resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'win32',
+      'x64',
+    );
+    mkdirSync(other, { recursive: true });
+    // Both runtime files, so a checker that only requires win32/x64 stays quiet. The failure is the other-arch folder.
+    for (const f of ['onnxruntime.dll', 'onnxruntime_binding.node']) writeFileSync(join(other, f), 'x');
+    expect(checkPackage(dir).join('\n')).toMatch(/win32\/x64/);
+  });
+
+  it('refuses the arm64 runtime in an x64 package', () => {
+    const dir = unpackedApp('x64');
+    const other = join(
+      dir,
+      'resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'win32',
+      'arm64',
+    );
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, 'onnxruntime.dll'), 'x');
+    expect(checkPackage(dir).join('\n')).toMatch(/win32\/arm64/);
+  });
+
+  it('accepts an arm64 tree in a folder of any name when --arch=arm64 is passed', () => {
+    expect(checkPackage(customApp('arm64'), 'arm64')).toEqual([]);
+  });
+
+  it('infers arm64 from the only win32 folder when the directory name does not say', () => {
+    expect(checkPackage(customApp('arm64'))).toEqual([]);
+  });
+
+  it('asks for --arch when a folder of any name holds both Windows runtimes', () => {
+    const dir = customApp('arm64');
+    const other = join(
+      dir,
+      'resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'win32',
+      'x64',
+    );
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, 'onnxruntime.dll'), 'x');
+    expect(checkPackage(dir).join('\n')).toMatch(/--arch/);
+  });
+
+  it('reads --arch=x64 and --arch=arm64 and refuses any other value', () => {
+    expect(readArchOption(['release/win-unpacked', '--arch=arm64'])).toBe('arm64');
+    expect(readArchOption(['--arch=x64'])).toBe('x64');
+    expect(readArchOption(['release/win-unpacked'])).toBeUndefined();
+    expect(() => readArchOption(['--arch=ia32'])).toThrow(/ia32/);
+  });
+});
+
+describe('parseArgs', () => {
+  const message = (argv: string[]): string => {
+    try {
+      parseArgs(argv);
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+    return '';
+  };
+
+  it('reads a folder and no arch when no flag is given', () => {
+    expect(parseArgs(['release/win-unpacked'])).toEqual({ folder: 'release/win-unpacked', arch: undefined });
+  });
+
+  it('reads --arch with the folder in either position', () => {
+    expect(parseArgs(['release/win-arm64-unpacked', '--arch=arm64'])).toEqual({
+      folder: 'release/win-arm64-unpacked',
+      arch: 'arm64',
+    });
+    expect(parseArgs(['--arch=x64', 'release/win-unpacked'])).toEqual({ folder: 'release/win-unpacked', arch: 'x64' });
+    expect(parseArgs(['--arch=arm64'])).toEqual({ folder: undefined, arch: 'arm64' });
+  });
+
+  it('refuses a flag other than --arch=, naming it and giving a usage line', () => {
+    const typo = message(['release/win-unpacked', '--arh=arm64']);
+    expect(typo).toContain('--arh=arm64');
+    expect(typo).toMatch(/Usage:/);
+    expect(typo).toMatch(/--arch=/);
+    // A valid --arch= does not excuse a second, unknown flag.
+    expect(message(['--arch=arm64', '--arh=x64'])).toContain('--arh=x64');
+
+    const help = message(['--help']);
+    expect(help.split('\n')[0]).toContain('--help');
+    expect(help).toMatch(/Usage:/);
+
+    // `--arch` without a value is not the accepted flag.
+    const bare = message(['--arch']);
+    expect(bare.split('\n')[0]).toContain('--arch');
+    expect(bare.split('\n')[0]).not.toContain('--arch=');
+    expect(bare).toMatch(/Usage:/);
+  });
+
+  it('still refuses a bad --arch value, a repeated --arch and a second folder', () => {
+    const badValue = message(['--arch=ia32']);
+    expect(badValue).toContain('ia32');
+    expect(badValue).not.toMatch(/Usage:/);
+    expect(message(['--arch=x64', '--arch=arm64'])).toMatch(/more than once/);
+    expect(message(['release/win-unpacked', 'other'])).toMatch(/one unpacked folder/);
+  });
+});
+
+describe('check-package command line', () => {
+  const script = fromRoot('scripts/check-package.mjs');
+  const run = (args: string[]): { status: number; stderr: string } => {
+    try {
+      execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: 'pipe' });
+      return { status: 0, stderr: '' };
+    } catch (error) {
+      const failed = error as { status?: number; stderr?: string };
+      return { status: failed.status ?? 1, stderr: failed.stderr ?? '' };
+    }
+  };
+
+  it('checks a folder, and honours --arch=', () => {
+    expect(run([unpackedApp('x64')]).status).toBe(0);
+    const arm = customApp('arm64');
+    expect(run([arm, '--arch=arm64']).status).toBe(0);
+    // The flag chooses the runtime. Ignoring it would accept this folder, which holds arm64 only.
+    const overridden = run([arm, '--arch=x64']);
+    expect(overridden.status).toBe(1);
+    expect(overridden.stderr).toMatch(/win32\/x64/);
+  });
+
+  it('refuses an unknown flag, prints a usage line and exits non-zero', () => {
+    // A good x64 package: ignoring --arh= would report success and take the arch from the folder name.
+    const result = run([unpackedApp('x64'), '--arh=arm64']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--arh=arm64');
+    expect(result.stderr).toMatch(/Usage:/);
+    expect(result.stderr).toMatch(/--arch=/);
   });
 });

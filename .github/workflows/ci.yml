@@ -36,6 +36,29 @@ jobs:
         env:
           HOWDUNNIT_REQUIRE_KEYSTORE: '1'
 
+  windows-11-arm:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Node architecture
+        run: node -p "process.arch"
+      - run: npm test
+      - run: npm run build
+      - run: npx electron-builder --win nsis --arm64 --publish never
+      - run: node scripts/check-package.mjs --arch=arm64 release/win-arm64-unpacked
+      - name: Smoke packed native modules
+        run: npx electron scripts/smoke-native-modules.mjs --unpacked=release/win-arm64-unpacked
+      # The runner has a key store, so a test that needs it must run, not be skipped.
+      - run: npm run test:e2e
+        env:
+          HOWDUNNIT_REQUIRE_KEYSTORE: '1'
+
   secrets:
     runs-on: ubuntu-latest
     steps:
