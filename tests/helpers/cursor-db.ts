@@ -57,6 +57,7 @@ export function writeCursorHome(
   mkdirSync(join(userDir, 'globalStorage'), { recursive: true });
   const db = new DatabaseSync(dbPath);
   try {
+    db.exec('BEGIN');
     if (opts.headersTable !== false) {
       db.exec('CREATE TABLE composerHeaders (composerId TEXT, workspaceId, createdAt, lastUpdatedAt, value)');
       const insert = db.prepare(
@@ -80,6 +81,7 @@ export function writeCursorHome(
       for (const row of opts.data ?? []) insert.run(`composerData:${row.composerId}`, Buffer.from(dataValue(row)));
       for (const row of opts.extraKv ?? []) insert.run(row.key, Buffer.from(row.value));
     }
+    db.exec('COMMIT');
   } finally {
     db.close();
   }
@@ -111,10 +113,12 @@ function writeWorkspace(userDir: string, ws: CursorWorkspace): void {
   if (!ws.allComposers) return;
   const db = new DatabaseSync(join(dir, 'state.vscdb'));
   try {
+    db.exec('BEGIN');
     db.exec('CREATE TABLE ItemTable (key TEXT, value TEXT)');
     const insert = db.prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)');
     insert.run('composer.composerData', Buffer.from(JSON.stringify({ allComposers: ws.allComposers })));
     insert.run('workbench.panel.aichat', Buffer.from('x'.repeat(1000)));
+    db.exec('COMMIT');
   } finally {
     db.close();
   }
