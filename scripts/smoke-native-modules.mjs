@@ -30,11 +30,8 @@ ready
     if ((await safeStorage.isAsyncEncryptionAvailable()) !== true) {
       throw new Error('safeStorage.isAsyncEncryptionAvailable is not true.');
     }
-    // The checks above passed. app.exit(0) has still left this process at exit code 1 on the arm
-    // runner after printing the architecture, so the code is set here.
-    process.stdout.write(`${process.arch}\n`, () => {
-      process.exit(0);
-    });
+    console.log(process.arch);
+    app.exit(0);
   })
   .catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
