@@ -137,7 +137,7 @@ export class CursorSource implements HistorySource {
       folder = legacy.get(id)?.legacy?.folder;
     }
     if (folder) return folder;
-    if (unreadable.length) throw new Error(readFailure(unreadable[0]));
+    if (unreadable.length) throw new Error(readFailure(this.userDir));
     return undefined;
   }
 
