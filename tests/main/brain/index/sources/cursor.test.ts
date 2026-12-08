@@ -410,6 +410,146 @@ describe('CursorSource.discover', () => {
     expect(isInside(join(home.dbPath, 'c0'), home.dbPath)).toBe(true);
   });
 
+  it('refuses a write on a live wal database', async () => {
+    const user = tempDir('cursor-wal-ro-');
+    const home = writeCursorHome(user, {
+      headers: [],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const writer = new DatabaseSync(home.dbPath);
+    writer.exec('PRAGMA journal_mode=WAL');
+    writer.exec('PRAGMA wal_autocheckpoint=0');
+    writer.exec('BEGIN');
+    writer
+      .prepare('INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)')
+      .run('wal-chat', 'w', 1, 2);
+    writer.exec('COMMIT');
+    expect(existsSync(`${home.dbPath}-wal`)).toBe(true);
+    const seen = new WeakSet<object>();
+    let handles = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!seen.has(this)) {
+        seen.add(this);
+        handles += 1;
+        let writeError: unknown;
+        try {
+          this.exec('CREATE TABLE write_probe (id)');
+        } catch (err) {
+          writeError = err;
+        }
+        expect((writeError as { errcode?: number } | undefined)?.errcode).toBe(8);
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      expect(ids(await new CursorSource(user).discover([PROJ]).then((r) => r.files))).toEqual(['wal-chat']);
+      expect(handles).toBeGreaterThanOrEqual(1);
+    } finally {
+      spy.mockRestore();
+      writer.close();
+    }
+  });
+
+  it('rereads with a normal read-only open when a wal appears during the immutable read', async () => {
+    const user = tempDir('cursor-race-');
+    const home = writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    expect(existsSync(`${home.dbPath}-wal`)).toBe(false);
+    const writers: DatabaseSync[] = [];
+    let injected = false;
+    let injecting = false;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!injecting && !injected && String(sql).includes('composerHeaders')) {
+        injected = true;
+        injecting = true;
+        try {
+          const writer = new DatabaseSync(home.dbPath);
+          writer.exec('PRAGMA journal_mode=WAL');
+          writer.exec('PRAGMA wal_autocheckpoint=0');
+          writer.exec('BEGIN');
+          writer
+            .prepare(
+              'INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)',
+            )
+            .run('during', 'w', 1, 3);
+          writer.exec('COMMIT');
+          writers.push(writer);
+        } finally {
+          injecting = false;
+        }
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const found = await new CursorSource(user).discover([PROJ]);
+      expect(ids(found.files)).toEqual(['during', 'kept']);
+      expect(found.unreadable).toEqual([]);
+    } finally {
+      spy.mockRestore();
+      for (const writer of writers) writer.close();
+    }
+  });
+
+  it('lists the database when the reread after a wal appears cannot finish', async () => {
+    const user = tempDir('cursor-race-fail-');
+    const home = writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const writers: DatabaseSync[] = [];
+    let injected = false;
+    let injecting = false;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!injecting && !injected && String(sql).includes('composerHeaders')) {
+        injected = true;
+        injecting = true;
+        try {
+          const writer = new DatabaseSync(home.dbPath);
+          writer.exec('PRAGMA journal_mode=WAL');
+          writer.exec('PRAGMA locking_mode=EXCLUSIVE');
+          writer.exec('BEGIN EXCLUSIVE');
+          writers.push(writer);
+        } finally {
+          injecting = false;
+        }
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const src = new CursorSource(user);
+      const found = await src.discover([PROJ]);
+      expect(found.files).toEqual([]);
+      expect(found.unreadable).toEqual([home.dbPath]);
+      const problem = await src.readProblem();
+      expect(problem).toEqual(expect.any(String));
+      expect(problem).not.toContain(home.dbPath);
+    } finally {
+      spy.mockRestore();
+      for (const writer of writers) {
+        try {
+          writer.exec('ROLLBACK');
+        } catch {
+          // the lock is already ending
+        }
+        writer.close();
+      }
+    }
+  });
+
   it('refuses a write on every database it opens', async () => {
     const user = tempDir('cursor-readonly-');
     writeCursorHome(user, {

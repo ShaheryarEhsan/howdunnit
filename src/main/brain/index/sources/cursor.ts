@@ -35,36 +35,18 @@ export class CursorSource implements HistorySource {
    * or fails while its rows are read, is a problem. That last case is the same read `discover` does, so the two agree.
    */
   async readProblem(): Promise<string | undefined> {
-    const opened = await this.openGlobal();
-    if (!opened.db) return opened.problem;
-    try {
-      if (!opened.headers && !opened.data) return readFailure(this.userDir);
-      readIndex(opened.db, opened.headers, opened.kv);
-      return undefined;
-    } catch (err) {
-      return readFailure(this.userDir, err);
-    } finally {
-      opened.db.close();
-    }
+    const loaded = await this.loadIndex();
+    return loaded.problem;
   }
 
   async discover(roots: string[]): Promise<DiscoverResult> {
-    const opened = await this.openGlobal();
     const dbPath = this.dbPath();
-    if (!opened.db) return opened.problem ? { files: [], unreadable: [dbPath] } : { files: [], unreadable: [] };
-    let chats: Map<string, Chat>;
-    try {
-      if (!opened.headers && !opened.data) return { files: [], unreadable: [dbPath] };
-      chats = readIndex(opened.db, opened.headers, opened.kv);
-    } catch {
-      return { files: [], unreadable: [dbPath] };
-    } finally {
-      opened.db.close();
-    }
+    const loaded = await this.loadIndex();
+    if (!loaded.chats) return loaded.problem ? { files: [], unreadable: [dbPath] } : { files: [], unreadable: [] };
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
-    await this.addLegacy(chats, unreadable, cache);
-    const files = await this.filesFor(chats, roots, unreadable, cache);
+    await this.addLegacy(loaded.chats, unreadable, cache);
+    const files = await this.filesFor(loaded.chats, roots, unreadable, cache);
     // Session paths are `<state.vscdb>\<id>`. A workspace directory is not a parent of those paths, so sync's
     // isInside check only holds them when the database path itself is listed.
     if (unreadable.length > 0) markUnreadable(unreadable, dbPath);
@@ -98,39 +80,49 @@ export class CursorSource implements HistorySource {
   }
 
   /**
-   * Opens the global database read-only. `problem` is set when the file is there but cannot be read; both are absent
-   * when the folder or the file is missing. The caller closes `db`.
+   * Reads the global index. An immutable open is checked again afterwards: if a `-wal` file appeared, or the database
+   * file's size or mtime changed, the read is repeated once with a normal read-only open. A failed repeat is a problem,
+   * same as a database that cannot be opened.
    */
-  private async openGlobal(): Promise<Opened> {
-    const absent: Opened = { headers: false, kv: false, data: false };
+  private async loadIndex(): Promise<{ chats?: Map<string, Chat>; problem?: string }> {
     try {
       const info = await stat(this.userDir);
-      if (!info.isDirectory()) return absent;
+      if (!info.isDirectory()) return {};
     } catch (err) {
-      if (isGone(err)) return absent;
-      return { ...absent, problem: readFailure(this.userDir, err) };
+      if (isGone(err)) return {};
+      return { problem: readFailure(this.userDir, err) };
     }
     const dbPath = this.dbPath();
     try {
       await stat(dbPath);
     } catch (err) {
-      if (isGone(err)) return absent;
-      return { ...absent, problem: readFailure(this.userDir, err) };
+      if (isGone(err)) return {};
+      return { problem: readFailure(this.userDir, err) };
     }
+    const before = await fileStamp(dbPath);
     let db: DatabaseSync;
     try {
       db = await openReadOnly(dbPath);
     } catch (err) {
-      return { ...absent, problem: readFailure(this.userDir, err) };
+      return { problem: readFailure(this.userDir, err) };
     }
+    let first: ReturnType<typeof scanIndex>;
     try {
-      const headers = tableExists(db, 'composerHeaders');
-      const kv = tableExists(db, 'cursorDiskKV');
-      const data = kv ? hasComposerData(db) : false;
-      return { db, headers, kv, data };
+      first = scanIndex(db, this.userDir);
     } catch (err) {
+      return { problem: readFailure(this.userDir, err) };
+    } finally {
       db.close();
-      return { ...absent, problem: readFailure(this.userDir, err) };
+    }
+    if (before.wal || !(await stampChanged(before, dbPath))) return first;
+    let again: DatabaseSync | undefined;
+    try {
+      again = new DatabaseSync(dbPath, { readOnly: true });
+      return scanIndex(again, this.userDir);
+    } catch (err) {
+      return { problem: readFailure(this.userDir, err) };
+    } finally {
+      again?.close();
     }
   }
 
@@ -262,14 +254,6 @@ export class CursorSource implements HistorySource {
   }
 }
 
-interface Opened {
-  db?: DatabaseSync;
-  headers: boolean;
-  kv: boolean;
-  data: boolean;
-  problem?: string;
-}
-
 interface Chat {
   id: string;
   table?: { workspaceId: unknown; createdAt: unknown; lastUpdatedAt: unknown };
@@ -328,6 +312,45 @@ function readFailure(dir: string, err?: unknown): string {
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
   const detail = code && !/[\\/]/.test(code) ? code : 'unreadable';
   return `could not read Cursor history in ${dir} (${detail})`;
+}
+
+function scanIndex(db: DatabaseSync, userDir: string): { chats?: Map<string, Chat>; problem?: string } {
+  const headers = tableExists(db, 'composerHeaders');
+  const kv = tableExists(db, 'cursorDiskKV');
+  const data = kv ? hasComposerData(db) : false;
+  if (!headers && !data) return { problem: readFailure(userDir) };
+  return { chats: readIndex(db, headers, kv) };
+}
+
+interface FileStamp {
+  size: number;
+  mtimeMs: number;
+  wal: boolean;
+}
+
+async function fileStamp(dbPath: string): Promise<FileStamp> {
+  const info = await stat(dbPath);
+  return { size: info.size, mtimeMs: info.mtimeMs, wal: await walPresent(dbPath) };
+}
+
+async function walPresent(dbPath: string): Promise<boolean> {
+  try {
+    await stat(`${dbPath}-wal`);
+    return true;
+  } catch (err) {
+    return !isGone(err);
+  }
+}
+
+/** True when a writer started during an immutable read: a new `-wal`, or the database file itself moved. */
+async function stampChanged(before: FileStamp, dbPath: string): Promise<boolean> {
+  let after: FileStamp;
+  try {
+    after = await fileStamp(dbPath);
+  } catch {
+    return true;
+  }
+  return before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.wal !== after.wal;
 }
 
 function tableExists(db: DatabaseSync, name: string): boolean {
@@ -394,14 +417,7 @@ function headerCount(value: unknown): number {
  * because immutable ignores it. Swap this choice in one place if the journal mode on disk turns out different.
  */
 async function openReadOnly(dbPath: string): Promise<DatabaseSync> {
-  let wal = false;
-  try {
-    await stat(`${dbPath}-wal`);
-    wal = true;
-  } catch (err) {
-    if (!isGone(err)) wal = true;
-  }
-  if (wal) return new DatabaseSync(dbPath, { readOnly: true });
+  if (await walPresent(dbPath)) return new DatabaseSync(dbPath, { readOnly: true });
   const uri = pathToFileURL(dbPath);
   uri.searchParams.set('mode', 'ro');
   uri.searchParams.set('immutable', '1');
