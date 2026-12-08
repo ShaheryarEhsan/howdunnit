@@ -74,46 +74,75 @@ export class CursorSource implements HistorySource {
    * Tool calls are not read. A malformed bubble is skipped and counted; it never throws.
    */
   async parse(file: SessionFile, _roots: string[], _opts: { sharedNames?: string[] } = {}): Promise<ParsedSession> {
-    const unknownTypes = Object.create(null) as Record<string, number>;
-    const parsed = emptySession(file, unknownTypes);
     // A colon or semicolon in an untrusted id would make the key range include another chat.
-    if (!safeSegment(file.sessionId) || /[:;]/.test(file.sessionId)) return parsed;
-    const folder = await this.mappedFolder(file.sessionId);
-    if (folder) parsed.cwds = [folder];
-    let db: DatabaseSync | undefined;
+    if (!chatId(file.sessionId)) return emptySession(file, Object.create(null) as Record<string, number>);
+    const dbPath = this.dbPath();
+    let before: FileStamp;
     try {
-      db = await openReadOnly(this.dbPath());
+      before = await fileStamp(dbPath);
     } catch (err) {
-      if (isGone(err)) return parsed;
+      if (isGone(err)) return emptySession(file, Object.create(null) as Record<string, number>);
       throw err;
     }
+    let db: DatabaseSync;
     try {
-      if (!tableExists(db, 'cursorDiskKV')) return parsed;
-      const composer = readComposer(db, file.sessionId);
-      if (composer.malformed) parsed.malformedLines++;
-      const bubbles = readBubbles(db, file.sessionId);
-      parsed.malformedLines += bubbles.malformed;
-      readChat(parsed, file, composer, bubbles);
-      return parsed;
+      db = await openReadOnly(dbPath);
+    } catch (err) {
+      if (isGone(err)) return emptySession(file, Object.create(null) as Record<string, number>);
+      throw err;
+    }
+    let parsed: ParsedSession;
+    try {
+      parsed = await this.readSession(db, file);
     } finally {
       db.close();
     }
+    // Same re-check as discovery: an immutable read misses a wal that appears while it runs.
+    if (before.wal || !(await stampChanged(before, dbPath))) return parsed;
+    let again: DatabaseSync | undefined;
+    try {
+      again = new DatabaseSync(dbPath, { readOnly: true });
+      return await this.readSession(again, file);
+    } finally {
+      again?.close();
+    }
+  }
+
+  /** One chat from an already-open database. A workspace that exists but cannot be read is thrown, not stored as no folder. */
+  private async readSession(db: DatabaseSync, file: SessionFile): Promise<ParsedSession> {
+    const parsed = emptySession(file, Object.create(null) as Record<string, number>);
+    const folder = await this.folderForChat(db, file.sessionId);
+    if (folder) parsed.cwds = [folder];
+    if (!tableExists(db, 'cursorDiskKV')) return parsed;
+    const composer = readComposer(db, file.sessionId);
+    if (composer.malformed) parsed.malformedLines++;
+    const bubbles = readBubbles(db, file.sessionId);
+    parsed.malformedLines += bubbles.malformed;
+    readChat(parsed, file, composer, bubbles);
+    return parsed;
+  }
+
+  /**
+   * The folder for this composer id only: its header row, its composerData row, and that workspace file.
+   * A legacy list is read only when the global index has no row for the id.
+   */
+  private async folderForChat(db: DatabaseSync, id: string): Promise<string | undefined> {
+    const chat = readChatRow(db, id);
+    const unreadable: string[] = [];
+    const cache: FolderCache = { found: new Map(), bad: new Set() };
+    let folder = await this.folderOf(chat, unreadable, cache);
+    if (!folder && !chat.table && !chat.data) {
+      const legacy = new Map<string, Chat>();
+      await this.addLegacy(legacy, unreadable, cache);
+      folder = legacy.get(id)?.legacy?.folder;
+    }
+    if (folder) return folder;
+    if (unreadable.length) throw new Error(readFailure(unreadable[0]));
+    return undefined;
   }
 
   restrictStored(doc: NewDoc, cwd: string, roots: string[], scope: { sharedNames?: string[] }): NewDoc | undefined {
     return restrictStoredDoc(doc, cwd, roots, scope);
-  }
-
-  /** The folder discovery would map this chat to. `SessionFile` does not carry it, so parsing resolves it again. */
-  private async mappedFolder(id: string): Promise<string | undefined> {
-    const loaded = await this.loadIndex();
-    if (!loaded.chats) return undefined;
-    const unreadable: string[] = [];
-    const cache: FolderCache = { found: new Map(), bad: new Set() };
-    await this.addLegacy(loaded.chats, unreadable, cache);
-    const chat = loaded.chats.get(id);
-    if (!chat) return undefined;
-    return this.folderOf(chat, unreadable, cache);
   }
 
   private dbPath(): string {
@@ -211,7 +240,7 @@ export class CursorSource implements HistorySource {
       const folder = await this.folderFor(id, unreadable, cache);
       if (!folder) return;
       for (const item of parsed.allComposers) {
-        if (!isBag(item) || !safeSegment(item.composerId) || chats.has(item.composerId)) continue;
+        if (!isBag(item) || !chatId(item.composerId) || chats.has(item.composerId)) continue;
         chats.set(item.composerId, {
           id: item.composerId,
           legacy: {
@@ -345,6 +374,11 @@ function safeSegment(id: unknown): id is string {
   return typeof id === 'string' && id.length > 0 && id !== '.' && id !== '..' && !/[\\/]/.test(id);
 }
 
+/** A composer id safe to put between `bubbleId:` and the next character of the key range. */
+function chatId(id: unknown): id is string {
+  return safeSegment(id) && !/[:;]/.test(id);
+}
+
 function markUnreadable(unreadable: string[], dir: string): void {
   if (!unreadable.includes(dir)) unreadable.push(dir);
 }
@@ -410,7 +444,7 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
   const chats = new Map<string, Chat>();
   if (headers) {
     for (const row of db.prepare(HEADER_ROWS).all()) {
-      if (!safeSegment(row.composerId)) continue;
+      if (!chatId(row.composerId)) continue;
       chats.set(row.composerId, {
         id: row.composerId,
         table: { workspaceId: row.workspaceId, createdAt: row.createdAt, lastUpdatedAt: row.lastUpdatedAt },
@@ -421,7 +455,7 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
   for (const row of db.prepare(DATA_ROWS).iterate()) {
     if (typeof row.key !== 'string' || !row.key.startsWith(DATA_PREFIX)) continue;
     const id = row.key.slice(DATA_PREFIX.length);
-    if (!safeSegment(id)) continue;
+    if (!chatId(id)) continue;
     const chat = chats.get(id) ?? { id };
     chat.data = {
       workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,
@@ -507,15 +541,30 @@ function mtimeOf(chat: Chat): number {
   );
 }
 
+// json_extract throws "malformed JSON" unless json_valid gates it. The check has to be in the SQL.
 const COMPOSER_SQL = `SELECT json_valid(value) AS ok,
-  json_type(value, '$.name') AS nameType,
-  json_extract(value, '$.name') AS name,
-  json_type(value, '$.createdAt') AS createdType,
-  json_extract(value, '$.createdAt') AS createdAt,
-  json_type(value, '$.fullConversationHeadersOnly') AS headersType,
-  json_extract(value, '$.fullConversationHeadersOnly') AS headers
+  CASE WHEN json_valid(value) THEN json_type(value, '$.name') END AS nameType,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.name') END AS name,
+  CASE WHEN json_valid(value) THEN json_type(value, '$.createdAt') END AS createdType,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.createdAt') END AS createdAt,
+  CASE WHEN json_valid(value) THEN json_type(value, '$.fullConversationHeadersOnly') END AS headersType,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.fullConversationHeadersOnly') END AS headers
   FROM cursorDiskKV WHERE key = ?`;
-const BUBBLE_SQL = 'SELECT key, value FROM cursorDiskKV WHERE key >= ? AND key < ?';
+const COMPOSER_FIELDS = `SELECT json_valid(value) AS ok,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.workspaceIdentifier.id') END AS workspaceId,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.workspaceIdentifier.uri.fsPath') END AS fsPath,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.createdAt') END AS createdAt,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.lastUpdatedAt') END AS lastUpdatedAt
+  FROM cursorDiskKV WHERE key = ?`;
+const BUBBLE_SQL = `SELECT key,
+  json_valid(value) AS ok,
+  CASE WHEN json_valid(value) THEN json_type(value) END AS valueType,
+  CASE WHEN json_valid(value) THEN json_type(value, '$.text') END AS textType,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.text') END AS text,
+  CASE WHEN json_valid(value) THEN json_type(value, '$.createdAt') END AS createdType,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.createdAt') END AS createdAt
+  FROM cursorDiskKV WHERE key >= ? AND key < ?`;
+const ONE_HEADER = 'SELECT workspaceId, createdAt, lastUpdatedAt FROM composerHeaders WHERE composerId = ?';
 
 interface ComposerRow {
   name?: string;
@@ -610,22 +659,34 @@ function narrowHeader(raw: unknown): ChatHeader {
   return { id, type, dropped };
 }
 
+function readChatRow(db: DatabaseSync, id: string): Chat {
+  const chat: Chat = { id };
+  if (tableExists(db, 'composerHeaders')) {
+    const row = db.prepare(ONE_HEADER).get(id);
+    if (row) chat.table = { workspaceId: row.workspaceId, createdAt: row.createdAt, lastUpdatedAt: row.lastUpdatedAt };
+  }
+  if (!tableExists(db, 'cursorDiskKV')) return chat;
+  const row = db.prepare(COMPOSER_FIELDS).get(`composerData:${id}`);
+  if (!row || row.ok !== 1) return chat;
+  chat.data = {
+    workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,
+    fsPath: typeof row.fsPath === 'string' ? windowsPath(row.fsPath) : undefined,
+    createdAt: epoch(row.createdAt),
+    lastUpdatedAt: epoch(row.lastUpdatedAt),
+    headers: 0,
+  };
+  return chat;
+}
+
 function readBubbles(db: DatabaseSync, id: string): BubbleRows {
   const prefix = `bubbleId:${id}:`;
   const byId = new Map<string, BubbleRow>();
   const bad = new Set<string>();
   let malformed = 0;
-  for (const row of db.prepare(BUBBLE_SQL).all(prefix, `bubbleId:${id};`)) {
+  for (const row of db.prepare(BUBBLE_SQL).iterate(prefix, `bubbleId:${id};`)) {
     if (typeof row.key !== 'string' || !row.key.startsWith(prefix)) continue;
     const bubbleId = row.key.slice(prefix.length);
-    const text = textOf(row.value);
-    let raw: unknown;
-    try {
-      raw = text === undefined ? undefined : (JSON.parse(text) as unknown);
-    } catch {
-      raw = undefined;
-    }
-    const bubble = narrowBubble(raw);
+    const bubble = row.ok === 1 && row.valueType === 'object' ? bubbleFromColumns(row) : null;
     if (!bubbleId || !bubble) {
       malformed++;
       if (bubbleId) bad.add(bubbleId);
@@ -636,15 +697,20 @@ function readBubbles(db: DatabaseSync, id: string): BubbleRows {
   return { byId, bad, malformed };
 }
 
-function narrowBubble(raw: unknown): BubbleRow | null {
-  if (!isBag(raw)) return null;
+function bubbleFromColumns(row: object): BubbleRow {
+  const rec = row as Record<string, unknown>;
   let dropped = false;
-  const text = typeof raw.text === 'string' ? raw.text : undefined;
-  if (raw.text != null && text === undefined) dropped = true;
+  const text = rec.textType === 'text' && typeof rec.text === 'string' ? rec.text : undefined;
+  if (rec.textType != null && rec.textType !== 'null' && text === undefined) dropped = true;
   let createdAt: string | number | undefined;
-  if (typeof raw.createdAt === 'string') createdAt = raw.createdAt;
-  else if (typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt)) createdAt = raw.createdAt;
-  if (raw.createdAt != null && createdAt === undefined) dropped = true;
+  if (rec.createdType === 'text' && typeof rec.createdAt === 'string') createdAt = rec.createdAt;
+  else if (
+    (rec.createdType === 'integer' || rec.createdType === 'real') &&
+    typeof rec.createdAt === 'number' &&
+    Number.isFinite(rec.createdAt)
+  ) {
+    createdAt = rec.createdAt;
+  } else if (rec.createdType != null && rec.createdType !== 'null') dropped = true;
   return { text, createdAt, dropped };
 }
 
