@@ -6,8 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 export interface CursorHeader {
   composerId: string;
   workspaceId?: string | number | null;
-  createdAt?: number | null;
-  lastUpdatedAt?: number | null;
+  createdAt?: number | string | null;
+  lastUpdatedAt?: number | string | null;
   value?: string | null;
 }
 
@@ -73,7 +73,8 @@ export function writeCursorHome(
       }
     }
     if (opts.kvTable !== false) {
-      db.exec('CREATE TABLE cursorDiskKV (key TEXT, value BLOB)');
+      // The real global table indexes `key`, so a range read is a search. Without it, SQLite scans every row.
+      db.exec('CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
       const insert = db.prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)');
       // Cursor stores these values as BLOBs. node:sqlite then returns a Uint8Array, which is what discovery has to decode.
       for (const row of opts.data ?? []) insert.run(`composerData:${row.composerId}`, Buffer.from(dataValue(row)));

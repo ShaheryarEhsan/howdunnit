@@ -2,6 +2,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import type { NewDoc } from '../../types';
 import { isInside, pathKey } from '../paths';
 import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from './types';
@@ -12,21 +13,36 @@ import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from '
  * `allComposers` list for ids the global index does not have). It never scans `agentKv:`, `bubbleId:` or `checkpointId:`.
  * Message text is a later change.
  */
+/** Lists workspace folders. A test can make this fail; discovery otherwise uses the real directory listing. */
+type ListDirs = (
+  path: string,
+  options: { withFileTypes: true },
+) => Promise<readonly { name: string; isDirectory(): boolean }[]>;
+
 export class CursorSource implements HistorySource {
   readonly id = 'cursor';
   readonly userDir: string;
+  private readonly listDir: ListDirs;
 
-  constructor(cursorUserDir?: string) {
+  constructor(cursorUserDir?: string, io?: { readdir?: ListDirs }) {
     const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
     this.userDir = cursorUserDir ?? join(base, 'Cursor', 'User');
+    this.listDir = io?.readdir ?? readdir;
   }
 
-  /** A missing folder or database means there is no history. A database that cannot be read, or that is not Cursor's index, is a problem. */
+  /**
+   * A missing folder or database means there is no history. A database that cannot be opened, is not Cursor's index,
+   * or fails while its rows are read, is a problem. That last case is the same read `discover` does, so the two agree.
+   */
   async readProblem(): Promise<string | undefined> {
     const opened = await this.openGlobal();
     if (!opened.db) return opened.problem;
     try {
-      return opened.headers || opened.data ? undefined : readFailure(this.userDir);
+      if (!opened.headers && !opened.data) return readFailure(this.userDir);
+      readIndex(opened.db, opened.headers, opened.kv);
+      return undefined;
+    } catch (err) {
+      return readFailure(this.userDir, err);
     } finally {
       opened.db.close();
     }
@@ -34,18 +50,25 @@ export class CursorSource implements HistorySource {
 
   async discover(roots: string[]): Promise<DiscoverResult> {
     const opened = await this.openGlobal();
-    if (!opened.db) return { files: [], unreadable: [] };
+    const dbPath = this.dbPath();
+    if (!opened.db) return opened.problem ? { files: [], unreadable: [dbPath] } : { files: [], unreadable: [] };
     let chats: Map<string, Chat>;
     try {
-      if (!opened.headers && !opened.data) return { files: [], unreadable: [] };
+      if (!opened.headers && !opened.data) return { files: [], unreadable: [dbPath] };
       chats = readIndex(opened.db, opened.headers, opened.kv);
+    } catch {
+      return { files: [], unreadable: [dbPath] };
     } finally {
       opened.db.close();
     }
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
     await this.addLegacy(chats, unreadable, cache);
-    return { files: await this.filesFor(chats, roots, unreadable, cache), unreadable };
+    const files = await this.filesFor(chats, roots, unreadable, cache);
+    // Session paths are `<state.vscdb>\<id>`. A workspace directory is not a parent of those paths, so sync's
+    // isInside check only holds them when the database path itself is listed.
+    if (unreadable.length > 0) markUnreadable(unreadable, dbPath);
+    return { files, unreadable };
   }
 
   /** A stored session file belongs to this source when it sits under the Cursor user folder. */
@@ -96,8 +119,7 @@ export class CursorSource implements HistorySource {
     }
     let db: DatabaseSync;
     try {
-      // Read-only: a lookup must not create the file or a journal beside Cursor's database.
-      db = new DatabaseSync(dbPath, { readOnly: true });
+      db = await openReadOnly(dbPath);
     } catch (err) {
       return { ...absent, problem: readFailure(this.userDir, err) };
     }
@@ -117,7 +139,7 @@ export class CursorSource implements HistorySource {
     const storage = join(this.userDir, 'workspaceStorage');
     let entries;
     try {
-      entries = await readdir(storage, { withFileTypes: true });
+      entries = await this.listDir(storage, { withFileTypes: true });
     } catch (err) {
       if (!isGone(err)) unreadable.push(storage);
       return;
@@ -144,7 +166,7 @@ export class CursorSource implements HistorySource {
     }
     let db: DatabaseSync | undefined;
     try {
-      db = new DatabaseSync(dbPath, { readOnly: true });
+      db = await openReadOnly(dbPath);
       if (!tableExists(db, 'ItemTable')) return;
       const row = db.prepare(LEGACY_SQL).get();
       const parsed = row ? jsonOf(row.value) : undefined;
@@ -269,7 +291,15 @@ interface FolderCache {
 }
 
 // The character after ':' keeps the range to this prefix and nothing past it (`agentKv:`, `bubbleId:`, `checkpointId:`).
-const DATA_ROWS = "SELECT key, value FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;'";
+// json_extract pulls the fields discovery needs; the rest of a multi-megabyte composerData value stays in the file.
+const DATA_ROWS = `SELECT key,
+    json_extract(value, '$.workspaceIdentifier.id') AS workspaceId,
+    json_extract(value, '$.workspaceIdentifier.uri.fsPath') AS fsPath,
+    json_extract(value, '$.createdAt') AS createdAt,
+    json_extract(value, '$.lastUpdatedAt') AS lastUpdatedAt,
+    json_array_length(value, '$.fullConversationHeadersOnly') AS headers
+  FROM cursorDiskKV
+  WHERE key >= 'composerData:' AND key < 'composerData;' AND json_valid(value)`;
 const DATA_EXISTS =
   "SELECT 1 AS present FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;' LIMIT 1";
 const HEADER_ROWS = 'SELECT composerId, workspaceId, createdAt, lastUpdatedAt FROM composerHeaders';
@@ -320,33 +350,21 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
     }
   }
   if (!kv) return chats;
-  for (const row of db.prepare(DATA_ROWS).all()) {
+  for (const row of db.prepare(DATA_ROWS).iterate()) {
     if (typeof row.key !== 'string' || !row.key.startsWith(DATA_PREFIX)) continue;
     const id = row.key.slice(DATA_PREFIX.length);
     if (!safeSegment(id)) continue;
-    const data = parseData(row.value);
-    if (!data) continue;
     const chat = chats.get(id) ?? { id };
-    chat.data = data;
+    chat.data = {
+      workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,
+      fsPath: typeof row.fsPath === 'string' ? windowsPath(row.fsPath) : undefined,
+      createdAt: epoch(row.createdAt),
+      lastUpdatedAt: epoch(row.lastUpdatedAt),
+      headers: typeof row.headers === 'number' && Number.isFinite(row.headers) ? row.headers : 0,
+    };
     chats.set(id, chat);
   }
   return chats;
-}
-
-function parseData(value: unknown): DataFields | undefined {
-  const parsed = jsonOf(value);
-  if (!parsed) return undefined;
-  const ident = isBag(parsed.workspaceIdentifier) ? parsed.workspaceIdentifier : undefined;
-  const uri = ident && isBag(ident.uri) ? ident.uri : undefined;
-  const fsPath = typeof uri?.fsPath === 'string' ? windowsPath(uri.fsPath) : undefined;
-  const workspaceId = typeof ident?.id === 'string' ? ident.id : undefined;
-  return {
-    workspaceId,
-    fsPath,
-    createdAt: epoch(parsed.createdAt),
-    lastUpdatedAt: epoch(parsed.lastUpdatedAt),
-    headers: headerCount(parsed.fullConversationHeadersOnly),
-  };
 }
 
 function jsonOf(value: unknown): Bag | undefined {
@@ -370,11 +388,35 @@ function headerCount(value: unknown): number {
   return Array.isArray(value) ? value.length : 0;
 }
 
+/**
+ * Read-only. `immutable=1` when no `-wal` file is present, so opening a checkpointed WAL database does not create
+ * `-wal`/`-shm` beside Cursor's file. A `-wal` file that is already there is opened with a normal read-only connection,
+ * because immutable ignores it. Swap this choice in one place if the journal mode on disk turns out different.
+ */
+async function openReadOnly(dbPath: string): Promise<DatabaseSync> {
+  let wal = false;
+  try {
+    await stat(`${dbPath}-wal`);
+    wal = true;
+  } catch (err) {
+    if (!isGone(err)) wal = true;
+  }
+  if (wal) return new DatabaseSync(dbPath, { readOnly: true });
+  const uri = pathToFileURL(dbPath);
+  uri.searchParams.set('mode', 'ro');
+  uri.searchParams.set('immutable', '1');
+  return new DatabaseSync(uri.href, { readOnly: true });
+}
+
 function epoch(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-/** `file:///c%3A/...` to a Windows path. Anything that is not a local file URI is skipped. */
+/**
+ * `file:///c%3A/...` to a Windows path. Skipped, not reported: a UNC `file://server/...`, `file://localhost/...`,
+ * a bare drive (`file:///c%3A` with no slash), a `?query`, and any scheme other than `file://`. A malformed `%`
+ * escape is skipped too.
+ */
 function folderFromUri(uri: string): string | undefined {
   if (!uri.toLowerCase().startsWith('file://')) return undefined;
   let decoded: string;
