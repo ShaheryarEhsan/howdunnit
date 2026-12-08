@@ -1,6 +1,7 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { describe, expect, it, vi } from 'vitest';
 import { syncProject } from '../../../../../src/main/brain/sync-project';
 import { Store } from '../../../../../src/main/brain/index/store';
 import { ClaudeCodeSource } from '../../../../../src/main/brain/index/sources/claude-code';
@@ -371,6 +372,283 @@ describe('CursorSource.parse', () => {
       expect(stored).toContain('[REDACTED:api-key]');
     } finally {
       store.close();
+    }
+  });
+
+  it('follows Claude when bubble times are out of header order', async () => {
+    const parsed = await expectSame(
+      conversation(
+        [
+          { id: 'u1', role: 'user', text: 'later prompt', at: T4 },
+          { id: 'a1', role: 'assistant', text: 'earlier reply', at: T1 },
+        ],
+        { id: 'chat-order' },
+      ),
+    );
+    expect(parsed.firstTs).toBe(Date.parse(T1));
+    expect(parsed.lastTs).toBe(Date.parse(T4));
+    expect(parsed.docs.filter((doc) => doc.kind === 'message').map((doc) => doc.ts)).toEqual([
+      Date.parse(T4),
+      Date.parse(T1),
+    ]);
+  });
+
+  it('redacts a key that would be split by a chunk boundary', async () => {
+    const secret = ['sk-', 'b'.repeat(20)].join('');
+    const userDir = tempDir('cur-chunk-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: `${'m'.repeat(1983)}!${secret}`, createdAt: T1 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    const text = parsed.docs.map((doc) => doc.text).join('\n');
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain('sk-');
+    expect(text.replaceAll('\n', '')).toContain('[REDACTED:api-key]');
+  });
+
+  it('counts an invalid composer row and does not throw', async () => {
+    const userDir = tempDir('cur-bad-composer-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [{ composerId: ID, raw: '{not json' }],
+      extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: T1 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    expect(parsed.malformedLines).toBe(1);
+    expect(parsed.docs).toEqual([]);
+    expect(parsed.cwds).toEqual([FOLDER]);
+  });
+
+  it('drops a wrong-typed composer name and a header without a bubble id', async () => {
+    const userDir = tempDir('cur-bad-fields-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [
+        composer(ID, {
+          name: 12,
+          fullConversationHeadersOnly: [{ type: 1 }, { bubbleId: 'u1', type: 1 }, { bubbleId: 'a1', type: 3 }],
+        }),
+      ],
+      extraKv: [
+        bubble(ID, 'u1', { text: 'kept', createdAt: T1 }),
+        bubble(ID, 'a1', { text: 'not a role', createdAt: T2 }),
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID, 80), [FOLDER]);
+    expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: kept']);
+    expect(parsed.title).toBeUndefined();
+    expect(parsed.malformedLines).toBeGreaterThanOrEqual(2);
+    expect(parsed.unknownTypes['3']).toBe(1);
+    expect(JSON.stringify(parsed)).not.toContain('Session: 12');
+  });
+
+  it('treats a numeric string createdAt as missing', async () => {
+    const userDir = tempDir('cur-numstr-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: 'digits', createdAt: '1700000000000' })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID, 80), [FOLDER]);
+    expect(parsed.docs.map((doc) => doc.ts)).toEqual([80]);
+    expect(parsed.firstTs).toBeUndefined();
+    expect(parsed.lastTs).toBeUndefined();
+  });
+
+  it('does not read a widened bubble range or the whole composer index', async () => {
+    const userDir = tempDir('cur-range-');
+    const home = writeCursorHome(userDir, {
+      headers: [
+        { composerId: 'chat-a', workspaceId: 'w' },
+        { composerId: 'chat-ab', workspaceId: 'w' },
+      ],
+      data: [
+        composer('chat-a', { fullConversationHeadersOnly: [{ bubbleId: 'b1', type: 1 }] }),
+        composer('chat-ab', { fullConversationHeadersOnly: [{ bubbleId: 'b1', type: 1 }] }),
+      ],
+      extraKv: [
+        bubble('chat-a', 'b1', { text: 'our-text', createdAt: T1 }),
+        bubble('chat-ab', 'b1', { text: 'wider-chat', createdAt: T1 }),
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare');
+    try {
+      const parsed = await new CursorSource(userDir).parse(session(home.dbPath, 'chat-a'), [FOLDER]);
+      const text = parsed.docs.map((doc) => doc.text).join('\n');
+      expect(text).toContain('our-text');
+      expect(text).not.toContain('wider-chat');
+      const queries = prepare.mock.calls.map((call) => String(call[0]));
+      expect(queries.some((sql) => sql.includes('composerData;'))).toBe(false);
+      expect(queries.some((sql) => sql.includes('composer.composerData'))).toBe(false);
+      const bubbleSql = queries.find((sql) => sql.includes('$.text'));
+      expect(bubbleSql).toBeTruthy();
+      const explain = new DatabaseSync(home.dbPath, { readOnly: true });
+      try {
+        const detail = explain
+          .prepare(`EXPLAIN QUERY PLAN ${bubbleSql}`)
+          .all()
+          .map((row) => String(row.detail))
+          .join(' ');
+        expect(detail).toContain('key>? AND key<?');
+        expect(detail).not.toMatch(/SCAN/);
+      } finally {
+        explain.close();
+      }
+    } finally {
+      prepare.mockRestore();
+    }
+  });
+
+  it('does not parse an id that would widen the key range, and discover skips it', async () => {
+    const userDir = tempDir('cur-id-');
+    const home = writeCursorHome(userDir, {
+      headers: [
+        { composerId: 'chat-a', workspaceId: 'w' },
+        { composerId: 'chat-a:x', workspaceId: 'w' },
+        { composerId: 'chat-a;', workspaceId: 'w' },
+        { composerId: '..', workspaceId: 'w' },
+      ],
+      data: [
+        composer('chat-a', { fullConversationHeadersOnly: [{ bubbleId: 'b1', type: 1 }] }),
+        composer('chat-a:x', { fullConversationHeadersOnly: [{ bubbleId: 'b1', type: 1 }] }),
+        composer('..', { fullConversationHeadersOnly: [{ bubbleId: 'b1', type: 1 }] }),
+      ],
+      extraKv: [
+        bubble('chat-a', 'b1', { text: 'ours', createdAt: T1 }),
+        bubble('chat-a:x', 'b1', { text: 'colon-id', createdAt: T1 }),
+        bubble('..', 'b1', { text: 'climbed', createdAt: T1 }),
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const src = new CursorSource(userDir);
+    const found = await src.discover([FOLDER]);
+    expect(found.files.map((file) => file.sessionId).sort()).toEqual(['chat-a']);
+    for (const id of ['chat-a:x', 'chat-a;', '..']) {
+      const parsed = await src.parse(session(home.dbPath, id), [FOLDER]);
+      expect(parsed.docs).toEqual([]);
+      expect(JSON.stringify(parsed)).not.toContain('colon-id');
+      expect(JSON.stringify(parsed)).not.toContain('climbed');
+    }
+  });
+
+  it('refuses a write while it parses', async () => {
+    const userDir = tempDir('cur-parse-ro-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: T1 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const seen = new WeakSet<object>();
+    let writes = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!seen.has(this)) {
+        seen.add(this);
+        let writeError: unknown;
+        try {
+          this.exec('CREATE TABLE write_probe (id)');
+        } catch (err) {
+          writeError = err;
+        }
+        writes += 1;
+        expect((writeError as { errcode?: number } | undefined)?.errcode).toBe(8);
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+      expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: kept']);
+      expect(writes).toBeGreaterThanOrEqual(1);
+      expect(existsSync(`${home.dbPath}-wal`)).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('throws when the workspace folder cannot be read, instead of returning no folder', async () => {
+    const userDir = tempDir('cur-unreadable-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'bad' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: T1 })],
+    });
+    mkdirSync(join(userDir, 'workspaceStorage', 'bad', 'workspace.json'), { recursive: true });
+    await expect(new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER])).rejects.toThrow();
+  });
+
+  it('throws when the database cannot be opened', async () => {
+    const userDir = tempDir('cur-locked-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: T1 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const holder = new DatabaseSync(home.dbPath);
+    holder.exec('PRAGMA journal_mode=WAL');
+    holder.exec('PRAGMA locking_mode=EXCLUSIVE');
+    holder.exec('BEGIN EXCLUSIVE');
+    try {
+      await expect(new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER])).rejects.toThrow();
+    } finally {
+      holder.exec('ROLLBACK');
+      holder.close();
+    }
+  });
+
+  it('rereads the bubbles when a wal appears during the immutable read', async () => {
+    const userDir = tempDir('cur-wal-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: 'old question', createdAt: T1 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    expect(existsSync(`${home.dbPath}-wal`)).toBe(false);
+    const writers: DatabaseSync[] = [];
+    let injected = false;
+    let injecting = false;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!injecting && !injected && String(sql).includes('$.text')) {
+        injected = true;
+        injecting = true;
+        try {
+          const writer = new DatabaseSync(home.dbPath);
+          writer.exec('PRAGMA journal_mode=WAL');
+          writer.exec('PRAGMA wal_autocheckpoint=0');
+          writer.exec('BEGIN');
+          writer
+            .prepare('UPDATE cursorDiskKV SET value = ? WHERE key = ?')
+            .run(Buffer.from(JSON.stringify({ _v: 3, text: 'NEW answer', createdAt: T1 })), `bubbleId:${ID}:u1`);
+          writer.exec('COMMIT');
+          writers.push(writer);
+        } finally {
+          injecting = false;
+        }
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+      expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: NEW answer']);
+    } finally {
+      spy.mockRestore();
+      for (const writer of writers) writer.close();
     }
   });
 
