@@ -222,6 +222,48 @@ function askedText(input: Record<string, unknown>): string {
     .join('\n');
 }
 
+/**
+ * One typed prompt: its text blocks are cleaned and joined, so a locator names one exchange. A record the harness
+ * did not take from a person, or that held only injected text, is counted and can end the open exchange.
+ */
+export function feedPrompt(
+  builder: ExchangeBuilder | undefined,
+  raws: string[],
+  locator: string,
+  ts: number,
+  typedByPerson = true,
+): void {
+  if (!builder) return;
+  if (!typedByPerson) {
+    if (raws.some((raw) => raw.trim())) {
+      builder.drops.nonHuman += 1;
+      builder.detach();
+    }
+    return;
+  }
+  const texts: string[] = [];
+  let removed: string[] = [];
+  let before = false; // the marker came before any typed text: it ended the previous exchange
+  let after = false;
+  for (const raw of raws) {
+    const c = cleanPrompt(raw);
+    removed = [...removed, ...c.removed];
+    if (!c.interrupted && c.text) texts.push(c.text);
+    else if (c.interrupted) {
+      if (texts.length) after = true;
+      else before = true;
+    }
+  }
+  if (before) builder.interrupted();
+  if (texts.length) builder.userPrompt(texts.join('\n\n'), locator, ts);
+  else if (removed.length && !before && !after) {
+    // Everything in the record was injected. A notification or continuation also ends the open exchange: what the assistant says next answers it.
+    builder.drops.injected += 1;
+    if (removed.includes('task-notification') || removed.includes('continuation')) builder.detach();
+  }
+  if (after) builder.interrupted();
+}
+
 /** Feeds on a session's records in order and yields its exchanges. */
 export class ExchangeBuilder {
   private readonly done: Exchange[] = [];

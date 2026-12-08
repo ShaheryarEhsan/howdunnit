@@ -3,8 +3,13 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import type { NewDoc } from '../../types';
+import type { DocKind, NewDoc } from '../../types';
+import { sessionTitleDoc } from '../doc-text';
 import { isInside, pathKey } from '../paths';
+import { redactPatterns } from '../redact';
+import { chunkText } from '../text';
+import { restrictStoredDoc, stripNoise } from './claude-code';
+import { ExchangeBuilder, feedPrompt, noDrops } from './exchanges';
 import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from './types';
 
 /** Lists workspace folders. A test can make this fail; discovery otherwise uses the real directory listing. */
@@ -17,7 +22,8 @@ type ListDirs = (
  * Cursor keeps every project's chats in one global SQLite file and maps them to folders. Discovery reads the
  * `composerHeaders` table, the `composerData:` key range and each workspace's `workspace.json` (plus a legacy
  * `allComposers` list for ids the global index does not have). It never scans `agentKv:`, `bubbleId:` or `checkpointId:`.
- * Message text is a later change.
+ * Parsing one chat reads that chat's `composerData:<id>` row and its `bubbleId:<id>:` range, then resolves the folder
+ * again with the same mapping.
  */
 export class CursorSource implements HistorySource {
   readonly id = 'cursor';
@@ -63,12 +69,51 @@ export class CursorSource implements HistorySource {
     return [];
   }
 
-  async parse(_file: SessionFile, _roots: string[]): Promise<ParsedSession> {
-    throw new Error('not yet');
+  /**
+   * One chat: message documents and exchanges, in header order, with the same prompt rules as Claude Code.
+   * Tool calls are not read. A malformed bubble is skipped and counted; it never throws.
+   */
+  async parse(file: SessionFile, _roots: string[], _opts: { sharedNames?: string[] } = {}): Promise<ParsedSession> {
+    const unknownTypes = Object.create(null) as Record<string, number>;
+    const parsed = emptySession(file, unknownTypes);
+    // A colon or semicolon in an untrusted id would make the key range include another chat.
+    if (!safeSegment(file.sessionId) || /[:;]/.test(file.sessionId)) return parsed;
+    const folder = await this.mappedFolder(file.sessionId);
+    if (folder) parsed.cwds = [folder];
+    let db: DatabaseSync | undefined;
+    try {
+      db = await openReadOnly(this.dbPath());
+    } catch (err) {
+      if (isGone(err)) return parsed;
+      throw err;
+    }
+    try {
+      if (!tableExists(db, 'cursorDiskKV')) return parsed;
+      const composer = readComposer(db, file.sessionId);
+      if (composer.malformed) parsed.malformedLines++;
+      const bubbles = readBubbles(db, file.sessionId);
+      parsed.malformedLines += bubbles.malformed;
+      readChat(parsed, file, composer, bubbles);
+      return parsed;
+    } finally {
+      db.close();
+    }
   }
 
-  restrictStored(_doc: NewDoc, _cwd: string, _roots: string[], _scope: { sharedNames?: string[] }): NewDoc | undefined {
-    throw new Error('not yet');
+  restrictStored(doc: NewDoc, cwd: string, roots: string[], scope: { sharedNames?: string[] }): NewDoc | undefined {
+    return restrictStoredDoc(doc, cwd, roots, scope);
+  }
+
+  /** The folder discovery would map this chat to. `SessionFile` does not carry it, so parsing resolves it again. */
+  private async mappedFolder(id: string): Promise<string | undefined> {
+    const loaded = await this.loadIndex();
+    if (!loaded.chats) return undefined;
+    const unreadable: string[] = [];
+    const cache: FolderCache = { found: new Map(), bad: new Set() };
+    await this.addLegacy(loaded.chats, unreadable, cache);
+    const chat = loaded.chats.get(id);
+    if (!chat) return undefined;
+    return this.folderOf(chat, unreadable, cache);
   }
 
   private dbPath(): string {
@@ -460,4 +505,216 @@ function mtimeOf(chat: Chat): number {
     epoch(chat.legacy?.createdAt) ??
     0
   );
+}
+
+const COMPOSER_SQL = `SELECT json_valid(value) AS ok,
+  json_type(value, '$.name') AS nameType,
+  json_extract(value, '$.name') AS name,
+  json_type(value, '$.createdAt') AS createdType,
+  json_extract(value, '$.createdAt') AS createdAt,
+  json_type(value, '$.fullConversationHeadersOnly') AS headersType,
+  json_extract(value, '$.fullConversationHeadersOnly') AS headers
+  FROM cursorDiskKV WHERE key = ?`;
+const BUBBLE_SQL = 'SELECT key, value FROM cursorDiskKV WHERE key >= ? AND key < ?';
+
+interface ComposerRow {
+  name?: string;
+  createdAt?: number;
+  headers: ChatHeader[];
+  malformed: boolean;
+}
+
+interface ChatHeader {
+  id?: string;
+  type?: number;
+  dropped: boolean;
+}
+
+interface BubbleRow {
+  text?: string;
+  createdAt?: string | number;
+  dropped: boolean;
+}
+
+interface BubbleRows {
+  byId: Map<string, BubbleRow>;
+  bad: Set<string>;
+  malformed: number;
+}
+
+function emptySession(file: SessionFile, unknownTypes: Record<string, number>): ParsedSession {
+  return {
+    sessionId: file.sessionId,
+    docs: [],
+    cwds: [],
+    firstTs: undefined,
+    lastTs: undefined,
+    title: undefined,
+    unknownTypes,
+    malformedLines: 0,
+    exchanges: [],
+    exchangeDrops: noDrops(),
+  };
+}
+
+/** A JSON type that is present and is not null. Missing and JSON null are absent fields, not wrong ones. */
+function wrongType(type: unknown, ...ok: string[]): boolean {
+  return typeof type === 'string' && type !== 'null' && !ok.includes(type);
+}
+
+function readComposer(db: DatabaseSync, id: string): ComposerRow {
+  const row = db.prepare(COMPOSER_SQL).get(`composerData:${id}`);
+  if (!row) return { headers: [], malformed: false };
+  if (row.ok !== 1) return { headers: [], malformed: true };
+  let malformed = false;
+  let name: string | undefined;
+  if (row.nameType === 'text' && typeof row.name === 'string') {
+    if (row.name) name = row.name;
+  } else if (wrongType(row.nameType, 'text')) malformed = true;
+  let createdAt: number | undefined;
+  if (
+    (row.createdType === 'integer' || row.createdType === 'real') &&
+    typeof row.createdAt === 'number' &&
+    Number.isFinite(row.createdAt)
+  ) {
+    createdAt = row.createdAt;
+  } else if (wrongType(row.createdType, 'integer', 'real')) malformed = true;
+  const headers = headerList(row.headersType, row.headers);
+  if (headers.malformed) malformed = true;
+  return { name, createdAt, headers: headers.headers, malformed };
+}
+
+function headerList(type: unknown, value: unknown): { headers: ChatHeader[]; malformed: boolean } {
+  if (type == null || type === 'null') return { headers: [], malformed: false };
+  if (type !== 'array') return { headers: [], malformed: true };
+  let raw: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      raw = JSON.parse(value) as unknown;
+    } catch {
+      return { headers: [], malformed: true };
+    }
+  }
+  if (!Array.isArray(raw)) return { headers: [], malformed: true };
+  return { headers: raw.map(narrowHeader), malformed: false };
+}
+
+function narrowHeader(raw: unknown): ChatHeader {
+  if (!isBag(raw)) return { dropped: true };
+  let dropped = false;
+  const id = typeof raw.bubbleId === 'string' && raw.bubbleId ? raw.bubbleId : undefined;
+  if (raw.bubbleId != null && id === undefined) dropped = true;
+  const type = typeof raw.type === 'number' && Number.isFinite(raw.type) ? raw.type : undefined;
+  if (raw.type != null && type === undefined) dropped = true;
+  if (!id) dropped = true;
+  return { id, type, dropped };
+}
+
+function readBubbles(db: DatabaseSync, id: string): BubbleRows {
+  const prefix = `bubbleId:${id}:`;
+  const byId = new Map<string, BubbleRow>();
+  const bad = new Set<string>();
+  let malformed = 0;
+  for (const row of db.prepare(BUBBLE_SQL).all(prefix, `bubbleId:${id};`)) {
+    if (typeof row.key !== 'string' || !row.key.startsWith(prefix)) continue;
+    const bubbleId = row.key.slice(prefix.length);
+    const text = textOf(row.value);
+    let raw: unknown;
+    try {
+      raw = text === undefined ? undefined : (JSON.parse(text) as unknown);
+    } catch {
+      raw = undefined;
+    }
+    const bubble = narrowBubble(raw);
+    if (!bubbleId || !bubble) {
+      malformed++;
+      if (bubbleId) bad.add(bubbleId);
+      continue;
+    }
+    byId.set(bubbleId, bubble);
+  }
+  return { byId, bad, malformed };
+}
+
+function narrowBubble(raw: unknown): BubbleRow | null {
+  if (!isBag(raw)) return null;
+  let dropped = false;
+  const text = typeof raw.text === 'string' ? raw.text : undefined;
+  if (raw.text != null && text === undefined) dropped = true;
+  let createdAt: string | number | undefined;
+  if (typeof raw.createdAt === 'string') createdAt = raw.createdAt;
+  else if (typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt)) createdAt = raw.createdAt;
+  if (raw.createdAt != null && createdAt === undefined) dropped = true;
+  return { text, createdAt, dropped };
+}
+
+/** ISO-8601 via `Date.parse`, or a finite number of epoch milliseconds. Anything else is missing. */
+function bubbleTime(value: string | number | undefined): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value !== 'string') return undefined;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+/**
+ * Message documents and exchanges in header order. A bubble with no usable time keeps the Claude fallback (the previous
+ * time, or the file time). Composer `createdAt` dates the session only when no bubble time parsed; those documents
+ * already took the file time.
+ */
+function readChat(parsed: ParsedSession, file: SessionFile, composer: ComposerRow, bubbles: BubbleRows): void {
+  const builder = file.subagentOf ? undefined : new ExchangeBuilder();
+  let firstTs: number | undefined;
+  let lastTs: number | undefined;
+  const prefix = file.subagentOf ? `${file.subagentOf}/${file.sessionId}` : file.sessionId;
+  const push = (kind: DocKind, text: string, ts: number, locator: string): void => {
+    for (const part of chunkText(redactPatterns(text)))
+      parsed.docs.push({ kind, source: file.path, locator, ts, text: part });
+  };
+  for (const header of composer.headers) {
+    if (!header.id) {
+      parsed.malformedLines++;
+      continue;
+    }
+    if (bubbles.bad.has(header.id)) continue;
+    const bubble = bubbles.byId.get(header.id);
+    if (!bubble) {
+      parsed.malformedLines++;
+      continue;
+    }
+    if (header.dropped || bubble.dropped) parsed.malformedLines++;
+    const stamp = bubbleTime(bubble.createdAt);
+    if (stamp !== undefined) {
+      firstTs = Math.min(firstTs ?? stamp, stamp);
+      lastTs = Math.max(lastTs ?? stamp, stamp);
+    }
+    const ts = stamp ?? lastTs ?? file.mtimeMs;
+    const loc = `${prefix}#${header.id}`;
+    if (header.type === 1 && typeof bubble.text === 'string') {
+      const shown = stripNoise(bubble.text);
+      if (shown) push('message', `User: ${shown}`, ts, loc);
+      feedPrompt(builder, [bubble.text], loc, ts);
+    } else if (header.type === 2 && bubble.text) {
+      push('message', `Assistant: ${bubble.text}`, ts, loc);
+      builder?.assistantText(bubble.text, loc, ts);
+    } else if (header.type !== 1 && header.type !== 2) {
+      const label = header.type === undefined ? '(none)' : String(header.type);
+      parsed.unknownTypes[label] = (parsed.unknownTypes[label] ?? 0) + 1;
+    }
+  }
+  if (firstTs === undefined && composer.createdAt !== undefined) {
+    firstTs = composer.createdAt;
+    lastTs = composer.createdAt;
+  }
+  if (composer.name)
+    parsed.docs.push({
+      kind: 'title',
+      source: file.path,
+      ...sessionTitleDoc(prefix, composer.name),
+      ts: lastTs ?? file.mtimeMs,
+    });
+  parsed.firstTs = firstTs;
+  parsed.lastTs = lastTs;
+  parsed.title = composer.name;
+  parsed.exchanges = builder?.finish() ?? [];
+  parsed.exchangeDrops = builder ? { ...builder.drops } : undefined;
 }
