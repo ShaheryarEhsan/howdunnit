@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
@@ -579,12 +579,244 @@ describe('CursorSource.parse', () => {
   it('throws when the workspace folder cannot be read, instead of returning no folder', async () => {
     const userDir = tempDir('cur-unreadable-');
     const home = writeCursorHome(userDir, {
-      headers: [{ composerId: ID, workspaceId: 'bad' }],
+      headers: [{ composerId: ID, workspaceId: 'ws-hidden' }],
       data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
       extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: T1 })],
     });
-    mkdirSync(join(userDir, 'workspaceStorage', 'bad', 'workspace.json'), { recursive: true });
-    await expect(new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER])).rejects.toThrow();
+    mkdirSync(join(userDir, 'workspaceStorage', 'ws-hidden', 'workspace.json'), { recursive: true });
+    await expect(new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER])).rejects.toThrow(
+      expect.objectContaining({ message: expect.stringContaining(userDir) as string }),
+    );
+    try {
+      await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      expect(message).toContain(userDir);
+      expect(message).not.toContain('workspaceStorage');
+      expect(message).not.toContain('ws-hidden');
+    }
+  });
+
+  it('uses the header workspace id as the chat folder', async () => {
+    const userDir = tempDir('cur-cwd-header-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: T1 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    expect(parsed.cwds).toEqual([FOLDER]);
+  });
+
+  it('uses the composerData workspace id as the chat folder when the header has none', async () => {
+    const userDir = tempDir('cur-cwd-data-');
+    const home = writeCursorHome(userDir, {
+      headersTable: false,
+      data: [{ composerId: ID, workspaceId: 'w', raw: undefined, headers: 0 }],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    expect(parsed.cwds).toEqual([FOLDER]);
+  });
+
+  it('uses the composerData fsPath as the chat folder when there is no workspace id', async () => {
+    const userDir = tempDir('cur-cwd-path-');
+    const home = writeCursorHome(userDir, {
+      headersTable: false,
+      data: [{ composerId: ID, fsPath: 'c:\\proj' }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    expect(parsed.cwds).toEqual([FOLDER]);
+  });
+
+  it('throws when the database file is a directory, instead of returning an empty session', async () => {
+    const userDir = tempDir('cur-dir-db-');
+    const dbPath = join(userDir, 'globalStorage', 'state.vscdb');
+    mkdirSync(dbPath, { recursive: true });
+    await expect(new CursorSource(userDir).parse(session(dbPath, ID), [FOLDER])).rejects.toThrow();
+  });
+
+  it('throws when the database path cannot be stated, instead of returning an empty session', async () => {
+    const userDir = tempDir('cur-loop-');
+    const dbPath = join(userDir, 'globalStorage', 'state.vscdb');
+    mkdirSync(join(userDir, 'globalStorage'), { recursive: true });
+    symlinkSync('state.vscdb', dbPath, 'file');
+    await expect(new CursorSource(userDir).parse(session(dbPath, ID), [FOLDER])).rejects.toThrow();
+  });
+
+  it('counts a bubble whose JSON value is an array or a number', async () => {
+    const userDir = tempDir('cur-nonobj-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [
+        bubble(ID, 'u1', { text: 'kept', createdAt: T1 }),
+        { key: `bubbleId:${ID}:arr`, value: '[]' },
+        { key: `bubbleId:${ID}:num`, value: '5' },
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: kept']);
+    expect(parsed.malformedLines).toBe(2);
+  });
+
+  it('does not discover a colon id that is only in composerData', async () => {
+    const userDir = tempDir('cur-colon-data-');
+    writeCursorHome(userDir, {
+      headersTable: false,
+      data: [
+        { composerId: 'good-chat', workspaceId: 'w', headers: 1 },
+        { composerId: 'bad:chat', workspaceId: 'w', headers: 1 },
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const found = await new CursorSource(userDir).discover([FOLDER]);
+    expect(found.files.map((file) => file.sessionId)).toEqual(['good-chat']);
+  });
+
+  it('does not discover a colon id that is only in a legacy list', async () => {
+    const userDir = tempDir('cur-colon-legacy-');
+    writeCursorHome(userDir, {
+      headers: [],
+      headersTable: true,
+      kvTable: false,
+      workspaces: [
+        {
+          id: 'w',
+          json: { folder: FOLDER_URI },
+          allComposers: [{ composerId: 'good-chat' }, { composerId: 'bad:chat' }],
+        },
+      ],
+    });
+    const found = await new CursorSource(userDir).discover([FOLDER]);
+    expect(found.files.map((file) => file.sessionId).sort()).toEqual(['good-chat']);
+  });
+
+  it('uses the legacy list folder when the index has no row for the chat', async () => {
+    const userDir = tempDir('cur-legacy-only-');
+    const home = writeCursorHome(userDir, {
+      headersTable: false,
+      kvTable: false,
+      workspaces: [
+        {
+          id: 'w',
+          json: { folder: FOLDER_URI },
+          allComposers: [{ composerId: 'legacy-chat' }],
+        },
+      ],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, 'legacy-chat'), [FOLDER]);
+    expect(parsed.cwds).toEqual([FOLDER]);
+  });
+
+  it('keeps the index folder when a legacy list names another folder', async () => {
+    const userDir = tempDir('cur-legacy-lose-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: 'both', workspaceId: 'w-proj' }],
+      workspaces: [
+        { id: 'w-proj', json: { folder: FOLDER_URI } },
+        {
+          id: 'w-other',
+          json: { folder: 'file:///c%3A/other' },
+          allComposers: [{ composerId: 'both' }],
+        },
+      ],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, 'both'), [FOLDER]);
+    expect(parsed.cwds).toEqual([FOLDER]);
+    expect(parsed.cwds).not.toContain('c:\\other');
+  });
+
+  it('returns the header folder and no documents when the database has no cursorDiskKV table', async () => {
+    const userDir = tempDir('cur-no-kv-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      kvTable: false,
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    expect(parsed.cwds).toEqual([FOLDER]);
+    expect(parsed.docs).toEqual([]);
+    expect(parsed.malformedLines).toBe(0);
+  });
+
+  it('asks the bubble query for this id up to the semicolon bound', async () => {
+    const userDir = tempDir('cur-bound-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: 'chat-a', workspaceId: 'w' }],
+      data: [composer('chat-a', { fullConversationHeadersOnly: [{ bubbleId: 'b1', type: 1 }] })],
+      extraKv: [
+        bubble('chat-a', 'b1', { text: 'our-text', createdAt: T1 }),
+        { key: 'bubbleId:chat-ab:b1', value: JSON.stringify({ _v: 3, text: 'wider-chat', createdAt: T1 }) },
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const bounds: unknown[][] = [];
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      const stmt = orig.call(this, sql);
+      if (String(sql).includes('$.text')) {
+        const iterate = stmt.iterate.bind(stmt);
+        stmt.iterate = ((...args: Parameters<typeof stmt.iterate>) => {
+          bounds.push(args);
+          return iterate(...args);
+        }) as typeof stmt.iterate;
+      }
+      return stmt;
+    });
+    try {
+      const parsed = await new CursorSource(userDir).parse(session(home.dbPath, 'chat-a'), [FOLDER]);
+      expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: our-text']);
+      expect(bounds).toEqual([['bubbleId:chat-a:', 'bubbleId:chat-a;']]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('rereads when the database time changes and keeps that open read-only', async () => {
+    const userDir = tempDir('cur-mtime-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: T1 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const seen = new WeakSet<object>();
+    let bubbleReads = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!seen.has(this)) {
+        seen.add(this);
+        let writeError: unknown;
+        try {
+          this.exec('CREATE TABLE write_probe (id)');
+        } catch (err) {
+          writeError = err;
+        }
+        expect((writeError as { errcode?: number } | undefined)?.errcode).toBe(8);
+      }
+      if (String(sql).includes('$.text')) {
+        bubbleReads += 1;
+        if (bubbleReads === 1)
+          utimesSync(home.dbPath, new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+      expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: kept']);
+      expect(bubbleReads).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('throws when the database cannot be opened', async () => {
