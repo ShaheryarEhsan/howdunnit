@@ -7,18 +7,18 @@ import type { NewDoc } from '../../types';
 import { isInside, pathKey } from '../paths';
 import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from './types';
 
-/**
- * Cursor keeps every project's chats in one global SQLite file and maps them to folders. Discovery reads the
- * `composerHeaders` table, the `composerData:` key range and each workspace's `workspace.json` (plus a legacy
- * `allComposers` list for ids the global index does not have). It never scans `agentKv:`, `bubbleId:` or `checkpointId:`.
- * Message text is a later change.
- */
 /** Lists workspace folders. A test can make this fail; discovery otherwise uses the real directory listing. */
 type ListDirs = (
   path: string,
   options: { withFileTypes: true },
 ) => Promise<readonly { name: string; isDirectory(): boolean }[]>;
 
+/**
+ * Cursor keeps every project's chats in one global SQLite file and maps them to folders. Discovery reads the
+ * `composerHeaders` table, the `composerData:` key range and each workspace's `workspace.json` (plus a legacy
+ * `allComposers` list for ids the global index does not have). It never scans `agentKv:`, `bubbleId:` or `checkpointId:`.
+ * Message text is a later change.
+ */
 export class CursorSource implements HistorySource {
   readonly id = 'cursor';
   readonly userDir: string;
