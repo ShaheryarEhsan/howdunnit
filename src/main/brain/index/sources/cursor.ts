@@ -1,0 +1,405 @@
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { NewDoc } from '../../types';
+import { isInside, pathKey } from '../paths';
+import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from './types';
+
+/**
+ * Cursor keeps every project's chats in one global SQLite file and maps them to folders. Discovery reads the
+ * `composerHeaders` table, the `composerData:` key range and each workspace's `workspace.json` (plus a legacy
+ * `allComposers` list for ids the global index does not have). It never scans `agentKv:`, `bubbleId:` or `checkpointId:`.
+ * Message text is a later change.
+ */
+export class CursorSource implements HistorySource {
+  readonly id = 'cursor';
+  readonly userDir: string;
+
+  constructor(cursorUserDir?: string) {
+    const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
+    this.userDir = cursorUserDir ?? join(base, 'Cursor', 'User');
+  }
+
+  /** A missing folder or database means there is no history. A database that cannot be read, or that is not Cursor's index, is a problem. */
+  async readProblem(): Promise<string | undefined> {
+    const opened = await this.openGlobal();
+    if (!opened.db) return opened.problem;
+    try {
+      return opened.headers || opened.data ? undefined : readFailure(this.userDir);
+    } finally {
+      opened.db.close();
+    }
+  }
+
+  async discover(roots: string[]): Promise<DiscoverResult> {
+    const opened = await this.openGlobal();
+    if (!opened.db) return { files: [], unreadable: [] };
+    let chats: Map<string, Chat>;
+    try {
+      if (!opened.headers && !opened.data) return { files: [], unreadable: [] };
+      chats = readIndex(opened.db, opened.headers, opened.kv);
+    } finally {
+      opened.db.close();
+    }
+    const unreadable: string[] = [];
+    const cache: FolderCache = { found: new Map(), bad: new Set() };
+    await this.addLegacy(chats, unreadable, cache);
+    return { files: await this.filesFor(chats, roots, unreadable, cache), unreadable };
+  }
+
+  /** A stored session file belongs to this source when it sits under the Cursor user folder. */
+  owns(path: string): boolean {
+    return isInside(path, this.userDir);
+  }
+
+  /** Cursor has no memory folder. */
+  async memoryDirs(_roots: string[]): Promise<string[]> {
+    return [];
+  }
+
+  async parse(_file: SessionFile, _roots: string[]): Promise<ParsedSession> {
+    throw new Error('not yet');
+  }
+
+  restrictStored(_doc: NewDoc, _cwd: string, _roots: string[], _scope: { sharedNames?: string[] }): NewDoc | undefined {
+    throw new Error('not yet');
+  }
+
+  private dbPath(): string {
+    return join(this.userDir, 'globalStorage', 'state.vscdb');
+  }
+
+  private workspaceDir(id: string): string {
+    return join(this.userDir, 'workspaceStorage', id);
+  }
+
+  /**
+   * Opens the global database read-only. `problem` is set when the file is there but cannot be read; both are absent
+   * when the folder or the file is missing. The caller closes `db`.
+   */
+  private async openGlobal(): Promise<Opened> {
+    const absent: Opened = { headers: false, kv: false, data: false };
+    try {
+      const info = await stat(this.userDir);
+      if (!info.isDirectory()) return absent;
+    } catch (err) {
+      if (isGone(err)) return absent;
+      return { ...absent, problem: readFailure(this.userDir, err) };
+    }
+    const dbPath = this.dbPath();
+    try {
+      await stat(dbPath);
+    } catch (err) {
+      if (isGone(err)) return absent;
+      return { ...absent, problem: readFailure(this.userDir, err) };
+    }
+    let db: DatabaseSync;
+    try {
+      // Read-only: a lookup must not create the file or a journal beside Cursor's database.
+      db = new DatabaseSync(dbPath, { readOnly: true });
+    } catch (err) {
+      return { ...absent, problem: readFailure(this.userDir, err) };
+    }
+    try {
+      const headers = tableExists(db, 'composerHeaders');
+      const kv = tableExists(db, 'cursorDiskKV');
+      const data = kv ? hasComposerData(db) : false;
+      return { db, headers, kv, data };
+    } catch (err) {
+      db.close();
+      return { ...absent, problem: readFailure(this.userDir, err) };
+    }
+  }
+
+  /** Workspace databases still list chats the global index missed. An id already found is left as it is. */
+  private async addLegacy(chats: Map<string, Chat>, unreadable: string[], cache: FolderCache): Promise<void> {
+    const storage = join(this.userDir, 'workspaceStorage');
+    let entries;
+    try {
+      entries = await readdir(storage, { withFileTypes: true });
+    } catch (err) {
+      if (!isGone(err)) unreadable.push(storage);
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !safeSegment(entry.name)) continue;
+      await this.addWorkspaceLegacy(entry.name, chats, unreadable, cache);
+    }
+  }
+
+  private async addWorkspaceLegacy(
+    id: string,
+    chats: Map<string, Chat>,
+    unreadable: string[],
+    cache: FolderCache,
+  ): Promise<void> {
+    const dir = this.workspaceDir(id);
+    const dbPath = join(dir, 'state.vscdb');
+    try {
+      await stat(dbPath);
+    } catch (err) {
+      if (!isGone(err)) markUnreadable(unreadable, dir);
+      return;
+    }
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      if (!tableExists(db, 'ItemTable')) return;
+      const row = db.prepare(LEGACY_SQL).get();
+      const parsed = row ? jsonOf(row.value) : undefined;
+      if (!isBag(parsed) || !Array.isArray(parsed.allComposers)) return;
+      const folder = await this.folderFor(id, unreadable, cache);
+      if (!folder) return;
+      for (const item of parsed.allComposers) {
+        if (!isBag(item) || !safeSegment(item.composerId) || chats.has(item.composerId)) continue;
+        chats.set(item.composerId, {
+          id: item.composerId,
+          legacy: {
+            folder,
+            createdAt: item.createdAt,
+            lastUpdatedAt: item.lastUpdatedAt,
+            headers: headerCount(item.fullConversationHeadersOnly),
+          },
+        });
+      }
+    } catch {
+      markUnreadable(unreadable, dir);
+    } finally {
+      db?.close();
+    }
+  }
+
+  private async filesFor(
+    chats: Map<string, Chat>,
+    roots: string[],
+    unreadable: string[],
+    cache: FolderCache,
+  ): Promise<SessionFile[]> {
+    const dbPath = this.dbPath();
+    const files: SessionFile[] = [];
+    for (const chat of chats.values()) {
+      const folder = await this.folderOf(chat, unreadable, cache);
+      if (!folder || !roots.some((root) => isInside(folder, root))) continue;
+      files.push({
+        path: join(dbPath, chat.id),
+        sessionId: chat.id,
+        inProjectDir: roots.some((root) => pathKey(root) === pathKey(folder)),
+        size: chat.data?.headers ?? chat.legacy?.headers ?? 0,
+        mtimeMs: mtimeOf(chat),
+      });
+    }
+    return files;
+  }
+
+  /** Table workspace, then composerData's workspace id, then its `fsPath`, then a legacy list. The first folder wins. */
+  private async folderOf(chat: Chat, unreadable: string[], cache: FolderCache): Promise<string | undefined> {
+    const fromTable = typeof chat.table?.workspaceId === 'string' ? chat.table.workspaceId : undefined;
+    if (fromTable) {
+      const folder = await this.folderFor(fromTable, unreadable, cache);
+      if (folder) return folder;
+    }
+    if (chat.data?.workspaceId) {
+      const folder = await this.folderFor(chat.data.workspaceId, unreadable, cache);
+      if (folder) return folder;
+    }
+    return chat.data?.fsPath ?? chat.legacy?.folder;
+  }
+
+  /**
+   * The folder a workspace id names, or undefined when it has none. A `workspace` (multi-root) or `vscode-remote://`
+   * entry is skipped. A folder that exists but cannot be read is listed in `unreadable`.
+   */
+  private async folderFor(id: string, unreadable: string[], cache: FolderCache): Promise<string | undefined> {
+    if (!safeSegment(id)) return undefined;
+    if (cache.bad.has(id)) return undefined;
+    if (cache.found.has(id)) return cache.found.get(id);
+    const dir = this.workspaceDir(id);
+    let text: string;
+    try {
+      text = await readFile(join(dir, 'workspace.json'), 'utf8');
+    } catch (err) {
+      if (isGone(err)) {
+        cache.found.set(id, undefined);
+        return undefined;
+      }
+      cache.bad.add(id);
+      markUnreadable(unreadable, dir);
+      return undefined;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text) as unknown;
+    } catch {
+      cache.found.set(id, undefined);
+      return undefined;
+    }
+    const folder = isBag(parsed) && typeof parsed.folder === 'string' ? folderFromUri(parsed.folder) : undefined;
+    cache.found.set(id, folder);
+    return folder;
+  }
+}
+
+interface Opened {
+  db?: DatabaseSync;
+  headers: boolean;
+  kv: boolean;
+  data: boolean;
+  problem?: string;
+}
+
+interface Chat {
+  id: string;
+  table?: { workspaceId: unknown; createdAt: unknown; lastUpdatedAt: unknown };
+  data?: DataFields;
+  legacy?: { folder: string; createdAt: unknown; lastUpdatedAt: unknown; headers: number };
+}
+
+interface DataFields {
+  workspaceId?: string;
+  fsPath?: string;
+  createdAt?: number;
+  lastUpdatedAt?: number;
+  headers: number;
+}
+
+interface FolderCache {
+  found: Map<string, string | undefined>;
+  bad: Set<string>;
+}
+
+// The character after ':' keeps the range to this prefix and nothing past it (`agentKv:`, `bubbleId:`, `checkpointId:`).
+const DATA_ROWS = "SELECT key, value FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;'";
+const DATA_EXISTS =
+  "SELECT 1 AS present FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;' LIMIT 1";
+const HEADER_ROWS = 'SELECT composerId, workspaceId, createdAt, lastUpdatedAt FROM composerHeaders';
+const LEGACY_SQL = "SELECT value FROM ItemTable WHERE key = 'composer.composerData'";
+const TABLE_SQL = 'SELECT 1 AS present FROM sqlite_master WHERE type = ? AND name = ?';
+const DATA_PREFIX = 'composerData:';
+
+type Bag = Record<string, unknown>;
+const isBag = (v: unknown): v is Bag => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isGone = (err: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '');
+
+/** A single path segment. A workspace id or composer id from the database is untrusted and must not climb out. */
+function safeSegment(id: unknown): id is string {
+  return typeof id === 'string' && id.length > 0 && id !== '.' && id !== '..' && !/[\\/]/.test(id);
+}
+
+function markUnreadable(unreadable: string[], dir: string): void {
+  if (!unreadable.includes(dir)) unreadable.push(dir);
+}
+
+/**
+ * The sqlite message is left out: it can name the database file, and a problem may name the user folder only.
+ * The code is kept when it is not itself a path.
+ */
+function readFailure(dir: string, err?: unknown): string {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  const detail = code && !/[\\/]/.test(code) ? code : 'unreadable';
+  return `could not read Cursor history in ${dir} (${detail})`;
+}
+
+function tableExists(db: DatabaseSync, name: string): boolean {
+  return db.prepare(TABLE_SQL).get('table', name) !== undefined;
+}
+
+function hasComposerData(db: DatabaseSync): boolean {
+  return db.prepare(DATA_EXISTS).get() !== undefined;
+}
+
+function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string, Chat> {
+  const chats = new Map<string, Chat>();
+  if (headers) {
+    for (const row of db.prepare(HEADER_ROWS).all()) {
+      if (!safeSegment(row.composerId)) continue;
+      chats.set(row.composerId, {
+        id: row.composerId,
+        table: { workspaceId: row.workspaceId, createdAt: row.createdAt, lastUpdatedAt: row.lastUpdatedAt },
+      });
+    }
+  }
+  if (!kv) return chats;
+  for (const row of db.prepare(DATA_ROWS).all()) {
+    if (typeof row.key !== 'string' || !row.key.startsWith(DATA_PREFIX)) continue;
+    const id = row.key.slice(DATA_PREFIX.length);
+    if (!safeSegment(id)) continue;
+    const data = parseData(row.value);
+    if (!data) continue;
+    const chat = chats.get(id) ?? { id };
+    chat.data = data;
+    chats.set(id, chat);
+  }
+  return chats;
+}
+
+function parseData(value: unknown): DataFields | undefined {
+  const parsed = jsonOf(value);
+  if (!parsed) return undefined;
+  const ident = isBag(parsed.workspaceIdentifier) ? parsed.workspaceIdentifier : undefined;
+  const uri = ident && isBag(ident.uri) ? ident.uri : undefined;
+  const fsPath = typeof uri?.fsPath === 'string' ? windowsPath(uri.fsPath) : undefined;
+  const workspaceId = typeof ident?.id === 'string' ? ident.id : undefined;
+  return {
+    workspaceId,
+    fsPath,
+    createdAt: epoch(parsed.createdAt),
+    lastUpdatedAt: epoch(parsed.lastUpdatedAt),
+    headers: headerCount(parsed.fullConversationHeadersOnly),
+  };
+}
+
+function jsonOf(value: unknown): Bag | undefined {
+  const text = textOf(value);
+  if (text === undefined) return undefined;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return isBag(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function textOf(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (value instanceof Uint8Array) return Buffer.from(value).toString('utf8');
+  return undefined;
+}
+
+function headerCount(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+function epoch(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** `file:///c%3A/...` to a Windows path. Anything that is not a local file URI is skipped. */
+function folderFromUri(uri: string): string | undefined {
+  if (!uri.toLowerCase().startsWith('file://')) return undefined;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(uri);
+  } catch {
+    return undefined;
+  }
+  return windowsPath(decoded.slice('file://'.length).replace(/^\/+/, ''));
+}
+
+function windowsPath(p: string): string | undefined {
+  const s = p.replace(/\//g, '\\');
+  return /^[A-Za-z]:\\/.test(s) || /^[A-Za-z]:$/.test(s) ? s : undefined;
+}
+
+/** Table `lastUpdatedAt`, then composerData's, then either `createdAt`. A legacy-only chat uses its own stamps. */
+function mtimeOf(chat: Chat): number {
+  return (
+    epoch(chat.table?.lastUpdatedAt) ??
+    chat.data?.lastUpdatedAt ??
+    epoch(chat.legacy?.lastUpdatedAt) ??
+    epoch(chat.table?.createdAt) ??
+    chat.data?.createdAt ??
+    epoch(chat.legacy?.createdAt) ??
+    0
+  );
+}
