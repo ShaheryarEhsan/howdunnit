@@ -1,0 +1,125 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+/** A row of the global `composerHeaders` table (Cursor 3.33). `value` is stored and must not be selected. */
+export interface CursorHeader {
+  composerId: string;
+  workspaceId?: string | number | null;
+  createdAt?: number | string | null;
+  lastUpdatedAt?: number | string | null;
+  value?: string | null;
+}
+
+/** A `composerData:<id>` row. `raw`, when set, is stored instead of the built JSON. */
+export interface CursorData {
+  composerId: string;
+  workspaceId?: string;
+  fsPath?: string;
+  createdAt?: number | null;
+  lastUpdatedAt?: number | null;
+  /** Length of `fullConversationHeadersOnly`. */
+  headers?: number;
+  raw?: string;
+}
+
+export interface CursorWorkspace {
+  id: string;
+  /** Written as `workspace.json`. Omit the file by leaving this unset. */
+  json?: unknown;
+  /** Legacy `ItemTable['composer.composerData'].allComposers` in this workspace's database. */
+  allComposers?: Record<string, unknown>[];
+}
+
+export interface CursorHome {
+  userDir: string;
+  dbPath: string;
+}
+
+/**
+ * A tiny Cursor user directory: global `state.vscdb` plus `workspaceStorage/<id>/workspace.json`.
+ * The caller passes a `tempDir()` folder. Nothing here is a real transcript.
+ */
+export function writeCursorHome(
+  userDir: string,
+  opts: {
+    headers?: CursorHeader[];
+    data?: CursorData[];
+    extraKv?: { key: string; value: string }[];
+    /** Default true. Set false when the install has no `composerHeaders` table. */
+    headersTable?: boolean;
+    /** Default true. Set false when the install has no `cursorDiskKV` table. */
+    kvTable?: boolean;
+    workspaces?: CursorWorkspace[];
+  } = {},
+): CursorHome {
+  const dbPath = join(userDir, 'globalStorage', 'state.vscdb');
+  mkdirSync(join(userDir, 'globalStorage'), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('BEGIN');
+    if (opts.headersTable !== false) {
+      db.exec('CREATE TABLE composerHeaders (composerId TEXT, workspaceId, createdAt, lastUpdatedAt, value)');
+      const insert = db.prepare(
+        'INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt, value) VALUES (?, ?, ?, ?, ?)',
+      );
+      for (const row of opts.headers ?? []) {
+        insert.run(
+          row.composerId,
+          row.workspaceId ?? null,
+          row.createdAt ?? null,
+          row.lastUpdatedAt ?? null,
+          row.value ?? null,
+        );
+      }
+    }
+    if (opts.kvTable !== false) {
+      // The real global table indexes `key`, so a range read is a search. Without it, SQLite scans every row.
+      db.exec('CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
+      const insert = db.prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)');
+      // Cursor stores these values as BLOBs. node:sqlite then returns a Uint8Array, which is what discovery has to decode.
+      for (const row of opts.data ?? []) insert.run(`composerData:${row.composerId}`, Buffer.from(dataValue(row)));
+      for (const row of opts.extraKv ?? []) insert.run(row.key, Buffer.from(row.value));
+    }
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+  for (const ws of opts.workspaces ?? []) writeWorkspace(userDir, ws);
+  return { userDir, dbPath };
+}
+
+function dataValue(row: CursorData): string {
+  if (row.raw !== undefined) return row.raw;
+  const body: Record<string, unknown> = {};
+  if (row.workspaceId !== undefined || row.fsPath !== undefined) {
+    const ident: Record<string, unknown> = {};
+    if (row.workspaceId !== undefined) ident.id = row.workspaceId;
+    if (row.fsPath !== undefined) ident.uri = { fsPath: row.fsPath };
+    body.workspaceIdentifier = ident;
+  }
+  if (row.createdAt !== undefined) body.createdAt = row.createdAt;
+  if (row.lastUpdatedAt !== undefined) body.lastUpdatedAt = row.lastUpdatedAt;
+  if (row.headers !== undefined) {
+    body.fullConversationHeadersOnly = Array.from({ length: row.headers }, () => ({ bubbleId: 'b', type: 1 }));
+  }
+  return JSON.stringify(body);
+}
+
+function writeWorkspace(userDir: string, ws: CursorWorkspace): void {
+  const dir = join(userDir, 'workspaceStorage', ws.id);
+  mkdirSync(dir, { recursive: true });
+  if (ws.json !== undefined) writeFileSync(join(dir, 'workspace.json'), JSON.stringify(ws.json));
+  if (!ws.allComposers) return;
+  const db = new DatabaseSync(join(dir, 'state.vscdb'));
+  try {
+    db.exec('BEGIN');
+    db.exec('CREATE TABLE ItemTable (key TEXT, value TEXT)');
+    const insert = db.prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)');
+    insert.run('composer.composerData', Buffer.from(JSON.stringify({ allComposers: ws.allComposers })));
+    insert.run('workbench.panel.aichat', Buffer.from('x'.repeat(1000)));
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+}
