@@ -387,7 +387,7 @@ describe('CursorSource.discover', () => {
     const user = tempDir('cursor-pages-');
     const data = Array.from({ length: 400 }, (_, i) => ({
       composerId: `c${i}`,
-      raw: JSON.stringify({ workspaceIdentifier: { uri: { fsPath: 'c:\\proj' } }, pad: 'p'.repeat(3000) }),
+      raw: JSON.stringify({ workspaceIdentifier: { uri: { fsPath: 'c:\\proj' } }, pad: 'p'.repeat(32) }),
     }));
     const home = writeCursorHome(user, {
       headers: [{ composerId: 'h1', workspaceId: 'w' }],
@@ -396,8 +396,9 @@ describe('CursorSource.discover', () => {
     });
     const size = statSync(home.dbPath).size;
     const fd = openSync(home.dbPath, 'r+');
-    const junk = Buffer.alloc(4096 * 20, 0xab);
-    writeSync(fd, junk, 0, junk.length, Math.floor(size / 2 / 4096) * 4096);
+    // One page in the middle, not the header. A zero page is not a btree page, so the read fails at once.
+    const at = Math.max(4096, Math.floor(size / 2 / 4096) * 4096);
+    writeSync(fd, Buffer.alloc(4096), 0, 4096, at);
     closeSync(fd);
     const src = new CursorSource(user);
     const problem = await src.readProblem();
