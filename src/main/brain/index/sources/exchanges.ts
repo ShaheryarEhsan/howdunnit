@@ -122,6 +122,15 @@ export function stripNamedBlocks(raw: string, names: readonly string[]): { text:
   return { text: s.trim(), removed };
 }
 
+/** Keeps the inside of a named block that starts a line. The tags go and the text stays. A mid-line mention is left alone. */
+export function unwrapNamedBlocks(raw: string, names: readonly string[]): string {
+  let s = raw;
+  for (const name of names) {
+    s = s.replace(new RegExp(`^[ \\t]*<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, 'gm'), '$1');
+  }
+  return s;
+}
+
 /**
  * The text of a typed prompt without what the harness injected. `removed` names the kinds of block taken out (a
  * continuation notice counts as one), `interrupted` is true for Claude Code's interruption marker. A slash command
