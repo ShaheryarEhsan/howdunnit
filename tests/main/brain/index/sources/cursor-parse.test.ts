@@ -753,6 +753,38 @@ describe('CursorSource.parse', () => {
     }
   });
 
+  it('ignores a bubble time outside the date range', async () => {
+    const userDir = tempDir('cur-huge-time-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { createdAt: 1e20, fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: 1e20 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID, 80), [FOLDER]);
+    expect(parsed.firstTs).toBeUndefined();
+    expect(parsed.docs.find((doc) => doc.kind === 'message')?.ts).toBe(80);
+  });
+
+  it('does not throw when a bubble time is a 64-bit integer', async () => {
+    const userDir = tempDir('cur-wide-int-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [
+        {
+          key: `bubbleId:${ID}:u1`,
+          value: '{"_v":3,"type":1,"text":"kept","createdAt":1700000000000000000}',
+        },
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID, 80), [FOLDER]);
+    expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: kept']);
+    expect(parsed.firstTs).toBeUndefined();
+    expect(parsed.docs[0]?.ts).toBe(80);
+  });
+
   it('counts a bubble whose JSON value is an array or a number', async () => {
     const userDir = tempDir('cur-nonobj-');
     const home = writeCursorHome(userDir, {
