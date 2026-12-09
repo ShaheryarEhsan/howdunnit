@@ -181,7 +181,7 @@ describe('CursorSource.discover', () => {
     expect(ids(found.files)).toEqual(['migrated']);
     expect(file(found.files, 'migrated').path).toBe(join(home.dbPath, 'migrated'));
     const parsed = await src.parse(file(found.files, 'migrated'), [PROJ]);
-    expect(parsed.cwds).toEqual([PROJ]);
+    expect(parsed.cwds).toEqual(['c:\\proj']);
     expect(parsed.docs.map((doc) => doc.text)).toContain('User: kept');
   });
 

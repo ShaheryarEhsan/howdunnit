@@ -125,7 +125,7 @@ export class CursorSource implements HistorySource {
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
     let folder = await this.folderOf(chat, unreadable, cache);
-    if (!folder && !chat.table && !chat.data) {
+    if (!folder) {
       const legacy = new Map<string, Chat>();
       await this.addLegacy(legacy, unreadable, cache);
       folder = legacy.get(id)?.legacy?.folder;
@@ -234,16 +234,19 @@ export class CursorSource implements HistorySource {
       const folder = await this.folderFor(id, unreadable, cache);
       if (!folder) return;
       for (const item of parsed.allComposers) {
-        if (!isBag(item) || !chatId(item.composerId) || chats.has(item.composerId)) continue;
-        chats.set(item.composerId, {
-          id: item.composerId,
-          legacy: {
-            folder,
-            createdAt: item.createdAt,
-            lastUpdatedAt: item.lastUpdatedAt,
-            headers: headerCount(item.fullConversationHeadersOnly),
-          },
-        });
+        if (!isBag(item) || !chatId(item.composerId)) continue;
+        const legacy = {
+          folder,
+          createdAt: item.createdAt,
+          lastUpdatedAt: item.lastUpdatedAt,
+          headers: headerCount(item.fullConversationHeadersOnly),
+        };
+        const existing = chats.get(item.composerId);
+        if (existing) {
+          if (!existing.legacy) existing.legacy = legacy;
+          continue;
+        }
+        chats.set(item.composerId, { id: item.composerId, legacy });
       }
     } catch {
       markUnreadable(unreadable, dir);
