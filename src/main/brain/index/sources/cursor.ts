@@ -83,23 +83,37 @@ export class CursorSource implements HistorySource {
     if (!chatId(file.sessionId)) return emptySession(file, Object.create(null) as Record<string, number>);
     const dbPath = this.dbPath();
     // A database that disappeared after discovery must throw. An empty session would look like a chat with no
-    // folder, and sync would delete the documents it already stored.
-    const before = await fileStamp(dbPath);
-    const db = await openReadOnly(dbPath);
+    // folder, and sync would delete the documents it already stored. The message names the user folder only.
+    let before: FileStamp;
+    try {
+      before = await fileStamp(dbPath);
+    } catch (err) {
+      throw new Error(readFailure(this.userDir, err));
+    }
+    const readOnce = async (db: DatabaseSync): Promise<ParsedSession> => {
+      try {
+        return await this.readSession(db, file);
+      } finally {
+        db.close();
+      }
+    };
     let parsed: ParsedSession;
     try {
-      parsed = await this.readSession(db, file);
-    } finally {
-      db.close();
+      parsed = await readOnce(await openReadOnly(dbPath));
+    } catch (err) {
+      if (before.wal || !(await stampChanged(before, dbPath))) throw new Error(readFailure(this.userDir, err));
+      try {
+        return await readOnce(openRetry(dbPath));
+      } catch (again) {
+        throw new Error(readFailure(this.userDir, again));
+      }
     }
     // Same re-check as discovery: an immutable read misses a wal that appears while it runs.
     if (before.wal || !(await stampChanged(before, dbPath))) return parsed;
-    let again: DatabaseSync | undefined;
     try {
-      again = new DatabaseSync(dbPath, { readOnly: true });
-      return await this.readSession(again, file);
-    } finally {
-      again?.close();
+      return await readOnce(openRetry(dbPath));
+    } catch (err) {
+      throw new Error(readFailure(this.userDir, err));
     }
   }
 
@@ -174,18 +188,20 @@ export class CursorSource implements HistorySource {
     } catch (err) {
       return { problem: readFailure(this.userDir, err) };
     }
-    let first: ReturnType<typeof scanIndex>;
+    let first: ReturnType<typeof scanIndex> | undefined;
+    let failed: unknown;
     try {
       first = scanIndex(db, this.userDir);
     } catch (err) {
-      return { problem: readFailure(this.userDir, err) };
+      failed = err;
     } finally {
       db.close();
     }
-    if (before.wal || !(await stampChanged(before, dbPath))) return first;
+    const changed = !before.wal && (await stampChanged(before, dbPath));
+    if (!changed) return failed ? { problem: readFailure(this.userDir, failed) } : first!;
     let again: DatabaseSync | undefined;
     try {
-      again = new DatabaseSync(dbPath, { readOnly: true });
+      again = openRetry(dbPath);
       return scanIndex(again, this.userDir);
     } catch (err) {
       return { problem: readFailure(this.userDir, err) };
@@ -406,16 +422,19 @@ interface FileStamp {
 
 async function fileStamp(dbPath: string): Promise<FileStamp> {
   const info = await stat(dbPath);
-  return { size: info.size, mtimeMs: info.mtimeMs, wal: await walPresent(dbPath) };
+  return { size: info.size, mtimeMs: info.mtimeMs, wal: await hotJournal(dbPath) };
 }
 
-async function walPresent(dbPath: string): Promise<boolean> {
-  try {
-    await stat(`${dbPath}-wal`);
-    return true;
-  } catch (err) {
-    return !isGone(err);
+async function hotJournal(dbPath: string): Promise<boolean> {
+  for (const suffix of ['-wal', '-journal']) {
+    try {
+      await stat(`${dbPath}${suffix}`);
+      return true;
+    } catch (err) {
+      if (!isGone(err)) return true;
+    }
   }
+  return false;
 }
 
 /** True when a writer started during an immutable read: a new `-wal`, or the database file itself moved. */
@@ -487,17 +506,24 @@ function headerCount(value: unknown): number {
   return Array.isArray(value) ? value.length : 0;
 }
 
+/** Matches the index connection in `store/schema.ts`. A non-immutable open waits out a short lock. */
+const BUSY_MS = 2000;
+
 /**
- * Read-only. `immutable=1` when no `-wal` file is present, so opening a checkpointed WAL database does not create
- * `-wal`/`-shm` beside Cursor's file. A `-wal` file that is already there is opened with a normal read-only connection,
- * because immutable ignores it. Swap this choice in one place if the journal mode on disk turns out different.
+ * Read-only. `immutable=1` when no `-wal` or `-journal` file is present, so opening a checkpointed database does not
+ * create side files beside Cursor's file. A side file that is already there is opened with a normal read-only
+ * connection, because immutable ignores it.
  */
 async function openReadOnly(dbPath: string): Promise<DatabaseSync> {
-  if (await walPresent(dbPath)) return new DatabaseSync(dbPath, { readOnly: true });
+  if (await hotJournal(dbPath)) return openRetry(dbPath);
   const uri = pathToFileURL(dbPath);
   uri.searchParams.set('mode', 'ro');
   uri.searchParams.set('immutable', '1');
   return new DatabaseSync(uri.href, { readOnly: true });
+}
+
+function openRetry(dbPath: string): DatabaseSync {
+  return new DatabaseSync(dbPath, { readOnly: true, timeout: BUSY_MS });
 }
 
 function epoch(value: unknown): number | undefined {
