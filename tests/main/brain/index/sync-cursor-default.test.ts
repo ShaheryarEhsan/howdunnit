@@ -1,5 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve, win32 } from 'node:path';
+import type * as NodePath from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { historyLabeller } from '../../../../src/main/brain/answer/pipeline';
@@ -19,7 +20,7 @@ import { tempDir } from '../../../helpers/temp';
 // resolve() on Linux cannot turn "C:\projectA" into a project folder. While this file is loaded, a drive path
 // resolves to itself so a Cursor workspace URI and the project are the same folder on every OS.
 vi.mock('node:path', async () => {
-  const actual = await vi.importActual<typeof import('node:path')>('node:path');
+  const actual = await vi.importActual<typeof NodePath>('node:path');
   return {
     ...actual,
     resolve: (...parts: string[]) => {

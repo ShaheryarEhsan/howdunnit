@@ -1,9 +1,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { DatabaseSync as SqliteDatabase } from 'node:sqlite';
 
 // Playwright cannot import node:sqlite statically. The built-in is taken from the process; the type stays type-only.
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as {
-  DatabaseSync: typeof import('node:sqlite').DatabaseSync;
+  DatabaseSync: new (location: string, options?: { readOnly?: boolean }) => SqliteDatabase;
 };
 
 /** A row of the global `composerHeaders` table (Cursor 3.33). `value` is stored and must not be selected. */

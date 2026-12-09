@@ -7,10 +7,11 @@ import { CANARY, createFixtureProject } from '../helpers/fixture-project';
 import { createCursorFixture } from '../helpers/cursor-fixture';
 import { encodeProjectPath } from '../../src/main/brain/index/paths';
 import { tempDir } from '../helpers/temp';
+import type { DatabaseSync as SqliteDatabase } from 'node:sqlite';
 import { built, launchApp, mainPage, showAsk, showProject, removeTempDir } from './helpers';
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as {
-  DatabaseSync: typeof import('node:sqlite').DatabaseSync;
+  DatabaseSync: new (location: string, options?: { readOnly?: boolean }) => SqliteDatabase;
 };
 
 test.skip(process.platform !== 'win32', 'Cursor folder URIs are drive paths; Windows CI runs this file');
