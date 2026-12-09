@@ -3,7 +3,6 @@ import { _electron as electron, expect, type ElectronApplication, type Page } fr
 import type { BrowserWindow } from 'electron';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createFixtureProject } from '../helpers/fixture-project';
 
@@ -60,9 +59,9 @@ export function launchApp(userData: string, extraEnv: Record<string, string> = {
     extraEnv.HOWDUNNIT_E2E === '1' && extraEnv.HOWDUNNIT_E2E_NOTES === undefined
       ? { HOWDUNNIT_E2E_NOTES: 'scripted' }
       : {};
-  // Every launch aims Cursor at an empty temp folder unless the spec passes its own fixture. launchApp copies
-  // process.env, so the Vitest setup file does not protect this process.
-  const cursorHome = join(tmpdir(), 'hdn-e2e-cursor');
+  // Each launch gets its own empty Cursor folder inside that launch's user-data directory, so the spec's
+  // removeTempDir cleans it up. A spec that passes HOWDUNNIT_E2E_CURSOR_DIR still overrides this.
+  const cursorHome = join(userData, 'e2e-cursor-default');
   mkdirSync(cursorHome, { recursive: true });
   return electron.launch({
     args: [appRoot, `--user-data-dir=${userData}`],
