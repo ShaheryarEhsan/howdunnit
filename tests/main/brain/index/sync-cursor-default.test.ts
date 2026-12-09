@@ -359,7 +359,7 @@ describe('Cursor history on by default', () => {
     expect(infoOf(h.db, 'sub-chat')).toBeUndefined();
   });
 
-  it('stores a chat for another folder as outside-folder and keeps no documents', async () => {
+  it('does not index a chat from another folder', async () => {
     const h = home();
     writeCursorHome(h.user, {
       headers: [
@@ -376,22 +376,35 @@ describe('Cursor history on by default', () => {
         { id: 'other', json: { folder: 'file:///c%3A/other' } },
       ],
     });
-    await sync(h);
-    const other = infoOf(h.db, 'theirs');
-    expect(other?.info).toMatchObject({ included: false, reason: 'outside-folder' });
-    const store = new Store(h.db);
+    const parsed: string[] = [];
+    const orig = CursorSource.prototype.parse;
+    const spy = vi.spyOn(CursorSource.prototype, 'parse').mockImplementation(async function (
+      this: CursorSource,
+      file,
+      roots,
+      opts,
+    ) {
+      parsed.push(file.sessionId);
+      return orig.call(this, file, roots, opts);
+    });
     try {
-      expect(store.docs.docsOf(other?.path ?? '')).toEqual([]);
-      expect(
-        store.docs
-          .docsOf(infoOf(h.db, 'ours')?.path ?? '')
-          .map((d) => d.text)
-          .join('\n'),
-      ).toContain('our project');
+      const cov = await sync(h);
+      expect(parsed).toEqual(['ours']);
+      expect(cov.sessions.included).toBe(1);
+      expect(cov.excludedSessions.map((entry) => entry.sessionId)).not.toContain('theirs');
+      expect(infoOf(h.db, 'theirs')).toBeUndefined();
+      const store = new Store(h.db);
+      try {
+        expect(store.history.exchangesOf('theirs')).toEqual([]);
+        const texts = store.files.all('session').flatMap((row) => store.docs.docsOf(row.path).map((d) => d.text));
+        expect(texts.join('\n')).toContain('our project');
+        expect(texts.join('\n')).not.toContain('other project secret');
+      } finally {
+        store.close();
+      }
     } finally {
-      store.close();
+      spy.mockRestore();
     }
-    expect(textsOf(h.db).join('\n')).not.toContain('other project secret');
   });
 
   it('counts a chat from the table, one from composerData, and one from both once', async () => {

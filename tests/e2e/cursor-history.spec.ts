@@ -124,8 +124,9 @@ test.describe('cursor history', () => {
       const coverage = await openCoverage(main);
       await expect(coverage).toContainText(`${fx.sessions + 2} sessions`);
       await expect(coverage).toContainText('2026-09-15');
-      await expect(coverage).toContainText('Not used: 1 session');
+      await expect(coverage).not.toContainText('Not used:');
       await expect(main.locator('body')).not.toContainText('OTHER-PROJECT-TEXT');
+      await expect(main.locator('body')).not.toContainText('Other ledger');
     } finally {
       await app.close();
       removeTempDir(base);

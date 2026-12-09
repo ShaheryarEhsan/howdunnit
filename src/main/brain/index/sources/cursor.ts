@@ -58,12 +58,11 @@ export class CursorSource implements HistorySource {
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
     await this.addLegacy(loaded.chats, unreadable, cache);
-    const listed = await this.filesFor(loaded.chats, roots, unreadable, cache);
-    const files = listed.files;
+    const files = await this.filesFor(loaded.chats, roots, unreadable, cache);
     // Session paths are `<state.vscdb>\<id>`. A workspace directory is not a parent of those paths, so sync's
     // isInside check only holds them when the database path itself is listed.
     if (unreadable.length > 0) markUnreadable(unreadable, dbPath);
-    return listed.outside.length > 0 ? { files, unreadable, outside: listed.outside } : { files, unreadable };
+    return { files, unreadable };
   }
 
   /** A stored session file belongs to this source when it sits under the Cursor user folder. */
@@ -259,26 +258,23 @@ export class CursorSource implements HistorySource {
     roots: string[],
     unreadable: string[],
     cache: FolderCache,
-  ): Promise<{ files: SessionFile[]; outside: SessionFile[] }> {
+  ): Promise<SessionFile[]> {
     const dbPath = this.dbPath();
     const files: SessionFile[] = [];
-    const outside: SessionFile[] = [];
     for (const chat of chats.values()) {
       if (chat.skip) continue;
       const folder = await this.folderOf(chat, unreadable, cache);
-      if (!folder) continue;
-      const file: SessionFile = {
+      // Another folder is dropped here, before sync classifies. Its messages are never read.
+      if (!folder || !roots.some((root) => isInside(folder, root))) continue;
+      files.push({
         path: join(dbPath, chat.id),
         sessionId: chat.id,
         inProjectDir: roots.some((root) => pathKey(root) === pathKey(folder)),
-        mappedFolder: folder,
         size: chat.data?.headers ?? chat.legacy?.headers ?? 0,
         mtimeMs: mtimeOf(chat),
-      };
-      if (roots.some((root) => isInside(folder, root))) files.push(file);
-      else outside.push({ ...file, inProjectDir: false });
+      });
     }
-    return { files, outside };
+    return files;
   }
 
   /** Table workspace, then composerData's workspace id, then its `fsPath`, then a legacy list. The first folder wins. */

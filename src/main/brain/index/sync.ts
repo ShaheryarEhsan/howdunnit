@@ -462,7 +462,6 @@ async function syncSessions(
   const left = new Set<string>();
   const unreadable: string[] = [];
   const unfinished = new Set<string>();
-  const outsideOnDisk: string[] = [];
   // A history folder belongs to the root whose name is the longest prefix of the folder's name (`folderOwner`), so a session
   // started in a subfolder belongs to the root above it, and a sibling such as `app-feature` belongs to the retired worktree
   // of that name, not to `app`. What a retired root owns may belong to another repository now: it is frozen, or not taken in.
@@ -475,12 +474,6 @@ async function syncSessions(
       if (folderOwner(f.folderName, scope) === 'retired') keepStored(f);
       else found.push({ source, f });
     }
-    for (const f of d.outside ?? []) {
-      // A retired worktree is not a live root, but its chats are frozen below, not marked as another project.
-      if (f.mappedFolder && scope.retired.some((root) => isInside(f.mappedFolder as string, root))) continue;
-      recordOutside(store, f);
-      outsideOnDisk.push(f.path);
-    }
     unreadable.push(...d.unreadable);
     if (d.unreadable.length > 0) unfinished.add(source.id);
     if (!scope.retired.length) continue;
@@ -491,7 +484,7 @@ async function syncSessions(
     unreadable.push(...old.unreadable);
     if (old.unreadable.length > 0) unfinished.add(source.id);
   }
-  const onDisk = new Set([...found.map((x) => x.f.path), ...left, ...outsideOnDisk]);
+  const onDisk = new Set([...found.map((x) => x.f.path), ...left]);
   for (const path of frozen) {
     const row = store.files.get(path);
     // On disk again after being marked deleted: present again, but the stored content stays.
@@ -596,30 +589,6 @@ async function syncSessions(
     store.files.putFile({ ...x.row, info: JSON.stringify({ ...x.info, included: false, reason: 'outside-folder' }) });
   }
   return { unreadable, unfinished };
-}
-
-/** A chat mapped to another folder: recorded so it is not indexed, and its messages are not read. */
-function recordOutside(store: Store, f: SessionFile): void {
-  const cwd = f.mappedFolder ?? '';
-  const info: SessionInfo = {
-    sessionId: f.sessionId,
-    inProjectDir: false,
-    included: false,
-    reason: 'outside-folder',
-    outsidePaths: cwd ? [cwd] : [],
-    cwds: cwd ? [cwd] : [],
-    unknownTypes: {},
-    malformedLines: 0,
-  };
-  store.docs.deleteSource(f.path);
-  store.files.putFile({
-    path: f.path,
-    kind: 'session',
-    size: f.size,
-    mtimeMs: f.mtimeMs,
-    present: true,
-    info: JSON.stringify(info),
-  });
 }
 
 /** A warning a log may keep. The user folder may be named. Nothing under it, and no database path, may be. */
@@ -737,16 +706,7 @@ function buildCoverage(
     // A session in another project's history folder, with nothing pointing back here, is simply someone else's: not
     // reported. One that was partly in this project (started in a subfolder, then left) is.
     const partlyHere = r.info.cwds.some((c) => roots.some((root) => isInside(c, root)));
-    // Another project's Cursor chat is counted as not used. Its text is not stored. Claude sessions that merely
-    // share a history-folder name stay unreported, as they always have.
-    const cursorOther = r.path.includes('state.vscdb') && r.info.reason === 'outside-folder';
-    if (
-      !cursorOther &&
-      !r.info.inProjectDir &&
-      candidates.length === 0 &&
-      !partlyHere &&
-      r.info.reason !== 'excluded-by-user'
-    )
+    if (!r.info.inProjectDir && candidates.length === 0 && !partlyHere && r.info.reason !== 'excluded-by-user')
       continue;
     excludedSessions.push({
       file: r.path,
