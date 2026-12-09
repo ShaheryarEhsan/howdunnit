@@ -768,6 +768,38 @@ describe('CursorSource.parse', () => {
     expect(parsed.exchangeDrops?.injected).toBe(1);
   });
 
+  it('does not attach the reply after a mid-session notification to the earlier exchange', async () => {
+    const userDir = tempDir('cur-notice-mid-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [
+        composer(ID, {
+          fullConversationHeadersOnly: [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'a1', type: 2 },
+            { bubbleId: 'u2', type: 1 },
+            { bubbleId: 'a2', type: 2 },
+          ],
+        }),
+      ],
+      extraKv: [
+        bubble(ID, 'u1', { text: 'Why do we use SKIP LOCKED for the queue?', createdAt: T1 }),
+        bubble(ID, 'a1', { text: 'Because workers share Postgres.', createdAt: T2 }),
+        bubble(ID, 'u2', {
+          text: '<system_notification>The user switched files.</system_notification>',
+          createdAt: T1,
+        }),
+        bubble(ID, 'a2', { text: 'Noted the switch.', createdAt: T2 }),
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    expect(parsed.exchanges).toHaveLength(1);
+    expect(parsed.exchanges[0]?.replyText).toBe('Because workers share Postgres.');
+    expect(parsed.exchanges[0]?.replyLocator).toBe(`${ID}#a1`);
+    expect(parsed.exchangeDrops?.injected).toBe(1);
+  });
+
   it('leaves a prompt that only mentions the word timestamp unchanged', async () => {
     const userDir = tempDir('cur-word-stamp-');
     const text = 'Please check the timestamp field before the call.';
