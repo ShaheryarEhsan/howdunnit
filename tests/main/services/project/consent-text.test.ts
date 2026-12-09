@@ -45,7 +45,7 @@ describe('where the data goes', () => {
     expect(d.summary[0]).toMatch(/on this PC/);
     const t = all(known);
     expect(t).toMatch(/redacted/);
-    expect(t).toMatch(/Claude Code history/);
+    expect(t).toMatch(/Claude Code and Cursor/);
     expect(t).toMatch(/secrets? .*removed|Secret removal/i);
   });
 

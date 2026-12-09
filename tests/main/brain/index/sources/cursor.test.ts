@@ -410,6 +410,50 @@ describe('CursorSource.discover', () => {
     expect(isInside(join(home.dbPath, 'c0'), home.dbPath)).toBe(true);
   });
 
+  it('leaves the database and its wal unchanged while a writer is connected', async () => {
+    const user = tempDir('cursor-wal-live-');
+    const home = writeCursorHome(user, {
+      headers: [{ composerId: 'wal-chat', workspaceId: 'w', lastUpdatedAt: 2 }],
+      data: [
+        {
+          composerId: 'wal-chat',
+          raw: JSON.stringify({
+            fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }],
+            workspaceIdentifier: { id: 'w' },
+          }),
+        },
+      ],
+      extraKv: [
+        {
+          key: 'bubbleId:wal-chat:u1',
+          value: JSON.stringify({ _v: 3, type: 1, text: 'already stored', createdAt: '2026-09-15T10:00:00.000Z' }),
+        },
+      ],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const writer = new DatabaseSync(home.dbPath);
+    writer.exec('PRAGMA journal_mode=WAL');
+    writer.exec('PRAGMA wal_autocheckpoint=0');
+    writer.exec('BEGIN');
+    writer
+      .prepare('INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)')
+      .run('extra', 'w', 3, 4);
+    writer.exec('COMMIT');
+    const stamp = (path: string): { size: number; mtimeMs: number } => ({
+      size: statSync(path).size,
+      mtimeMs: statSync(path).mtimeMs,
+    });
+    const before = { db: stamp(home.dbPath), wal: stamp(`${home.dbPath}-wal`) };
+    const src = new CursorSource(user);
+    const found = await src.discover([PROJ]);
+    const chat = found.files.find((f) => f.sessionId === 'wal-chat');
+    expect(chat).toBeDefined();
+    await src.parse(chat!, [PROJ]);
+    const after = { db: stamp(home.dbPath), wal: stamp(`${home.dbPath}-wal`) };
+    writer.close();
+    expect(after).toEqual(before);
+  });
+
   it('refuses a write on a live wal database', async () => {
     const user = tempDir('cursor-wal-ro-');
     const home = writeCursorHome(user, {

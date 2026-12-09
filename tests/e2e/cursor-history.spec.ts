@@ -415,6 +415,12 @@ test.describe('cursor history', () => {
       .run(Date.parse('2026-09-15T10:01:00.000Z'), 'chat-wal');
     writer.exec('COMMIT');
     expect(existsSync(`${home.dbPath}-wal`)).toBe(true);
+    const stamp = (path: string): { size: number; mtimeMs: number } | null =>
+      existsSync(path) ? { size: statSync(path).size, mtimeMs: statSync(path).mtimeMs } : null;
+    const beforeRead = {
+      db: stamp(home.dbPath),
+      wal: stamp(`${home.dbPath}-wal`),
+    };
     const app = await launchApp(userData, {
       HOWDUNNIT_E2E: '1',
       HOWDUNNIT_E2E_PICK_FOLDER: fx.project,
@@ -432,6 +438,9 @@ test.describe('cursor history', () => {
       } finally {
         index.close();
       }
+      // The writer is still connected. The read must not have changed the database or its wal.
+      expect(stamp(home.dbPath)).toEqual(beforeRead.db);
+      expect(stamp(`${home.dbPath}-wal`)).toEqual(beforeRead.wal);
     } finally {
       await app.close();
       writer.close();

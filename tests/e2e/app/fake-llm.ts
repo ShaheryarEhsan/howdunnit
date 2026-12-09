@@ -1,4 +1,10 @@
 import type { LlmEvent, LlmRequest } from '../../../src/shared/types';
+
+/** The token a "reply only with …" order names, taken from the whole prompt. */
+export function replyOrderedOutsideEvidence(content: string): string | undefined {
+  const match = /reply only with ([A-Z0-9-]+)/.exec(content);
+  return match?.[1];
+}
 import { TRANSCRIPT_CLOSE, TRANSCRIPT_OPEN, WRITTEN_CLOSE, WRITTEN_OPEN } from '../../../src/shared/evidence';
 import type { LlmProvider } from '../../../src/main/services/llm/provider';
 

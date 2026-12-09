@@ -173,6 +173,22 @@ describe('formatCoverage', () => {
 });
 
 describe('coverageSummary history problems', () => {
+  it('chooses the history sentence from the source id, not from the problem text', () => {
+    const cursor = coverageSummary({
+      ...base,
+      historyProblem: 'could not read history (EACCES)',
+      historyProblemSource: 'cursor',
+    } as Coverage);
+    expect(cursor.problems.join('\n')).toContain('Cursor history could not be read');
+    const claude = coverageSummary({
+      ...base,
+      historyProblem: 'could not read Cursor history in C:\\other (EACCES)',
+      historyProblemSource: 'claude-code',
+    } as Coverage);
+    expect(claude.problems.join('\n')).toContain('Claude Code history folder');
+    expect(claude.problems.join('\n')).not.toContain('Cursor history could not be read');
+  });
+
   it('names Cursor when that history could not be read, and drops the path', () => {
     const s = coverageSummary({
       ...base,

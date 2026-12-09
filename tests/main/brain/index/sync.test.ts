@@ -1151,13 +1151,14 @@ the memory key is ${key}`,
       sources: [new ThrowParse(t.claude), new CursorSource(cursor)],
     });
     expect(find(t.db, 'retryme')).toHaveLength(1);
-    const store = new Store(t.db);
-    let pending = '';
-    try {
-      pending = store.meta.get('history-incomplete') ?? '';
-    } finally {
-      store.close();
-    }
+    const pending = (() => {
+      const store = new Store(t.db);
+      try {
+        return store.meta.get('history-incomplete') ?? '';
+      } finally {
+        store.close();
+      }
+    })();
     expect(JSON.parse(pending)).toContain('claude-code');
     let calls = 0;
     class CountParse extends ClaudeCodeSource {

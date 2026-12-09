@@ -518,13 +518,14 @@ describe('Cursor history on by default', () => {
       spy.mockRestore();
     }
     expect(textsOf(h.db).join('\n')).toContain('retry this cursor chat');
-    const store = new Store(h.db);
-    let pending = '';
-    try {
-      pending = store.meta.get('history-incomplete') ?? '';
-    } finally {
-      store.close();
-    }
+    const pending = (() => {
+      const store = new Store(h.db);
+      try {
+        return store.meta.get('history-incomplete') ?? '';
+      } finally {
+        store.close();
+      }
+    })();
     expect(JSON.parse(pending)).toContain('cursor');
     let calls = 0;
     const orig = CursorSource.prototype.parse;
