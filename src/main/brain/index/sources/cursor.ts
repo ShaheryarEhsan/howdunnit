@@ -579,7 +579,6 @@ function epoch(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= DATE_RANGE_MS ? value : undefined;
 }
 
-
 /**
  * `file:///c%3A/...` to a Windows path. Skipped, not reported: a UNC `file://server/...`, `file://localhost/...`,
  * a bare drive (`file:///c%3A` with no slash), a `?query` or `#fragment` in the URI text, a non-empty authority
