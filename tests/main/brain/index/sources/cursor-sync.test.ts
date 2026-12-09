@@ -152,7 +152,9 @@ describe('Cursor chats through syncProject', () => {
       thrown = err;
     }
     const left = peek(project.indexPath, (store) => store.docs.docsOf(join(built.dbPath, 'chat-1')).length);
-    expect({ threw: Boolean(thrown), docsLeft: left > 0 }).toEqual({ threw: true, docsLeft: true });
+    // The parse still throws when the database vanishes. Sync catches that one chat, so the run finishes and the
+    // stored documents stay.
+    expect({ threw: Boolean(thrown), docsLeft: left > 0 }).toEqual({ threw: false, docsLeft: true });
   });
 
   it('does not parse an unchanged chat again on the next sync', async () => {

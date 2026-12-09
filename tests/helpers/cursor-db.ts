@@ -107,67 +107,6 @@ export class CursorSyncSource implements HistorySource {
 }
 
 /**
- * A temp project and a Cursor user folder for a sync test. On a drive-path host the project path is what Cursor
- * records. Elsewhere Cursor still records `c:\\project-A`, and the caller maps that folder onto `project` so
- * `resolve()` can name the project.
- */
-export function cursorProject(prefix: string): {
-  project: string;
-  userDir: string;
-  indexPath: string;
-  cursorFolder: string;
-  folderUri: string;
-  samePath: boolean;
-} {
-  const base = tempDir(prefix);
-  const project = join(base, 'project-A');
-  mkdirSync(project, { recursive: true });
-  const samePath = /^[A-Za-z]:\\/.test(project);
-  const cursorFolder = samePath ? project : 'c:\\project-A';
-  const folderUri = samePath ? `file:///${project.replace(/\\/g, '/').replace(':', '%3A')}` : 'file:///c%3A/project-A';
-  return {
-    project,
-    userDir: join(base, 'cursor-user'),
-    indexPath: join(base, 'index.db'),
-    cursorFolder,
-    folderUri,
-    samePath,
-  };
-}
-
-/**
- * The real Cursor source, aimed at `cursorProject()`. On a host whose temp folder is not a drive path, discovery
- * uses the drive-letter folder the fixture records, and a folder inside that root is reported as the temp project.
- * An empty working-folder list is left empty.
- */
-export class CursorSyncSource implements HistorySource {
-  readonly id = 'cursor';
-  readonly real: CursorSource;
-  parses = 0;
-  beforeParse?: () => void;
-  constructor(private readonly located: ReturnType<typeof cursorProject>) {
-    this.real = new CursorSource(located.userDir);
-  }
-  discover = (roots: string[]) => this.real.discover(this.located.samePath ? roots : [this.located.cursorFolder]);
-  parse = async (file: SessionFile, roots: string[], opts?: { sharedNames?: string[] }): Promise<ParsedSession> => {
-    this.parses += 1;
-    this.beforeParse?.();
-    const parsed = await this.real.parse(file, this.located.samePath ? roots : [this.located.cursorFolder], opts);
-    if (this.located.samePath || parsed.cwds.length === 0) return parsed;
-    return {
-      ...parsed,
-      cwds: parsed.cwds.map((cwd) => (isInside(cwd, this.located.cursorFolder) ? this.located.project : cwd)),
-    };
-  };
-  memoryDirs = async () => [];
-  readProblem = () => this.real.readProblem();
-  owns = (path: string) => this.real.owns(path);
-  restrictStored = (
-    ...args: Parameters<HistorySource['restrictStored']>
-  ): ReturnType<HistorySource['restrictStored']> => this.real.restrictStored(...args);
-}
-
-/**
  * A tiny Cursor user directory: global `state.vscdb` plus `workspaceStorage/<id>/workspace.json`.
  * The caller passes a `tempDir()` folder. Nothing here is a real transcript.
  */
