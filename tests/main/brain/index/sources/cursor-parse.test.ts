@@ -871,6 +871,51 @@ describe('CursorSource.parse', () => {
     expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain(text);
   });
 
+  it('keeps a user_query pair named inside a sentence', async () => {
+    const text = 'Explain what <user_query>the inner words</user_query> means in the log format.';
+    const parsed = await cursorPrompt(text);
+    expect(parsed.exchanges[0]?.userText).toBe(text);
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain(text);
+  });
+
+  it('unwraps two user_query wrappers and keeps the text between them', async () => {
+    const text = [
+      '<user_query>First question.</user_query>',
+      'Why do we use SKIP LOCKED for the queue?',
+      '<user_query>Second question.</user_query>',
+    ].join('\n');
+    const parsed = await cursorPrompt(text);
+    const stored = parsed.exchanges[0]?.userText;
+    expect(stored).toBe(['First question.', 'Why do we use SKIP LOCKED for the queue?', 'Second question.'].join('\n'));
+    expect(stored).not.toContain('<user_query>');
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain('Why do we use SKIP LOCKED for the queue?');
+  });
+
+  it('keeps an upper-case USER_QUERY tag as is', async () => {
+    const text = '<USER_QUERY>Why do we use SKIP LOCKED for the queue?</USER_QUERY>';
+    const parsed = await cursorPrompt(text);
+    expect(parsed.exchanges[0]?.userText).toBe(text);
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain(text);
+  });
+
+  it('unwraps a user_query tag that has attributes', async () => {
+    const parsed = await cursorPrompt('<user_query id="q1">Why do we use SKIP LOCKED for the queue?</user_query>');
+    const stored = [parsed.exchanges[0]?.userText, ...parsed.docs.map((doc) => doc.text)].join('\n');
+    expect(parsed.exchanges[0]?.userText).toBe('Why do we use SKIP LOCKED for the queue?');
+    expect(stored).not.toContain('<user_query');
+    expect(stored).not.toContain('id="q1"');
+  });
+
+  it('strips a timestamp wrapper that has attributes', async () => {
+    const parsed = await cursorPrompt(
+      '<timestamp tz="utc">Saturday, Mar 1, 2026, 12:00 PM (UTC)</timestamp>\nWhy do we use SKIP LOCKED for the queue?',
+    );
+    const stored = [parsed.exchanges[0]?.userText, ...parsed.docs.map((doc) => doc.text)].join('\n');
+    expect(parsed.exchanges[0]?.userText).toBe('Why do we use SKIP LOCKED for the queue?');
+    expect(stored).not.toContain('<timestamp');
+    expect(stored).not.toContain('tz="utc"');
+  });
+
   it('removes a leading timestamp wrapper and keeps the user_query text', async () => {
     const text = [
       '<timestamp>Saturday, Mar 1, 2026, 12:00 PM (UTC)</timestamp>',
