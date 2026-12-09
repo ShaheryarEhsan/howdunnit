@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import type { DocKind, NewDoc } from '../../types';
 import { sessionTitleDoc } from '../doc-text';
-import { isInside, pathKey } from '../paths';
+import { encodeProjectPath, isInside, pathKey } from '../paths';
 import { redactPatterns } from '../redact';
 import { chunkText } from '../text';
 import { restrictStoredDoc, stripNoise } from './claude-code';
@@ -324,6 +324,7 @@ export class CursorSource implements HistorySource {
         path: join(dbPath, chat.id),
         sessionId: chat.id,
         inProjectDir: roots.some((root) => pathKey(root) === pathKey(folder)),
+        folderName: encodeProjectPath(folder),
         size: chat.data?.headers ?? chat.legacy?.headers ?? 0,
         mtimeMs: mtimeOf(chat),
       });
@@ -434,7 +435,7 @@ function safeSegment(id: unknown): id is string {
 
 /** A composer id safe to put between `bubbleId:` and the next character of the key range. */
 function chatId(id: unknown): id is string {
-  return safeSegment(id) && !/[:;]/.test(id);
+  return safeSegment(id) && !/[:;#]/.test(id);
 }
 
 function markUnreadable(unreadable: string[], dir: string): void {
@@ -605,15 +606,15 @@ function windowsPath(p: string): string | undefined {
   return /^[A-Za-z]:\\/.test(s) ? s : undefined;
 }
 
-/** Table `lastUpdatedAt`, then composerData's, then either `createdAt`. A legacy-only chat uses its own stamps. */
+/** The newest finite `lastUpdatedAt`, or else the newest finite `createdAt`. A legacy-only chat uses its own stamps. */
 function mtimeOf(chat: Chat): number {
+  const latest = (values: unknown[]): number | undefined => {
+    const nums = values.map(epoch).filter((n): n is number => n !== undefined);
+    return nums.length ? Math.max(...nums) : undefined;
+  };
   return (
-    epoch(chat.table?.lastUpdatedAt) ??
-    chat.data?.lastUpdatedAt ??
-    epoch(chat.legacy?.lastUpdatedAt) ??
-    epoch(chat.table?.createdAt) ??
-    chat.data?.createdAt ??
-    epoch(chat.legacy?.createdAt) ??
+    latest([chat.table?.lastUpdatedAt, chat.data?.lastUpdatedAt, chat.legacy?.lastUpdatedAt]) ??
+    latest([chat.table?.createdAt, chat.data?.createdAt, chat.legacy?.createdAt]) ??
     0
   );
 }
