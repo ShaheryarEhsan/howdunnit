@@ -673,6 +673,86 @@ describe('CursorSource.parse', () => {
     await expect(new CursorSource(userDir).parse(session(dbPath, ID), [FOLDER])).rejects.toThrow();
   });
 
+  it('names only the user folder when a database read fails', async () => {
+    const missing = tempDir('cur-sanitise-');
+    mkdirSync(join(missing, 'globalStorage'), { recursive: true });
+    const missingDb = join(missing, 'globalStorage', 'state.vscdb');
+    await expect(new CursorSource(missing).parse(session(missingDb, ID), [FOLDER])).rejects.toThrow(missing);
+    await expect(new CursorSource(missing).parse(session(missingDb, ID), [FOLDER])).rejects.not.toThrow(
+      /state\.vscdb|globalStorage/,
+    );
+
+    const garbage = tempDir('cur-garbage-');
+    const home = writeCursorHome(garbage, { headers: [], kvTable: false });
+    writeFileSync(home.dbPath, 'not a database');
+    await expect(new CursorSource(garbage).parse(session(home.dbPath, ID), [FOLDER])).rejects.toThrow(garbage);
+    await expect(new CursorSource(garbage).parse(session(home.dbPath, ID), [FOLDER])).rejects.not.toThrow(
+      /state\.vscdb|globalStorage/,
+    );
+  });
+
+  it('retries an immutable read that throws once the database has changed', async () => {
+    const userDir = tempDir('cur-retry-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: T1 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    let reads = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (String(sql).includes('$.text')) {
+        reads += 1;
+        if (reads === 1) {
+          utimesSync(home.dbPath, new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+          throw new Error('bad page');
+        }
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+      expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: kept']);
+      expect(reads).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not reread when a rollback journal is already present', async () => {
+    const userDir = tempDir('cur-journal-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: T1 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    writeFileSync(`${home.dbPath}-journal`, '');
+    let reads = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (String(sql).includes('$.text')) {
+        reads += 1;
+        if (reads === 1) utimesSync(home.dbPath, new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+      expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: kept']);
+      expect(reads).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('counts a bubble whose JSON value is an array or a number', async () => {
     const userDir = tempDir('cur-nonobj-');
     const home = writeCursorHome(userDir, {

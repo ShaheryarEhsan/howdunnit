@@ -1,4 +1,14 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -225,6 +235,37 @@ describe('CursorSource.discover', () => {
     const found = await new CursorSource(user).discover([PROJ]);
     expect(ids(found.files)).toEqual(['kept']);
     expect(found.unreadable).toEqual([]);
+  });
+
+  it('reads the index again when the first immutable read throws and the file has changed', async () => {
+    const user = tempDir('cursor-retry-index-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w', lastUpdatedAt: 3 }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const dbPath = join(user, 'globalStorage', 'state.vscdb');
+    let scans = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (String(sql).includes("key >= 'composerData:'") && String(sql).includes('json_extract')) {
+        scans += 1;
+        if (scans === 1) {
+          utimesSync(dbPath, new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+          throw new Error('bad page');
+        }
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const found = await new CursorSource(user).discover([PROJ]);
+      expect(ids(found.files)).toEqual(['kept']);
+      expect(await new CursorSource(user).readProblem()).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('uses table lastUpdatedAt, then composerData lastUpdatedAt, then createdAt', async () => {
