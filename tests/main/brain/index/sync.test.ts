@@ -1082,6 +1082,25 @@ the memory key is ${key}`,
     expect(find(t.db, 'prunablememo')).toEqual([]);
   });
 
+  it('keeps a stored memory note and indexes a new one when only a subagents folder could not be listed', async () => {
+    const t = setup();
+    t.session('s1', [t.line(t.project, 'some session text')]);
+    mkdirSync(join(t.dir, 's1', 'subagents'), { recursive: true });
+    const memory = join(t.dir, 'memory');
+    mkdirSync(memory);
+    writeFileSync(join(memory, 'kept.md'), 'livememo about deploys');
+    const fails: Record<string, string> = {};
+    const o = { projectDir: t.project, dbPath: t.db, sources: [new ClaudeCodeSource(t.claude, failingFs(fails))] };
+    await syncProject(o);
+    expect(find(t.db, 'livememo')).toHaveLength(1);
+    writeFileSync(join(memory, 'added.md'), 'newmemo about queues');
+    fails[join(t.dir, 's1', 'subagents')] = 'EPERM';
+    const c = await syncProject(o);
+    expect(c.memoryFiles).toBe(2);
+    expect(find(t.db, 'livememo')).toHaveLength(1);
+    expect(find(t.db, 'newmemo')).toHaveLength(1);
+  });
+
   it('keeps a memory note while the project history folder that holds it could not be listed', async () => {
     const t = setup();
     t.session('s1', [t.line(t.project, 'some session text')]);
