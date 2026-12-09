@@ -469,6 +469,76 @@ describe('Cursor history on by default', () => {
     expect(textsOf(h.db).join('\n')).not.toContain('excluded body');
   });
 
+  it('drops a Cursor chat the user excludes while parsing it throws', async () => {
+    const h = home();
+    writeCursorHome(h.user, {
+      headers: [{ composerId: 'chat-ex', workspaceId: 'w', lastUpdatedAt: 10 }],
+      data: [composer('chat-ex', [{ bubbleId: 'u1', type: 1 }])],
+      extraKv: [bubble('chat-ex', 'u1', 'keep until excluded', T1)],
+      workspaces: [{ id: 'w', json: { folder: folderUri(h.project) } }],
+    });
+    await sync(h);
+    expect(textsOf(h.db).join('\n')).toContain('keep until excluded');
+    const spy = vi
+      .spyOn(CursorSource.prototype, 'parse')
+      .mockRejectedValue(Object.assign(new Error('database disk image is malformed'), { code: 'SQLITE_CORRUPT' }));
+    try {
+      await sync(h, { excludeSessions: ['chat-ex'] });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(textsOf(h.db).join('\n')).not.toContain('keep until excluded');
+    expect(infoOf(h.db, 'chat-ex')?.info.reason).toBe('excluded-by-user');
+  });
+
+  it('saves Cursor on the incomplete list when a parse throws and reads it again next time', async () => {
+    const h = home();
+    claudeSession(h, 'c1', 'claude still here');
+    writeCursorHome(h.user, {
+      headers: [{ composerId: 'chat-retry', workspaceId: 'w', lastUpdatedAt: 10 }],
+      data: [composer('chat-retry', [{ bubbleId: 'u1', type: 1 }])],
+      extraKv: [bubble('chat-retry', 'u1', 'retry this cursor chat', T1)],
+      workspaces: [{ id: 'w', json: { folder: folderUri(h.project) } }],
+    });
+    await sync(h);
+    const previous = join(h.scratch, 'old-place');
+    mkdirSync(previous);
+    const spy = vi.spyOn(CursorSource.prototype, 'parse').mockRejectedValue(
+      Object.assign(new Error('C:\\Users\\someone\\AppData\\Roaming\\Cursor\\User\\globalStorage\\state.vscdb'), {
+        code: 'SQLITE_CORRUPT',
+      }),
+    );
+    try {
+      await sync(h, { previousLocations: [previous] });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(textsOf(h.db).join('\n')).toContain('retry this cursor chat');
+    const store = new Store(h.db);
+    let pending = '';
+    try {
+      pending = store.meta.get('history-incomplete') ?? '';
+    } finally {
+      store.close();
+    }
+    expect(JSON.parse(pending)).toContain('cursor');
+    let calls = 0;
+    const orig = CursorSource.prototype.parse;
+    const again = vi.spyOn(CursorSource.prototype, 'parse').mockImplementation(async function (
+      this: CursorSource,
+      ...args: Parameters<CursorSource['parse']>
+    ) {
+      calls += 1;
+      return orig.apply(this, args);
+    });
+    try {
+      await sync(h, { previousLocations: [previous] });
+    } finally {
+      again.mockRestore();
+    }
+    expect(calls).toBeGreaterThan(0);
+  });
+
   it('keeps a deleted chat by default and drops it when keepDeletedHistory is false', async () => {
     const h = home();
     const uri = folderUri(h.project);
