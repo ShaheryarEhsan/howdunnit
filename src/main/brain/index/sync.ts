@@ -206,13 +206,15 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
     // Memory notes are pruned to the folders read: an unreadable source leaves them all as they were, and an unreadable
     // folder leaves the notes inside it (a project's history folder holds its memory folder).
     const heldSources = sources.filter((source) => !readable.includes(source));
+    // Every readable source still contributes its memory folders. An unreadable subfolder is already in
+    // `unreadable`, which keeps the notes inside it; skipping the whole source would delete the rest.
     const memoryFiles = await syncMemory(
       store,
-      (await Promise.all(readable.filter((x) => !unfinished.has(x.id)).map((x) => x.memoryDirs(live))))
+      (await Promise.all(readable.map((x) => x.memoryDirs(live))))
         .flat()
         .filter((d) => !shared.dirs.has(pathKey(dirname(d)))),
       // A retired worktree's notes already indexed stay and follow their file; a new note there is not taken.
-      (await Promise.all(readable.filter((x) => !unfinished.has(x.id)).map((x) => x.memoryDirs(retired))))
+      (await Promise.all(readable.map((x) => x.memoryDirs(retired))))
         .flat()
         .filter((d) => !shared.dirs.has(pathKey(dirname(d)))),
       rebuild,
