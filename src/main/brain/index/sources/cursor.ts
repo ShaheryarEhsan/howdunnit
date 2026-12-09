@@ -34,6 +34,8 @@ export class CursorSource implements HistorySource {
   readonly id = 'cursor';
   readonly userDir: string;
   private readonly listDir: ListDirs;
+  /** One successful global-index read, reused while the database stamp is unchanged. */
+  private indexCache?: { key: string; chats: Map<string, Chat> };
 
   constructor(cursorUserDir?: string, io?: { readdir?: ListDirs }) {
     const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
@@ -56,7 +58,7 @@ export class CursorSource implements HistorySource {
     if (!loaded.chats) return loaded.problem ? { files: [], unreadable: [dbPath] } : { files: [], unreadable: [] };
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
-    await this.addLegacy(loaded.chats, unreadable, cache);
+    await this.addLegacy(loaded.chats, unreadable, cache, roots);
     const files = await this.filesFor(loaded.chats, roots, unreadable, cache);
     // Session paths are `<state.vscdb>\<id>`. A workspace directory is not a parent of those paths, so sync's
     // isInside check only holds them when the database path itself is listed.
@@ -182,6 +184,8 @@ export class CursorSource implements HistorySource {
       return { problem: readFailure(this.userDir, err) };
     }
     const before = await fileStamp(dbPath);
+    const cached = this.cachedIndex(before);
+    if (cached) return cached;
     let db: DatabaseSync;
     try {
       db = await openReadOnly(dbPath);
@@ -198,11 +202,11 @@ export class CursorSource implements HistorySource {
       db.close();
     }
     const changed = !before.wal && (await stampChanged(before, dbPath));
-    if (!changed) return failed ? { problem: readFailure(this.userDir, failed) } : first!;
+    if (!changed) return failed ? { problem: readFailure(this.userDir, failed) } : this.remember(before, first!);
     let again: DatabaseSync | undefined;
     try {
       again = openRetry(dbPath);
-      return scanIndex(again, this.userDir);
+      return this.remember(before, scanIndex(again, this.userDir));
     } catch (err) {
       return { problem: readFailure(this.userDir, err) };
     } finally {
@@ -210,8 +214,41 @@ export class CursorSource implements HistorySource {
     }
   }
 
-  /** Workspace databases still list chats the global index missed. An id already found is left as it is. */
-  private async addLegacy(chats: Map<string, Chat>, unreadable: string[], cache: FolderCache): Promise<void> {
+  private cachedIndex(stamp: FileStamp): { chats: Map<string, Chat> } | undefined {
+    if (this.indexCache?.key !== this.stampKey(stamp)) return undefined;
+    return { chats: this.copyChats(this.indexCache.chats) };
+  }
+
+  private remember(stamp: FileStamp, result: { chats?: Map<string, Chat>; problem?: string }) {
+    if (!result.chats) return result;
+    this.indexCache = { key: this.stampKey(stamp), chats: this.copyChats(result.chats) };
+    return { chats: this.copyChats(result.chats) };
+  }
+
+  private stampKey(stamp: FileStamp): string {
+    return `${stamp.size}:${stamp.mtimeMs}:${stamp.wal}`;
+  }
+
+  private copyChats(chats: Map<string, Chat>): Map<string, Chat> {
+    const copy = new Map<string, Chat>();
+    for (const [id, chat] of chats) {
+      copy.set(id, {
+        ...chat,
+        table: chat.table ? { ...chat.table } : undefined,
+        data: chat.data ? { ...chat.data } : undefined,
+        legacy: chat.legacy ? { ...chat.legacy } : undefined,
+      });
+    }
+    return copy;
+  }
+
+  /** Workspace databases still list chats the global index missed. An id already found keeps its row. */
+  private async addLegacy(
+    chats: Map<string, Chat>,
+    unreadable: string[],
+    cache: FolderCache,
+    roots?: string[],
+  ): Promise<void> {
     const storage = join(this.userDir, 'workspaceStorage');
     let entries;
     try {
@@ -222,7 +259,7 @@ export class CursorSource implements HistorySource {
     }
     for (const entry of entries) {
       if (!entry.isDirectory() || !safeSegment(entry.name)) continue;
-      await this.addWorkspaceLegacy(entry.name, chats, unreadable, cache);
+      await this.addWorkspaceLegacy(entry.name, chats, unreadable, cache, roots);
     }
   }
 
@@ -231,8 +268,11 @@ export class CursorSource implements HistorySource {
     chats: Map<string, Chat>,
     unreadable: string[],
     cache: FolderCache,
+    roots?: string[],
   ): Promise<void> {
     const dir = this.workspaceDir(id);
+    const folder = await this.folderFor(id, unreadable, cache);
+    if (!folder || (roots && !roots.some((root) => isInside(folder, root)))) return;
     const dbPath = join(dir, 'state.vscdb');
     try {
       await stat(dbPath);
@@ -247,8 +287,6 @@ export class CursorSource implements HistorySource {
       const row = db.prepare(LEGACY_SQL).get();
       const parsed = row ? jsonOf(row.value) : undefined;
       if (!isBag(parsed) || !Array.isArray(parsed.allComposers)) return;
-      const folder = await this.folderFor(id, unreadable, cache);
-      if (!folder) return;
       for (const item of parsed.allComposers) {
         if (!isBag(item) || !chatId(item.composerId)) continue;
         const legacy = {
