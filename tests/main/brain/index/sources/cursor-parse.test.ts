@@ -837,17 +837,22 @@ describe('CursorSource.parse', () => {
   });
 
   it('keeps a look-alike tag and an upper-case tag', async () => {
-    const text = 'The field is <timestamped>2026-01-01</timestamped>, written <TIMESTAMP>noon</TIMESTAMP>.';
+    const text = [
+      '<timestamped>2026-01-01</timestamped>',
+      '<TIMESTAMP>noon</TIMESTAMP>',
+      'The field stays in the log.',
+    ].join('\n');
     const parsed = await cursorPrompt(text);
     expect(parsed.exchanges[0]?.userText).toBe(text);
-    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain(text);
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain('<timestamped>2026-01-01</timestamped>');
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain('<TIMESTAMP>noon</TIMESTAMP>');
   });
 
   it('keeps a tag that is not a Cursor wrapper', async () => {
-    const text = 'Open <file>queue.ts</file> before the call.';
+    const text = ['<file>queue.ts</file>', 'Open it before the call.'].join('\n');
     const parsed = await cursorPrompt(text);
     expect(parsed.exchanges[0]?.userText).toBe(text);
-    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain(text);
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain('<file>queue.ts</file>');
   });
 
   it('does not discover a colon id that is only in composerData', async () => {

@@ -106,12 +106,16 @@ const INJECTED_RES: Array<{ name: string; re: RegExp }> = [
 ];
 const CONTINUATION = /^This session is being continued from a previous conversation/;
 
-/** Removes named blocks wherever they sit. An empty list leaves the text, so Claude's prompt rules stay as they are. */
+/**
+ * Removes named blocks that start a line, the same rule as `INJECTED_AT_LINE_START`. A tag named inside a sentence
+ * or a paste stays. Nesting is not parsed: the block ends at the first closing tag. An empty list leaves the text,
+ * so Claude's prompt rules stay as they are.
+ */
 export function stripNamedBlocks(raw: string, names: readonly string[]): { text: string; removed: string[] } {
   const removed: string[] = [];
   let s = raw;
   for (const name of names) {
-    const next = s.replace(blockRe(name, false), '');
+    const next = s.replace(blockRe(name, true), '');
     if (next !== s) removed.push(name);
     s = next;
   }
