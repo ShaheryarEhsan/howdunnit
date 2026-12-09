@@ -855,6 +855,37 @@ describe('CursorSource.parse', () => {
     expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain('<file>queue.ts</file>');
   });
 
+  it('stores a user_query wrapper as its inner text', async () => {
+    const parsed = await cursorPrompt('<user_query>\nWhy do we use SKIP LOCKED for the queue?\n</user_query>');
+    const stored = [parsed.exchanges[0]?.userText, ...parsed.docs.map((doc) => doc.text)].join('\n');
+    expect(parsed.exchanges[0]?.userText).toBe('Why do we use SKIP LOCKED for the queue?');
+    expect(stored).toContain('User: Why do we use SKIP LOCKED for the queue?');
+    expect(stored).not.toContain('<user_query>');
+    expect(stored).not.toContain('</user_query>');
+  });
+
+  it('keeps a user_query tag named inside a sentence', async () => {
+    const text = 'Explain what <user_query> means in the log format.';
+    const parsed = await cursorPrompt(text);
+    expect(parsed.exchanges[0]?.userText).toBe(text);
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain(text);
+  });
+
+  it('removes a leading timestamp wrapper and keeps the user_query text', async () => {
+    const text = [
+      '<timestamp>Saturday, Mar 1, 2026, 12:00 PM (UTC)</timestamp>',
+      '<user_query>',
+      'Why do we use SKIP LOCKED for the queue?',
+      '</user_query>',
+    ].join('\n');
+    const parsed = await cursorPrompt(text);
+    const stored = [parsed.exchanges[0]?.userText, ...parsed.docs.map((doc) => doc.text)].join('\n');
+    expect(parsed.exchanges[0]?.userText).toBe('Why do we use SKIP LOCKED for the queue?');
+    expect(stored).toContain('User: Why do we use SKIP LOCKED for the queue?');
+    expect(stored).not.toContain('<timestamp>');
+    expect(stored).not.toContain('<user_query>');
+  });
+
   it('does not discover a colon id that is only in composerData', async () => {
     const userDir = tempDir('cur-colon-data-');
     writeCursorHome(userDir, {
