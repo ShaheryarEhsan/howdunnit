@@ -637,6 +637,18 @@ describe('CursorSource.parse', () => {
     await expect(new CursorSource(userDir).parse(session(dbPath, ID), [FOLDER])).rejects.toThrow();
   });
 
+  it('treats ENOENT and ENOTDIR on the database path the same way', async () => {
+    const missing = tempDir('cur-enoent-');
+    mkdirSync(join(missing, 'globalStorage'), { recursive: true });
+    const missingDb = join(missing, 'globalStorage', 'state.vscdb');
+    await expect(new CursorSource(missing).parse(session(missingDb, ID), [FOLDER])).rejects.toThrow();
+
+    const blocked = tempDir('cur-enotdir-');
+    writeFileSync(join(blocked, 'globalStorage'), 'not-a-directory');
+    const blockedDb = join(blocked, 'globalStorage', 'state.vscdb');
+    await expect(new CursorSource(blocked).parse(session(blockedDb, ID), [FOLDER])).rejects.toThrow();
+  });
+
   it('throws when the database path cannot be stated, instead of returning an empty session', async () => {
     const userDir = tempDir('cur-loop-');
     const dbPath = join(userDir, 'globalStorage', 'state.vscdb');

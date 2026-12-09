@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { tempDir } from './temp';
 
 /** A row of the global `composerHeaders` table (Cursor 3.33). `value` is stored and must not be selected. */
 export interface CursorHeader {
@@ -34,6 +35,35 @@ export interface CursorWorkspace {
 export interface CursorHome {
   userDir: string;
   dbPath: string;
+}
+
+/**
+ * A temp project and a Cursor user folder for a sync test. On a drive-path host the project path is what Cursor
+ * records. Elsewhere Cursor still records `c:\\project-A`, and the caller maps that folder onto `project` so
+ * `resolve()` can name the project.
+ */
+export function cursorProject(prefix: string): {
+  project: string;
+  userDir: string;
+  indexPath: string;
+  cursorFolder: string;
+  folderUri: string;
+  samePath: boolean;
+} {
+  const base = tempDir(prefix);
+  const project = join(base, 'project-A');
+  mkdirSync(project, { recursive: true });
+  const samePath = /^[A-Za-z]:\\/.test(project);
+  const cursorFolder = samePath ? project : 'c:\\project-A';
+  const folderUri = samePath ? `file:///${project.replace(/\\/g, '/').replace(':', '%3A')}` : 'file:///c%3A/project-A';
+  return {
+    project,
+    userDir: join(base, 'cursor-user'),
+    indexPath: join(base, 'index.db'),
+    cursorFolder,
+    folderUri,
+    samePath,
+  };
 }
 
 /**
