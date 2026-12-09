@@ -9,7 +9,7 @@ Check this page whenever a data flow, window, IPC channel, network destination o
 | Provider keys (AI providers, Deepgram) | Main process memory; encrypted on disk with `safeStorage` (Windows DPAPI) |
 | The user's source code, configuration and any secrets in them | The user's repository; redacted copies in the project index |
 | Claude Code history: prompts, commands, command output | `~/.claude/projects`; redacted excerpts in the project index |
-| Cursor history: chat text and dates | The Cursor user folder's global database; redacted excerpts in the project index |
+| Cursor history: chat text, titles and dates, and the workspace folder links | The Cursor user folder's global database and `workspaceStorage`, opened read-only; redacted excerpts in the project index |
 | Project notes: model-written pages about the user's code, with links and hashes | Each project's index (redacted text only); sent with questions and in the prompt-cache request at meeting start |
 | Meeting audio and transcript, including other people's speech | Streamed to Deepgram; transcript in the memory of main and the bar only |
 | Answers on screen | The answer card under the meeting bar, and the Ask view in the main window |
@@ -252,6 +252,8 @@ Enforced in `src/shared/bar-settings.ts`, `src/main/ipc/settings.ts` and `src/ma
 ### T32. An end-to-end run reads a different Cursor folder
 
 `HOWDUNNIT_E2E_CURSOR_DIR` names the Cursor user folder only in the unpackaged test build (`tests/e2e/app/install.ts`), which `loadTestBuild` loads only when `HOWDUNNIT_E2E=1` and the app is not packaged. The packaged app never reads the variable. Vitest points `CursorSource` at an empty temp folder through `HOWDUNNIT_CURSOR_DIR`, and only while `VITEST` is set. Neither variable is a setting.
+
+The global database is opened read-only (`openReadOnly` in `src/main/brain/index/sources/cursor.ts`): `immutable=1` when no `-wal` file is present, and `readOnly: true` otherwise. Chat text, titles and workspace folder links are not written back.
 
 Enforced in `src/main/test-loader.ts`, `src/main/brain/index/sources/cursor.ts` and `src/main/ipc/project.ts`.
 
