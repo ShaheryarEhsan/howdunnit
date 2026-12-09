@@ -77,20 +77,10 @@ export class CursorSource implements HistorySource {
     // A colon or semicolon in an untrusted id would make the key range include another chat.
     if (!chatId(file.sessionId)) return emptySession(file, Object.create(null) as Record<string, number>);
     const dbPath = this.dbPath();
-    let before: FileStamp;
-    try {
-      before = await fileStamp(dbPath);
-    } catch (err) {
-      if (isGone(err)) return emptySession(file, Object.create(null) as Record<string, number>);
-      throw err;
-    }
-    let db: DatabaseSync;
-    try {
-      db = await openReadOnly(dbPath);
-    } catch (err) {
-      if (isGone(err)) return emptySession(file, Object.create(null) as Record<string, number>);
-      throw err;
-    }
+    // A database that disappeared after discovery must throw. An empty session would look like a chat with no
+    // folder, and sync would delete the documents it already stored.
+    const before = await fileStamp(dbPath);
+    const db = await openReadOnly(dbPath);
     let parsed: ParsedSession;
     try {
       parsed = await this.readSession(db, file);
