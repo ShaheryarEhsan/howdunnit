@@ -173,7 +173,9 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
     o.progress?.({ phase: 'history' });
     const sources = o.sources ?? [new ClaudeCodeSource(o.claudeDir), new CursorSource(o.cursorDir)];
     const reads = await Promise.all(sources.map(async (source) => ({ source, problem: await source.readProblem() })));
-    const historyProblem = reads.map((r) => r.problem).find((p) => p);
+    const failedRead = reads.find((r) => r.problem);
+    const historyProblem = failedRead?.problem;
+    const historyProblemSource = failedRead?.source.id;
     const readable = reads.filter((r) => !r.problem).map((r) => r.source);
     // A source that could not be read last time is parsed again even when the shared stamp matches, so a Cursor
     // problem does not make the next good read skip its chats, and does not make Claude re-parse every session.
@@ -234,6 +236,7 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
     const coverage = {
       ...buildCoverage(store, projectDir, roots, repo, commits, memoryFiles, Date.now() - started),
       historyProblem,
+      historyProblemSource,
       unreadableChats,
       sharedHistoryWith: shared.paths,
     };

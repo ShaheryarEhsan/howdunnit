@@ -17,6 +17,12 @@ export function unreadableChatLine(n: number): string {
   return `Skipped ${n} ${n === 1 ? 'chat' : 'chats'} that could not be read.`;
 }
 
+/** Window sentences for a history source that could not be read. Chosen by source id. */
+const HISTORY_UNREAD: Record<string, string> = {
+  cursor: 'History not updated: Cursor history could not be read.',
+  'claude-code': 'History not updated: the Claude Code history folder could not be read.',
+};
+
 const REASONS: Record<ExclusionReason, string> = {
   'outside-folder': 'recorded outside this folder',
   'nested-repo': 'recorded in a separate git repository inside this folder',
@@ -116,10 +122,7 @@ export function coverageSummary(c: Coverage): CoverageSummary {
   const problems = [
     c.repo.problem && 'Code not updated: git could not read the repository.',
     missing > 0 && missingFilesSentence(missing),
-    c.historyProblem &&
-      (c.historyProblem.includes('Cursor')
-        ? 'History not updated: Cursor history could not be read.'
-        : 'History not updated: the Claude Code history folder could not be read.'),
+    c.historyProblem && (HISTORY_UNREAD[c.historyProblemSource ?? 'claude-code'] ?? HISTORY_UNREAD['claude-code']),
     (c.unreadableChats ?? 0) > 0 ? unreadableChatLine(c.unreadableChats ?? 0) : undefined,
   ].filter((p): p is string => typeof p === 'string');
   return {

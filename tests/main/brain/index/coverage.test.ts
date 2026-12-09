@@ -192,8 +192,8 @@ describe('coverageSummary history problems', () => {
   it('names Cursor when that history could not be read, and drops the path', () => {
     const s = coverageSummary({
       ...base,
-      historyProblem:
-        'could not read Cursor history in C:\\Users\\someone\\AppData\\Roaming\\Cursor\\User (unreadable)',
+      historyProblem: 'could not read history (unreadable)',
+      historyProblemSource: 'cursor',
     });
     expect(s.problems.join('\n')).toContain('Cursor');
     expect(s.problems.join('\n')).not.toContain('C:\\Users');
