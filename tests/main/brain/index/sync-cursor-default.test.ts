@@ -296,9 +296,10 @@ describe('Cursor history on by default', () => {
     );
     db.close();
     const warnings: string[] = [];
-    const warn = vi.spyOn(console, 'warn').mockImplementation((msg?: unknown) => {
+    const origWarn = console.warn;
+    console.warn = (msg?: unknown) => {
       warnings.push(String(msg));
-    });
+    };
     const orig = DatabaseSync.prototype.prepare;
     const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
       this: DatabaseSync,
@@ -323,12 +324,15 @@ describe('Cursor history on by default', () => {
       expect(joined).toContain('bad text that must be kept');
       expect(joined).toContain('good text was read again');
       const reported = warnings.join('\n');
+      expect(warnings.length).toBeGreaterThan(0);
+      expect(reported).not.toContain('malformed');
       expect(reported).not.toContain('state.vscdb');
       expect(reported).not.toContain('globalStorage');
       expect(reported).not.toContain('workspaceStorage');
+      expect(reported).not.toMatch(/[\\/]/);
     } finally {
+      console.warn = origWarn;
       spy.mockRestore();
-      warn.mockRestore();
     }
   });
 

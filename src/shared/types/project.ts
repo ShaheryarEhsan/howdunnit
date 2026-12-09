@@ -49,6 +49,8 @@ export interface CoverageSummary {
   /** False when no Claude Code sessions or memory notes were found: answers rely on code only. */
   historyAvailable: boolean;
   sessionsNotUsed: number;
+  /** Chats whose text could not be read this time. Absent on a summary stored before this was counted. */
+  unreadableChats?: number;
   problems: string[];
   tookMs: number;
 }

@@ -12,6 +12,11 @@ import { Store } from './store';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
+/** A chat that could not be parsed, counted the same way other skipped items are. The number is the only variable part. */
+export function unreadableChatLine(n: number): string {
+  return `Skipped ${n} ${n === 1 ? 'chat' : 'chats'} that could not be read.`;
+}
+
 const REASONS: Record<ExclusionReason, string> = {
   'outside-folder': 'recorded outside this folder',
   'nested-repo': 'recorded in a separate git repository inside this folder',
@@ -95,6 +100,7 @@ export function formatCoverage(c: Coverage): string {
     }
   }
   if (c.malformedLines) lines.push(`  Skipped ${plural(c.malformedLines, 'unreadable line')} in session files.`);
+  if (c.unreadableChats) lines.push(`  ${unreadableChatLine(c.unreadableChats)}`);
   const unknown = Object.entries(c.unknownRecordTypes);
   if (unknown.length)
     lines.push(`  Ignored unrecognised record types: ${unknown.map(([t, n]) => `${t} ×${n}`).join(', ')}`);
@@ -114,6 +120,7 @@ export function coverageSummary(c: Coverage): CoverageSummary {
       (c.historyProblem.includes('Cursor')
         ? 'History not updated: Cursor history could not be read.'
         : 'History not updated: the Claude Code history folder could not be read.'),
+    (c.unreadableChats ?? 0) > 0 ? unreadableChatLine(c.unreadableChats ?? 0) : undefined,
   ].filter((p): p is string => typeof p === 'string');
   return {
     codeFiles: c.repo.files,
@@ -134,6 +141,7 @@ export function coverageSummary(c: Coverage): CoverageSummary {
     newestSession: day(c.sessions.newest),
     historyAvailable: c.historyAvailable,
     sessionsNotUsed: c.excludedSessions.length,
+    unreadableChats: c.unreadableChats ?? 0,
     problems,
     tookMs: c.tookMs,
   };

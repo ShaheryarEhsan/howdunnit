@@ -182,7 +182,7 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
     const reclassifyFor = (source: HistorySource): boolean =>
       store.meta.get('classification') !== signature || pending.has(source.id);
     // Stored sessions of a source or folder that could not be read are held as they are, but still obey the user's exclusions and today's rules.
-    const { unreadable, unfinished } = await syncSessions(
+    const { unreadable, unfinished, unreadableChats } = await syncSessions(
       store,
       readable,
       sources,
@@ -234,6 +234,7 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
     const coverage = {
       ...buildCoverage(store, projectDir, roots, repo, commits, memoryFiles, Date.now() - started),
       historyProblem,
+      unreadableChats,
       sharedHistoryWith: shared.paths,
     };
     store.meta.set('coverage', JSON.stringify(coverage));
@@ -456,7 +457,7 @@ async function syncSessions(
   o: SyncOptions,
   reclassifyFor: (source: HistorySource) => boolean,
   shared: string[],
-): Promise<{ unreadable: string[]; unfinished: Set<string> }> {
+): Promise<{ unreadable: string[]; unfinished: Set<string>; unreadableChats: number }> {
   const found: Array<{ source: HistorySource; f: SessionFile }> = [];
   /** Session files whose history folder only retired worktrees own and whose row was included: kept as stored, never read again. */
   const frozen = new Set<string>();
@@ -493,10 +494,24 @@ async function syncSessions(
     if (row && !row.present) store.files.putFile({ ...row, present: true });
   }
   const excludedIds = new Set(o.excludeSessions ?? []);
+  let unreadableChats = 0;
   for (const { source, f } of found) {
     const reclassify = reclassifyFor(source);
     const row = store.files.get(f.path);
     if (row?.present && !reclassify && unchanged(row, f.size, f.mtimeMs)) continue;
+    // Exclusion is applied before the file is parsed. A parse that throws must not leave an excluded chat in the index.
+    if (excludedIds.has(f.subagentOf ?? f.sessionId)) {
+      store.docs.deleteSource(f.path);
+      store.files.putFile({
+        path: f.path,
+        kind: 'session',
+        size: f.size,
+        mtimeMs: f.mtimeMs,
+        present: true,
+        info: JSON.stringify(excludedByUser(f)),
+      });
+      continue;
+    }
     // A session of a live root's folder (or a subfolder of it) that was included before is judged against every root: it may
     // have gone into a worktree that is retired now. Any other file (first seen now, or left out before) is judged against the
     // live roots only: a retired root's path may belong to another project now.
@@ -506,12 +521,13 @@ async function syncSessions(
       parsed = await source.parse(f, roots, { sharedNames: shared });
     } catch (err) {
       // One chat that cannot be read must not abort the sync. Its stored documents stay as they are.
-      console.warn(historyReadWarning(source, err));
+      // The source stays unfinished, so the next sync that can read it applies today's rules to this chat.
+      console.warn(historyReadWarning(err));
+      unfinished.add(source.id);
+      unreadableChats += 1;
       continue;
     }
-    const cls = excludedIds.has(f.subagentOf ?? parsed.sessionId)
-      ? { included: false, reason: 'excluded-by-user' as const, outsidePaths: [] }
-      : classifySession(parsed.cwds, roots, isRepo, f.inProjectDir ? ownRoots(f.folderName, roots) : []);
+    const cls = classifySession(parsed.cwds, roots, isRepo, f.inProjectDir ? ownRoots(f.folderName, roots) : []);
     const info: SessionInfo = {
       sessionId: parsed.sessionId,
       subagentOf: f.subagentOf,
@@ -590,24 +606,33 @@ async function syncSessions(
     store.docs.deleteSource(x.row.path);
     store.files.putFile({ ...x.row, info: JSON.stringify({ ...x.info, included: false, reason: 'outside-folder' }) });
   }
-  return { unreadable, unfinished };
+  return { unreadable, unfinished, unreadableChats };
 }
 
-/** A warning a log may keep. The user folder may be named. Nothing under it, and no database path, may be. */
-function historyReadWarning(source: HistorySource, err: unknown): string {
-  const bag = source as HistorySource & { userDir?: string; claudeDir?: string };
-  const root =
-    typeof bag.userDir === 'string' ? bag.userDir : typeof bag.claudeDir === 'string' ? bag.claudeDir : undefined;
-  const raw = err instanceof Error ? err.message : String(err);
-  const deeper = /globalStorage|state\.vscdb|workspaceStorage/.test(raw);
-  if (!deeper && !/[\\/]/.test(raw)) return raw;
-  if (root && raw.includes(root)) {
-    const after = raw.slice(raw.indexOf(root) + root.length);
-    if (!/[\\/]/.test(after) && !deeper) return raw;
-  }
+/** The row written when the user has excluded the chat. Nothing from the file is read. */
+function excludedByUser(f: SessionFile): SessionInfo {
+  return {
+    sessionId: f.sessionId,
+    subagentOf: f.subagentOf,
+    inProjectDir: f.inProjectDir,
+    folderName: f.folderName,
+    included: false,
+    reason: 'excluded-by-user',
+    outsidePaths: [],
+    cwds: [],
+    unknownTypes: {},
+    malformedLines: 0,
+  };
+}
+
+/**
+ * A warning a log may keep. The error text and every path are dropped: a message can name a database file, and a user
+ * folder on Windows contains the account name. Only a short error code is kept, and only when it is not itself a path.
+ */
+function historyReadWarning(err: unknown): string {
   const code = (err as { code?: unknown }).code;
-  const detail = typeof code === 'string' && !/[\\/]/.test(code) ? code : 'unreadable';
-  return root ? `could not read history in ${root} (${detail})` : `could not read history (${detail})`;
+  const detail = typeof code === 'string' && /^[A-Za-z0-9_]+$/.test(code) ? code : 'unreadable';
+  return `could not read history (${detail})`;
 }
 
 /** Whether a stored session row says the session was included: an excluded row grants nothing. */
