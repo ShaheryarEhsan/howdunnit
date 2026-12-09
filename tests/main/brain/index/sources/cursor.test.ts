@@ -218,6 +218,52 @@ describe('CursorSource.discover', () => {
     expect(found.unreadable).toEqual([]);
   });
 
+  it('does not treat a bare drive as a project folder', async () => {
+    const user = tempDir('cursor-bare-drive-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'bare', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: 'file:///c%3A' } }],
+    });
+    const found = await new CursorSource(user).discover(['c:']);
+    expect(ids(found.files)).toEqual([]);
+  });
+
+  it('does not treat a query or a fragment as part of the folder', async () => {
+    const user = tempDir('cursor-uri-extra-');
+    writeCursorHome(user, {
+      headers: [
+        { composerId: 'query', workspaceId: 'q' },
+        { composerId: 'fragment', workspaceId: 'f' },
+      ],
+      workspaces: [
+        { id: 'q', json: { folder: 'file:///c%3A/proj?windowId=1' } },
+        { id: 'f', json: { folder: 'file:///c%3A/proj/#section' } },
+      ],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual([]);
+  });
+
+  it('keeps a folder whose name contains a hash that was percent-encoded', async () => {
+    const user = tempDir('cursor-hash-name-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'sharp', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: 'file:///c%3A/C%23' } }],
+    });
+    const found = await new CursorSource(user).discover(['c:\\C#']);
+    expect(ids(found.files)).toEqual(['sharp']);
+  });
+
+  it('does not accept a file URI with an authority', async () => {
+    const user = tempDir('cursor-authority-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'auth', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: 'file://c%3A/proj' } }],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual([]);
+  });
+
   it('skips a multi-root workspace and a vscode-remote folder without calling them unreadable', async () => {
     const user = tempDir('cursor-skip-');
     writeCursorHome(user, {
