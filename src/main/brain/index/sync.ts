@@ -31,6 +31,8 @@ export interface SyncOptions {
   dbPath: string;
   /** Claude Code's config folder; defaults to CLAUDE_CONFIG_DIR or ~/.claude. */
   claudeDir?: string;
+  /** Cursor user folder. Tests set it; the app leaves it unset and reads the real folder. */
+  cursorDir?: string;
   /** The coding agents whose history is read; the Claude Code source in `claudeDir` when absent. */
   sources?: readonly HistorySource[];
   /** Folders the user confirmed this project used to live in. */

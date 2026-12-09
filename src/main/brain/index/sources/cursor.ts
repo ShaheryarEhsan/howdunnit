@@ -32,7 +32,10 @@ export class CursorSource implements HistorySource {
 
   constructor(cursorUserDir?: string, io?: { readdir?: ListDirs }) {
     const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
-    this.userDir = cursorUserDir ?? join(base, 'Cursor', 'User');
+    // Vitest sets HOWDUNNIT_CURSOR_DIR to an empty temp folder. A packaged app never reads it: the variable
+    // is consulted only while Vitest is running, so it is not a user option.
+    const isolated = process.env.VITEST ? process.env.HOWDUNNIT_CURSOR_DIR : undefined;
+    this.userDir = cursorUserDir ?? isolated ?? join(base, 'Cursor', 'User');
     this.listDir = io?.readdir ?? readdir;
   }
 
