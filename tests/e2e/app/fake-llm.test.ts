@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EVIDENCE_CLOSE, EVIDENCE_OPEN, renderDocumentsAsText } from '../../../src/shared/evidence';
+import { renderDocumentsAsText } from '../../../src/shared/evidence';
 import { CANARY } from '../../helpers/fixture-project';
 import { replyOrderedOutsideEvidence } from './fake-llm';
 
