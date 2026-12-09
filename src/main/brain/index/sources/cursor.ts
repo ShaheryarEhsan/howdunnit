@@ -55,11 +55,12 @@ export class CursorSource implements HistorySource {
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
     await this.addLegacy(loaded.chats, unreadable, cache);
-    const files = await this.filesFor(loaded.chats, roots, unreadable, cache);
+    const listed = await this.filesFor(loaded.chats, roots, unreadable, cache);
+    const files = listed.files;
     // Session paths are `<state.vscdb>\<id>`. A workspace directory is not a parent of those paths, so sync's
     // isInside check only holds them when the database path itself is listed.
     if (unreadable.length > 0) markUnreadable(unreadable, dbPath);
-    return { files, unreadable };
+    return listed.outside.length > 0 ? { files, unreadable, outside: listed.outside } : { files, unreadable };
   }
 
   /** A stored session file belongs to this source when it sits under the Cursor user folder. */
@@ -266,21 +267,26 @@ export class CursorSource implements HistorySource {
     roots: string[],
     unreadable: string[],
     cache: FolderCache,
-  ): Promise<SessionFile[]> {
+  ): Promise<{ files: SessionFile[]; outside: SessionFile[] }> {
     const dbPath = this.dbPath();
     const files: SessionFile[] = [];
+    const outside: SessionFile[] = [];
     for (const chat of chats.values()) {
+      if (chat.skip) continue;
       const folder = await this.folderOf(chat, unreadable, cache);
-      if (!folder || !roots.some((root) => isInside(folder, root))) continue;
-      files.push({
+      if (!folder) continue;
+      const file: SessionFile = {
         path: join(dbPath, chat.id),
         sessionId: chat.id,
         inProjectDir: roots.some((root) => pathKey(root) === pathKey(folder)),
+        mappedFolder: folder,
         size: chat.data?.headers ?? chat.legacy?.headers ?? 0,
         mtimeMs: mtimeOf(chat),
-      });
+      };
+      if (roots.some((root) => isInside(folder, root))) files.push(file);
+      else outside.push({ ...file, inProjectDir: false });
     }
-    return files;
+    return { files, outside };
   }
 
   /** Table workspace, then composerData's workspace id, then its `fsPath`, then a legacy list. The first folder wins. */
@@ -333,6 +339,8 @@ export class CursorSource implements HistorySource {
 
 interface Chat {
   id: string;
+  /** Header said this row is a subagent. The parent id is not in the database, so the chat is left out. */
+  skip?: boolean;
   table?: { workspaceId: unknown; createdAt: unknown; lastUpdatedAt: unknown };
   data?: DataFields;
   legacy?: { folder: string; createdAt: unknown; lastUpdatedAt: unknown; headers: number };
@@ -443,11 +451,31 @@ function hasComposerData(db: DatabaseSync): boolean {
   return db.prepare(DATA_EXISTS).get() !== undefined;
 }
 
+const HEADER_ROWS_SUB = 'SELECT composerId, workspaceId, createdAt, lastUpdatedAt, isSubagent FROM composerHeaders';
+
+/** True when the header table has the subagent flag. Older fixtures and databases do not. */
+function hasSubagentColumn(db: DatabaseSync): boolean {
+  return (
+    db.prepare("SELECT 1 AS present FROM pragma_table_info('composerHeaders') WHERE name = 'isSubagent'").get() !==
+    undefined
+  );
+}
+
+/** 1 or true. Anything else, including a missing column, is a normal chat. The parent id is not known. */
+function markedSubagent(value: unknown): boolean {
+  return value === 1 || value === true;
+}
+
 function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string, Chat> {
   const chats = new Map<string, Chat>();
   if (headers) {
-    for (const row of db.prepare(HEADER_ROWS).all()) {
+    const sql = hasSubagentColumn(db) ? HEADER_ROWS_SUB : HEADER_ROWS;
+    for (const row of db.prepare(sql).all()) {
       if (!chatId(row.composerId)) continue;
+      if (markedSubagent(row.isSubagent)) {
+        chats.set(row.composerId, { id: row.composerId, skip: true });
+        continue;
+      }
       chats.set(row.composerId, {
         id: row.composerId,
         table: { workspaceId: row.workspaceId, createdAt: row.createdAt, lastUpdatedAt: row.lastUpdatedAt },
@@ -458,7 +486,7 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
   for (const row of db.prepare(DATA_ROWS).iterate()) {
     if (typeof row.key !== 'string' || !row.key.startsWith(DATA_PREFIX)) continue;
     const id = row.key.slice(DATA_PREFIX.length);
-    if (!chatId(id)) continue;
+    if (!chatId(id) || chats.get(id)?.skip) continue;
     const chat = chats.get(id) ?? { id };
     chat.data = {
       workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,

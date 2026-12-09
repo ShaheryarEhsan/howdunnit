@@ -10,6 +10,8 @@ export interface SessionFile {
   inProjectDir: boolean;
   /** Name of the history folder the file sits in (set by discover). */
   folderName?: string;
+  /** Folder the chat was mapped to, when discovery knows it. */
+  mappedFolder?: string;
   size: number;
   mtimeMs: number;
 }
@@ -18,6 +20,8 @@ export interface DiscoverResult {
   files: SessionFile[];
   /** Folders that exist but could not be listed now. Sessions stored from them are neither deleted nor changed. */
   unreadable: string[];
+  /** Chats mapped to some other folder. Sync records them as outside-folder and does not read their messages. */
+  outside?: SessionFile[];
 }
 
 export interface ParsedSession {
