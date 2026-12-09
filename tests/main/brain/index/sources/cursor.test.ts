@@ -655,6 +655,14 @@ describe('CursorSource.readProblem', () => {
     expect(await src.discover([PROJ])).toEqual({ files: [], unreadable: [] });
   });
 
+  it('is undefined when the database path is through a file, and discover is empty', async () => {
+    const user = tempDir('cursor-enotdir-');
+    writeFileSync(join(user, 'globalStorage'), 'not-a-directory');
+    const src = new CursorSource(user);
+    expect(await src.readProblem()).toBeUndefined();
+    expect(await src.discover([PROJ])).toEqual({ files: [], unreadable: [] });
+  });
+
   it('names a corrupt database without a path beyond the folder, and does not throw', async () => {
     const user = tempDir('cursor-corrupt-');
     const dbPath = join(user, 'globalStorage', 'state.vscdb');
