@@ -152,6 +152,39 @@ describe('CursorSource.discover', () => {
     expect(file(found.files, 'legacy-1')).toMatchObject({ inProjectDir: true, size: 4, mtimeMs: 15 });
   });
 
+  it('uses a legacy folder for a composerData chat that has no workspace of its own', async () => {
+    const user = tempDir('cursor-legacy-data-');
+    const home = writeCursorHome(user, {
+      headersTable: false,
+      data: [
+        {
+          composerId: 'migrated',
+          raw: JSON.stringify({ fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] }),
+        },
+      ],
+      extraKv: [
+        {
+          key: 'bubbleId:migrated:u1',
+          value: JSON.stringify({ _v: 3, type: 1, text: 'kept', createdAt: '2026-03-01T12:00:00.000Z' }),
+        },
+      ],
+      workspaces: [
+        {
+          id: 'w',
+          json: { folder: PROJ_URI },
+          allComposers: [{ composerId: 'migrated', lastUpdatedAt: 9, fullConversationHeadersOnly: [{}] }],
+        },
+      ],
+    });
+    const src = new CursorSource(user);
+    const found = await src.discover([PROJ]);
+    expect(ids(found.files)).toEqual(['migrated']);
+    expect(file(found.files, 'migrated').path).toBe(join(home.dbPath, 'migrated'));
+    const parsed = await src.parse(file(found.files, 'migrated'), [PROJ]);
+    expect(parsed.cwds).toEqual([PROJ]);
+    expect(parsed.docs.map((doc) => doc.text)).toContain('User: kept');
+  });
+
   it('drops a chat with no folder', async () => {
     const user = tempDir('cursor-nofolder-');
     writeCursorHome(user, {
