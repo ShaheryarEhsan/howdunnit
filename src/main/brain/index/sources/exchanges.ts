@@ -292,7 +292,12 @@ export function feedPrompt(
   else if (removed.length && !before && !after) {
     // Everything in the record was injected. A notification or continuation also ends the open exchange: what the assistant says next answers it.
     builder.drops.injected += 1;
-    if (removed.includes('task-notification') || removed.includes('continuation')) builder.detach();
+    if (
+      removed.includes('task-notification') ||
+      removed.includes('continuation') ||
+      removed.includes('system_notification')
+    )
+      builder.detach();
   }
   if (after) builder.interrupted();
 }

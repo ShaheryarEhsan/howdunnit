@@ -1,4 +1,14 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -152,6 +162,39 @@ describe('CursorSource.discover', () => {
     expect(file(found.files, 'legacy-1')).toMatchObject({ inProjectDir: true, size: 4, mtimeMs: 15 });
   });
 
+  it('uses a legacy folder for a composerData chat that has no workspace of its own', async () => {
+    const user = tempDir('cursor-legacy-data-');
+    const home = writeCursorHome(user, {
+      headersTable: false,
+      data: [
+        {
+          composerId: 'migrated',
+          raw: JSON.stringify({ fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] }),
+        },
+      ],
+      extraKv: [
+        {
+          key: 'bubbleId:migrated:u1',
+          value: JSON.stringify({ _v: 3, type: 1, text: 'kept', createdAt: '2026-03-01T12:00:00.000Z' }),
+        },
+      ],
+      workspaces: [
+        {
+          id: 'w',
+          json: { folder: PROJ_URI },
+          allComposers: [{ composerId: 'migrated', lastUpdatedAt: 9, fullConversationHeadersOnly: [{}] }],
+        },
+      ],
+    });
+    const src = new CursorSource(user);
+    const found = await src.discover([PROJ]);
+    expect(ids(found.files)).toEqual(['migrated']);
+    expect(file(found.files, 'migrated').path).toBe(join(home.dbPath, 'migrated'));
+    const parsed = await src.parse(file(found.files, 'migrated'), [PROJ]);
+    expect(parsed.cwds).toEqual(['c:\\proj']);
+    expect(parsed.docs.map((doc) => doc.text)).toContain('User: kept');
+  });
+
   it('drops a chat with no folder', async () => {
     const user = tempDir('cursor-nofolder-');
     writeCursorHome(user, {
@@ -175,6 +218,93 @@ describe('CursorSource.discover', () => {
     expect(found.unreadable).toEqual([]);
   });
 
+  it('does not let an unrelated corrupt workspace database hold the history', async () => {
+    const user = tempDir('cursor-unrelated-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const other = join(user, 'workspaceStorage', 'other');
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, 'workspace.json'), JSON.stringify({ folder: 'file:///c%3A/other' }));
+    writeFileSync(join(other, 'state.vscdb'), 'not a database');
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual(['kept']);
+    expect(found.unreadable).toEqual([]);
+  });
+
+  it('reads the global index once for a problem check and a discovery', async () => {
+    const user = tempDir('cursor-once-index-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    let scans = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (String(sql).includes('json_extract') && String(sql).includes("key >= 'composerData:'")) scans += 1;
+      return orig.call(this, sql);
+    });
+    try {
+      const src = new CursorSource(user);
+      expect(await src.readProblem()).toBeUndefined();
+      const found = await src.discover([PROJ]);
+      expect(ids(found.files)).toEqual(['kept']);
+      expect(scans).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not treat a bare drive as a project folder', async () => {
+    const user = tempDir('cursor-bare-drive-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'bare', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: 'file:///c%3A' } }],
+    });
+    const found = await new CursorSource(user).discover(['c:']);
+    expect(ids(found.files)).toEqual([]);
+  });
+
+  it('does not treat a query or a fragment as part of the folder', async () => {
+    const user = tempDir('cursor-uri-extra-');
+    writeCursorHome(user, {
+      headers: [
+        { composerId: 'query', workspaceId: 'q' },
+        { composerId: 'fragment', workspaceId: 'f' },
+      ],
+      workspaces: [
+        { id: 'q', json: { folder: 'file:///c%3A/proj?windowId=1' } },
+        { id: 'f', json: { folder: 'file:///c%3A/proj/#section' } },
+      ],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual([]);
+  });
+
+  it('keeps a folder whose name contains a hash that was percent-encoded', async () => {
+    const user = tempDir('cursor-hash-name-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'sharp', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: 'file:///c%3A/C%23' } }],
+    });
+    const found = await new CursorSource(user).discover(['c:\\C#']);
+    expect(ids(found.files)).toEqual(['sharp']);
+  });
+
+  it('does not accept a file URI with an authority', async () => {
+    const user = tempDir('cursor-authority-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'auth', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: 'file://c%3A/proj' } }],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual([]);
+  });
+
   it('skips a multi-root workspace and a vscode-remote folder without calling them unreadable', async () => {
     const user = tempDir('cursor-skip-');
     writeCursorHome(user, {
@@ -192,6 +322,37 @@ describe('CursorSource.discover', () => {
     const found = await new CursorSource(user).discover([PROJ]);
     expect(ids(found.files)).toEqual(['kept']);
     expect(found.unreadable).toEqual([]);
+  });
+
+  it('reads the index again when the first immutable read throws and the file has changed', async () => {
+    const user = tempDir('cursor-retry-index-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w', lastUpdatedAt: 3 }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const dbPath = join(user, 'globalStorage', 'state.vscdb');
+    let scans = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (String(sql).includes("key >= 'composerData:'") && String(sql).includes('json_extract')) {
+        scans += 1;
+        if (scans === 1) {
+          utimesSync(dbPath, new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+          throw new Error('bad page');
+        }
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const found = await new CursorSource(user).discover([PROJ]);
+      expect(ids(found.files)).toEqual(['kept']);
+      expect(await new CursorSource(user).readProblem()).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('uses table lastUpdatedAt, then composerData lastUpdatedAt, then createdAt', async () => {
@@ -226,6 +387,40 @@ describe('CursorSource.discover', () => {
     expect(file(found.files, 'strs').mtimeMs).toBe(77);
     expect(file(found.files, 'none').mtimeMs).toBe(0);
     expect(file(found.files, 'bad-stamp').mtimeMs).toBe(0);
+  });
+
+  it('uses the newer of the header and composerData stamps', async () => {
+    const user = tempDir('cursor-mtime-max-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'newer-data', workspaceId: 'w', lastUpdatedAt: 100 }],
+      data: [{ composerId: 'newer-data', workspaceId: 'w', lastUpdatedAt: 900 }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(file(found.files, 'newer-data').mtimeMs).toBe(900);
+  });
+
+  it('names the history folder after the project path', async () => {
+    const user = tempDir('cursor-folder-name-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(file(found.files, 'kept').folderName).toBe('c--proj');
+  });
+
+  it('does not discover a composer id that contains a hash', async () => {
+    const user = tempDir('cursor-hash-id-');
+    writeCursorHome(user, {
+      headers: [
+        { composerId: 'kept', workspaceId: 'w' },
+        { composerId: 'bad#id', workspaceId: 'w' },
+      ],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual(['kept']);
   });
 
   it('searches the composerData key range and does not load other prefixes', async () => {

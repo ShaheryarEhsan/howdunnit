@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import type { DocKind, NewDoc } from '../../types';
 import { sessionTitleDoc } from '../doc-text';
-import { isInside, pathKey } from '../paths';
+import { encodeProjectPath, isInside, pathKey } from '../paths';
 import { redactPatterns } from '../redact';
 import { chunkText } from '../text';
 import { restrictStoredDoc, stripNoise } from './claude-code';
@@ -34,6 +34,8 @@ export class CursorSource implements HistorySource {
   readonly id = 'cursor';
   readonly userDir: string;
   private readonly listDir: ListDirs;
+  /** One successful global-index read, reused while the database stamp is unchanged. */
+  private indexCache?: { key: string; chats: Map<string, Chat> };
 
   constructor(cursorUserDir?: string, io?: { readdir?: ListDirs }) {
     const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
@@ -59,7 +61,7 @@ export class CursorSource implements HistorySource {
     if (!loaded.chats) return loaded.problem ? { files: [], unreadable: [dbPath] } : { files: [], unreadable: [] };
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
-    await this.addLegacy(loaded.chats, unreadable, cache);
+    await this.addLegacy(loaded.chats, unreadable, cache, roots);
     const files = await this.filesFor(loaded.chats, roots, unreadable, cache);
     // Session paths are `<state.vscdb>\<id>`. A workspace directory is not a parent of those paths, so sync's
     // isInside check only holds them when the database path itself is listed.
@@ -86,23 +88,38 @@ export class CursorSource implements HistorySource {
     if (!chatId(file.sessionId)) return emptySession(file, Object.create(null) as Record<string, number>);
     const dbPath = this.dbPath();
     // A database that disappeared after discovery must throw. An empty session would look like a chat with no
-    // folder, and sync would delete the documents it already stored.
-    const before = await fileStamp(dbPath);
-    const db = await openReadOnly(dbPath);
+    // folder, and sync would delete the documents it already stored. The message names the user folder only.
+    let before: FileStamp;
+    try {
+      before = await fileStamp(dbPath);
+    } catch (err) {
+      throw new Error(readFailure(this.userDir, err), { cause: err });
+    }
+    const readOnce = async (db: DatabaseSync): Promise<ParsedSession> => {
+      try {
+        return await this.readSession(db, file);
+      } finally {
+        db.close();
+      }
+    };
     let parsed: ParsedSession;
     try {
-      parsed = await this.readSession(db, file);
-    } finally {
-      db.close();
+      parsed = await readOnce(await openReadOnly(dbPath));
+    } catch (err) {
+      if (before.wal || !(await stampChanged(before, dbPath)))
+        throw new Error(readFailure(this.userDir, err), { cause: err });
+      try {
+        return await readOnce(openRetry(dbPath));
+      } catch (again) {
+        throw new Error(readFailure(this.userDir, again), { cause: again });
+      }
     }
     // Same re-check as discovery: an immutable read misses a wal that appears while it runs.
     if (before.wal || !(await stampChanged(before, dbPath))) return parsed;
-    let again: DatabaseSync | undefined;
     try {
-      again = new DatabaseSync(dbPath, { readOnly: true });
-      return await this.readSession(again, file);
-    } finally {
-      again?.close();
+      return await readOnce(openRetry(dbPath));
+    } catch (err) {
+      throw new Error(readFailure(this.userDir, err), { cause: err });
     }
   }
 
@@ -128,7 +145,7 @@ export class CursorSource implements HistorySource {
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
     let folder = await this.folderOf(chat, unreadable, cache);
-    if (!folder && !chat.table && !chat.data) {
+    if (!folder) {
       const legacy = new Map<string, Chat>();
       await this.addLegacy(legacy, unreadable, cache);
       folder = legacy.get(id)?.legacy?.folder;
@@ -171,25 +188,29 @@ export class CursorSource implements HistorySource {
       return { problem: readFailure(this.userDir, err) };
     }
     const before = await fileStamp(dbPath);
+    const cached = this.cachedIndex(before);
+    if (cached) return cached;
     let db: DatabaseSync;
     try {
       db = await openReadOnly(dbPath);
     } catch (err) {
       return { problem: readFailure(this.userDir, err) };
     }
-    let first: ReturnType<typeof scanIndex>;
+    let first: ReturnType<typeof scanIndex> | undefined;
+    let failed: unknown;
     try {
       first = scanIndex(db, this.userDir);
     } catch (err) {
-      return { problem: readFailure(this.userDir, err) };
+      failed = err;
     } finally {
       db.close();
     }
-    if (before.wal || !(await stampChanged(before, dbPath))) return first;
+    const changed = !before.wal && (await stampChanged(before, dbPath));
+    if (!changed) return failed ? { problem: readFailure(this.userDir, failed) } : this.remember(before, first!);
     let again: DatabaseSync | undefined;
     try {
-      again = new DatabaseSync(dbPath, { readOnly: true });
-      return scanIndex(again, this.userDir);
+      again = openRetry(dbPath);
+      return this.remember(before, scanIndex(again, this.userDir));
     } catch (err) {
       return { problem: readFailure(this.userDir, err) };
     } finally {
@@ -197,8 +218,41 @@ export class CursorSource implements HistorySource {
     }
   }
 
-  /** Workspace databases still list chats the global index missed. An id already found is left as it is. */
-  private async addLegacy(chats: Map<string, Chat>, unreadable: string[], cache: FolderCache): Promise<void> {
+  private cachedIndex(stamp: FileStamp): { chats: Map<string, Chat> } | undefined {
+    if (this.indexCache?.key !== this.stampKey(stamp)) return undefined;
+    return { chats: this.copyChats(this.indexCache.chats) };
+  }
+
+  private remember(stamp: FileStamp, result: { chats?: Map<string, Chat>; problem?: string }) {
+    if (!result.chats) return result;
+    this.indexCache = { key: this.stampKey(stamp), chats: this.copyChats(result.chats) };
+    return { chats: this.copyChats(result.chats) };
+  }
+
+  private stampKey(stamp: FileStamp): string {
+    return `${stamp.size}:${stamp.mtimeMs}:${stamp.wal}`;
+  }
+
+  private copyChats(chats: Map<string, Chat>): Map<string, Chat> {
+    const copy = new Map<string, Chat>();
+    for (const [id, chat] of chats) {
+      copy.set(id, {
+        ...chat,
+        table: chat.table ? { ...chat.table } : undefined,
+        data: chat.data ? { ...chat.data } : undefined,
+        legacy: chat.legacy ? { ...chat.legacy } : undefined,
+      });
+    }
+    return copy;
+  }
+
+  /** Workspace databases still list chats the global index missed. An id already found keeps its row. */
+  private async addLegacy(
+    chats: Map<string, Chat>,
+    unreadable: string[],
+    cache: FolderCache,
+    roots?: string[],
+  ): Promise<void> {
     const storage = join(this.userDir, 'workspaceStorage');
     let entries;
     try {
@@ -209,7 +263,7 @@ export class CursorSource implements HistorySource {
     }
     for (const entry of entries) {
       if (!entry.isDirectory() || !safeSegment(entry.name)) continue;
-      await this.addWorkspaceLegacy(entry.name, chats, unreadable, cache);
+      await this.addWorkspaceLegacy(entry.name, chats, unreadable, cache, roots);
     }
   }
 
@@ -218,8 +272,11 @@ export class CursorSource implements HistorySource {
     chats: Map<string, Chat>,
     unreadable: string[],
     cache: FolderCache,
+    roots?: string[],
   ): Promise<void> {
     const dir = this.workspaceDir(id);
+    const folder = await this.folderFor(id, unreadable, cache);
+    if (!folder || (roots && !roots.some((root) => isInside(folder, root)))) return;
     const dbPath = join(dir, 'state.vscdb');
     try {
       await stat(dbPath);
@@ -234,19 +291,20 @@ export class CursorSource implements HistorySource {
       const row = db.prepare(LEGACY_SQL).get();
       const parsed = row ? jsonOf(row.value) : undefined;
       if (!isBag(parsed) || !Array.isArray(parsed.allComposers)) return;
-      const folder = await this.folderFor(id, unreadable, cache);
-      if (!folder) return;
       for (const item of parsed.allComposers) {
-        if (!isBag(item) || !chatId(item.composerId) || chats.has(item.composerId)) continue;
-        chats.set(item.composerId, {
-          id: item.composerId,
-          legacy: {
-            folder,
-            createdAt: item.createdAt,
-            lastUpdatedAt: item.lastUpdatedAt,
-            headers: headerCount(item.fullConversationHeadersOnly),
-          },
-        });
+        if (!isBag(item) || !chatId(item.composerId)) continue;
+        const legacy = {
+          folder,
+          createdAt: item.createdAt,
+          lastUpdatedAt: item.lastUpdatedAt,
+          headers: headerCount(item.fullConversationHeadersOnly),
+        };
+        const existing = chats.get(item.composerId);
+        if (existing) {
+          if (!existing.legacy) existing.legacy = legacy;
+          continue;
+        }
+        chats.set(item.composerId, { id: item.composerId, legacy });
       }
     } catch {
       markUnreadable(unreadable, dir);
@@ -272,6 +330,7 @@ export class CursorSource implements HistorySource {
         path: join(dbPath, chat.id),
         sessionId: chat.id,
         inProjectDir: roots.some((root) => pathKey(root) === pathKey(folder)),
+        folderName: encodeProjectPath(folder),
         size: chat.data?.headers ?? chat.legacy?.headers ?? 0,
         mtimeMs: mtimeOf(chat),
       });
@@ -349,19 +408,26 @@ interface FolderCache {
   bad: Set<string>;
 }
 
+/** A JSON number comes back as REAL, so a 64-bit integer never reaches node:sqlite as an out-of-range int. Text stays text. */
+const jsonTime = (path: string): string =>
+  `CASE WHEN json_type(value, '${path}') IN ('integer', 'real') THEN CAST(json_extract(value, '${path}') AS REAL) ELSE json_extract(value, '${path}') END`;
+
+const columnTime = (column: string): string =>
+  `CASE WHEN typeof(${column}) IN ('integer', 'real') THEN CAST(${column} AS REAL) ELSE ${column} END AS ${column}`;
+
 // The character after ':' keeps the range to this prefix and nothing past it (`agentKv:`, `bubbleId:`, `checkpointId:`).
 // json_extract pulls the fields discovery needs; the rest of a multi-megabyte composerData value stays in the file.
 const DATA_ROWS = `SELECT key,
     json_extract(value, '$.workspaceIdentifier.id') AS workspaceId,
     json_extract(value, '$.workspaceIdentifier.uri.fsPath') AS fsPath,
-    json_extract(value, '$.createdAt') AS createdAt,
-    json_extract(value, '$.lastUpdatedAt') AS lastUpdatedAt,
+    ${jsonTime('$.createdAt')} AS createdAt,
+    ${jsonTime('$.lastUpdatedAt')} AS lastUpdatedAt,
     json_array_length(value, '$.fullConversationHeadersOnly') AS headers
   FROM cursorDiskKV
   WHERE key >= 'composerData:' AND key < 'composerData;' AND json_valid(value)`;
 const DATA_EXISTS =
   "SELECT 1 AS present FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;' LIMIT 1";
-const HEADER_ROWS = 'SELECT composerId, workspaceId, createdAt, lastUpdatedAt FROM composerHeaders';
+const HEADER_ROWS = `SELECT composerId, workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders`;
 const LEGACY_SQL = "SELECT value FROM ItemTable WHERE key = 'composer.composerData'";
 const TABLE_SQL = 'SELECT 1 AS present FROM sqlite_master WHERE type = ? AND name = ?';
 const DATA_PREFIX = 'composerData:';
@@ -377,7 +443,7 @@ function safeSegment(id: unknown): id is string {
 
 /** A composer id safe to put between `bubbleId:` and the next character of the key range. */
 function chatId(id: unknown): id is string {
-  return safeSegment(id) && !/[:;]/.test(id);
+  return safeSegment(id) && !/[:;#]/.test(id);
 }
 
 function markUnreadable(unreadable: string[], dir: string): void {
@@ -410,16 +476,19 @@ interface FileStamp {
 
 async function fileStamp(dbPath: string): Promise<FileStamp> {
   const info = await stat(dbPath);
-  return { size: info.size, mtimeMs: info.mtimeMs, wal: await walPresent(dbPath) };
+  return { size: info.size, mtimeMs: info.mtimeMs, wal: await hotJournal(dbPath) };
 }
 
-async function walPresent(dbPath: string): Promise<boolean> {
-  try {
-    await stat(`${dbPath}-wal`);
-    return true;
-  } catch (err) {
-    return !isGone(err);
+async function hotJournal(dbPath: string): Promise<boolean> {
+  for (const suffix of ['-wal', '-journal']) {
+    try {
+      await stat(`${dbPath}${suffix}`);
+      return true;
+    } catch (err) {
+      if (!isGone(err)) return true;
+    }
   }
+  return false;
 }
 
 /** True when a writer started during an immutable read: a new `-wal`, or the database file itself moved. */
@@ -511,53 +580,68 @@ function headerCount(value: unknown): number {
   return Array.isArray(value) ? value.length : 0;
 }
 
+/** Matches the index connection in `store/schema.ts`. A non-immutable open waits out a short lock. */
+const BUSY_MS = 2000;
+
 /**
- * Read-only. `immutable=1` when no `-wal` file is present, so opening a checkpointed WAL database does not create
- * `-wal`/`-shm` beside Cursor's file. A `-wal` file that is already there is opened with a normal read-only connection,
- * because immutable ignores it. Swap this choice in one place if the journal mode on disk turns out different.
+ * Read-only. `immutable=1` when no `-wal` or `-journal` file is present, so opening a checkpointed database does not
+ * create side files beside Cursor's file. A side file that is already there is opened with a normal read-only
+ * connection, because immutable ignores it.
  */
 async function openReadOnly(dbPath: string): Promise<DatabaseSync> {
-  if (await walPresent(dbPath)) return new DatabaseSync(dbPath, { readOnly: true });
+  if (await hotJournal(dbPath)) return openRetry(dbPath);
   const uri = pathToFileURL(dbPath);
   uri.searchParams.set('mode', 'ro');
   uri.searchParams.set('immutable', '1');
   return new DatabaseSync(uri.href, { readOnly: true });
 }
 
+function openRetry(dbPath: string): DatabaseSync {
+  return new DatabaseSync(dbPath, { readOnly: true, timeout: BUSY_MS });
+}
+
+/** The range `Date` accepts, in milliseconds. A wider finite number throws when formatted. */
+const DATE_RANGE_MS = 8_640_000_000_000_000;
+
 function epoch(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= DATE_RANGE_MS ? value : undefined;
 }
 
 /**
  * `file:///c%3A/...` to a Windows path. Skipped, not reported: a UNC `file://server/...`, `file://localhost/...`,
- * a bare drive (`file:///c%3A` with no slash), a `?query`, and any scheme other than `file://`. A malformed `%`
- * escape is skipped too.
+ * a bare drive (`file:///c%3A` with no slash), a `?query` or `#fragment` in the URI text, a non-empty authority
+ * (`file://c%3A/...`), and any scheme other than `file://`. A `%23` in the path is a hash in the folder name.
+ * A malformed `%` escape is skipped too.
  */
 function folderFromUri(uri: string): string | undefined {
   if (!uri.toLowerCase().startsWith('file://')) return undefined;
+  // Before decoding, so a query or fragment is not part of the path and `%23` can still be a folder name.
+  if (uri.includes('?') || uri.includes('#')) return undefined;
+  const rest = uri.slice('file://'.length);
+  if (!rest.startsWith('/')) return undefined;
   let decoded: string;
   try {
-    decoded = decodeURIComponent(uri);
+    decoded = decodeURIComponent(rest.replace(/^\/+/, ''));
   } catch {
     return undefined;
   }
-  return windowsPath(decoded.slice('file://'.length).replace(/^\/+/, ''));
+  return windowsPath(decoded);
 }
 
 function windowsPath(p: string): string | undefined {
   const s = p.replace(/\//g, '\\');
-  return /^[A-Za-z]:\\/.test(s) || /^[A-Za-z]:$/.test(s) ? s : undefined;
+  return /^[A-Za-z]:\\/.test(s) ? s : undefined;
 }
 
-/** Table `lastUpdatedAt`, then composerData's, then either `createdAt`. A legacy-only chat uses its own stamps. */
+/** The newest finite `lastUpdatedAt`, or else the newest finite `createdAt`. A legacy-only chat uses its own stamps. */
 function mtimeOf(chat: Chat): number {
+  const latest = (values: unknown[]): number | undefined => {
+    const nums = values.map(epoch).filter((n): n is number => n !== undefined);
+    return nums.length ? Math.max(...nums) : undefined;
+  };
   return (
-    epoch(chat.table?.lastUpdatedAt) ??
-    chat.data?.lastUpdatedAt ??
-    epoch(chat.legacy?.lastUpdatedAt) ??
-    epoch(chat.table?.createdAt) ??
-    chat.data?.createdAt ??
-    epoch(chat.legacy?.createdAt) ??
+    latest([chat.table?.lastUpdatedAt, chat.data?.lastUpdatedAt, chat.legacy?.lastUpdatedAt]) ??
+    latest([chat.table?.createdAt, chat.data?.createdAt, chat.legacy?.createdAt]) ??
     0
   );
 }
@@ -567,15 +651,15 @@ const COMPOSER_SQL = `SELECT json_valid(value) AS ok,
   CASE WHEN json_valid(value) THEN json_type(value, '$.name') END AS nameType,
   CASE WHEN json_valid(value) THEN json_extract(value, '$.name') END AS name,
   CASE WHEN json_valid(value) THEN json_type(value, '$.createdAt') END AS createdType,
-  CASE WHEN json_valid(value) THEN json_extract(value, '$.createdAt') END AS createdAt,
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.createdAt')} END AS createdAt,
   CASE WHEN json_valid(value) THEN json_type(value, '$.fullConversationHeadersOnly') END AS headersType,
   CASE WHEN json_valid(value) THEN json_extract(value, '$.fullConversationHeadersOnly') END AS headers
   FROM cursorDiskKV WHERE key = ?`;
 const COMPOSER_FIELDS = `SELECT json_valid(value) AS ok,
   CASE WHEN json_valid(value) THEN json_extract(value, '$.workspaceIdentifier.id') END AS workspaceId,
   CASE WHEN json_valid(value) THEN json_extract(value, '$.workspaceIdentifier.uri.fsPath') END AS fsPath,
-  CASE WHEN json_valid(value) THEN json_extract(value, '$.createdAt') END AS createdAt,
-  CASE WHEN json_valid(value) THEN json_extract(value, '$.lastUpdatedAt') END AS lastUpdatedAt
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.createdAt')} END AS createdAt,
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.lastUpdatedAt')} END AS lastUpdatedAt
   FROM cursorDiskKV WHERE key = ?`;
 const BUBBLE_SQL = `SELECT key,
   json_valid(value) AS ok,
@@ -583,9 +667,9 @@ const BUBBLE_SQL = `SELECT key,
   CASE WHEN json_valid(value) THEN json_type(value, '$.text') END AS textType,
   CASE WHEN json_valid(value) THEN json_extract(value, '$.text') END AS text,
   CASE WHEN json_valid(value) THEN json_type(value, '$.createdAt') END AS createdType,
-  CASE WHEN json_valid(value) THEN json_extract(value, '$.createdAt') END AS createdAt
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.createdAt')} END AS createdAt
   FROM cursorDiskKV WHERE key >= ? AND key < ?`;
-const ONE_HEADER = 'SELECT workspaceId, createdAt, lastUpdatedAt FROM composerHeaders WHERE composerId = ?';
+const ONE_HEADER = `SELECT workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders WHERE composerId = ?`;
 
 interface ComposerRow {
   name?: string;
@@ -642,12 +726,8 @@ function readComposer(db: DatabaseSync, id: string): ComposerRow {
     if (row.name) name = row.name;
   } else if (wrongType(row.nameType, 'text')) malformed = true;
   let createdAt: number | undefined;
-  if (
-    (row.createdType === 'integer' || row.createdType === 'real') &&
-    typeof row.createdAt === 'number' &&
-    Number.isFinite(row.createdAt)
-  ) {
-    createdAt = row.createdAt;
+  if ((row.createdType === 'integer' || row.createdType === 'real') && typeof row.createdAt === 'number') {
+    createdAt = epoch(row.createdAt);
   } else if (wrongType(row.createdType, 'integer', 'real')) malformed = true;
   const headers = headerList(row.headersType, row.headers);
   if (headers.malformed) malformed = true;
@@ -735,7 +815,7 @@ function bubbleFromColumns(row: object): BubbleRow {
 
 /** ISO-8601 via `Date.parse`, or a finite number of epoch milliseconds. Anything else is missing. */
 function bubbleTime(value: string | number | undefined): number | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value === 'number') return epoch(value);
   if (typeof value !== 'string') return undefined;
   const parsed = Date.parse(value);
   return Number.isNaN(parsed) ? undefined : parsed;
