@@ -218,6 +218,44 @@ describe('CursorSource.discover', () => {
     expect(found.unreadable).toEqual([]);
   });
 
+  it('does not let an unrelated corrupt workspace database hold the history', async () => {
+    const user = tempDir('cursor-unrelated-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const other = join(user, 'workspaceStorage', 'other');
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, 'workspace.json'), JSON.stringify({ folder: 'file:///c%3A/other' }));
+    writeFileSync(join(other, 'state.vscdb'), 'not a database');
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual(['kept']);
+    expect(found.unreadable).toEqual([]);
+  });
+
+  it('reads the global index once for a problem check and a discovery', async () => {
+    const user = tempDir('cursor-once-index-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    let scans = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (String(sql).includes('json_extract') && String(sql).includes("key >= 'composerData:'")) scans += 1;
+      return orig.call(this, sql);
+    });
+    try {
+      const src = new CursorSource(user);
+      expect(await src.readProblem()).toBeUndefined();
+      const found = await src.discover([PROJ]);
+      expect(ids(found.files)).toEqual(['kept']);
+      expect(scans).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('does not treat a bare drive as a project folder', async () => {
     const user = tempDir('cursor-bare-drive-');
     writeCursorHome(user, {
