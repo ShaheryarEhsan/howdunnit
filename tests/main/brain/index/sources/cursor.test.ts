@@ -241,7 +241,10 @@ describe('CursorSource.discover', () => {
     });
     let scans = 0;
     const orig = DatabaseSync.prototype.prepare;
-    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
       if (String(sql).includes('json_extract') && String(sql).includes("key >= 'composerData:'")) scans += 1;
       return orig.call(this, sql);
     });
@@ -384,6 +387,40 @@ describe('CursorSource.discover', () => {
     expect(file(found.files, 'strs').mtimeMs).toBe(77);
     expect(file(found.files, 'none').mtimeMs).toBe(0);
     expect(file(found.files, 'bad-stamp').mtimeMs).toBe(0);
+  });
+
+  it('uses the newer of the header and composerData stamps', async () => {
+    const user = tempDir('cursor-mtime-max-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'newer-data', workspaceId: 'w', lastUpdatedAt: 100 }],
+      data: [{ composerId: 'newer-data', workspaceId: 'w', lastUpdatedAt: 900 }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(file(found.files, 'newer-data').mtimeMs).toBe(900);
+  });
+
+  it('names the history folder after the project path', async () => {
+    const user = tempDir('cursor-folder-name-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(file(found.files, 'kept').folderName).toBe('c--proj');
+  });
+
+  it('does not discover a composer id that contains a hash', async () => {
+    const user = tempDir('cursor-hash-id-');
+    writeCursorHome(user, {
+      headers: [
+        { composerId: 'kept', workspaceId: 'w' },
+        { composerId: 'bad#id', workspaceId: 'w' },
+      ],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual(['kept']);
   });
 
   it('searches the composerData key range and does not load other prefixes', async () => {

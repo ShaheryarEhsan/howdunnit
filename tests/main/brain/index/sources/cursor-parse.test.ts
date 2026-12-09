@@ -789,7 +789,15 @@ describe('CursorSource.parse', () => {
     const userDir = tempDir('cur-nonobj-');
     const home = writeCursorHome(userDir, {
       headers: [{ composerId: ID, workspaceId: 'w' }],
-      data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+      data: [
+        composer(ID, {
+          fullConversationHeadersOnly: [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'arr', type: 1 },
+            { bubbleId: 'num', type: 1 },
+          ],
+        }),
+      ],
       extraKv: [
         bubble(ID, 'u1', { text: 'kept', createdAt: T1 }),
         { key: `bubbleId:${ID}:arr`, value: '[]' },
@@ -799,7 +807,7 @@ describe('CursorSource.parse', () => {
     });
     const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
     expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: kept']);
-    expect(parsed.malformedLines).toBe(0);
+    expect(parsed.malformedLines).toBe(2);
   });
 
   it('counts a bad bubble a header points to and ignores an orphan bad row', async () => {

@@ -254,7 +254,7 @@ describe('Cursor chats through syncProject', () => {
     });
   });
 
-  it('stores a chat of another folder as outside-folder with no documents', async () => {
+  it('ignores a chat of another folder without parsing or storing it', async () => {
     const project = cursorProject('cursor-sync-outside-');
     const built = home(project.userDir, 'file:///c%3A/other');
     const src = open(project);
@@ -264,8 +264,7 @@ describe('Cursor chats through syncProject', () => {
     const path = join(built.dbPath, 'chat-1');
     peek(project.indexPath, (store) => {
       expect(store.docs.docsOf(path)).toHaveLength(0);
-      const row = store.files.get(path);
-      expect(row === undefined || JSON.parse(row.info).reason === 'outside-folder').toBe(true);
+      expect(store.files.get(path)).toBeUndefined();
     });
   });
 });
