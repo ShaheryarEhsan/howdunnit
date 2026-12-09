@@ -543,23 +543,28 @@ function epoch(value: unknown): number | undefined {
 
 /**
  * `file:///c%3A/...` to a Windows path. Skipped, not reported: a UNC `file://server/...`, `file://localhost/...`,
- * a bare drive (`file:///c%3A` with no slash), a `?query`, and any scheme other than `file://`. A malformed `%`
- * escape is skipped too.
+ * a bare drive (`file:///c%3A` with no slash), a `?query` or `#fragment` in the URI text, a non-empty authority
+ * (`file://c%3A/...`), and any scheme other than `file://`. A `%23` in the path is a hash in the folder name.
+ * A malformed `%` escape is skipped too.
  */
 function folderFromUri(uri: string): string | undefined {
   if (!uri.toLowerCase().startsWith('file://')) return undefined;
+  // Before decoding, so a query or fragment is not part of the path and `%23` can still be a folder name.
+  if (uri.includes('?') || uri.includes('#')) return undefined;
+  const rest = uri.slice('file://'.length);
+  if (!rest.startsWith('/')) return undefined;
   let decoded: string;
   try {
-    decoded = decodeURIComponent(uri);
+    decoded = decodeURIComponent(rest.replace(/^\/+/, ''));
   } catch {
     return undefined;
   }
-  return windowsPath(decoded.slice('file://'.length).replace(/^\/+/, ''));
+  return windowsPath(decoded);
 }
 
 function windowsPath(p: string): string | undefined {
   const s = p.replace(/\//g, '\\');
-  return /^[A-Za-z]:\\/.test(s) || /^[A-Za-z]:$/.test(s) ? s : undefined;
+  return /^[A-Za-z]:\\/.test(s) ? s : undefined;
 }
 
 /** Table `lastUpdatedAt`, then composerData's, then either `createdAt`. A legacy-only chat uses its own stamps. */
