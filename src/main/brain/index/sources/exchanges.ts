@@ -106,12 +106,28 @@ const INJECTED_RES: Array<{ name: string; re: RegExp }> = [
 ];
 const CONTINUATION = /^This session is being continued from a previous conversation/;
 
+/** Removes named blocks wherever they sit. An empty list leaves the text, so Claude's prompt rules stay as they are. */
+export function stripNamedBlocks(raw: string, names: readonly string[]): { text: string; removed: string[] } {
+  const removed: string[] = [];
+  let s = raw;
+  for (const name of names) {
+    const next = s.replace(blockRe(name, false), '');
+    if (next !== s) removed.push(name);
+    s = next;
+  }
+  return { text: s.trim(), removed };
+}
+
 /**
  * The text of a typed prompt without what the harness injected. `removed` names the kinds of block taken out (a
  * continuation notice counts as one), `interrupted` is true for Claude Code's interruption marker. A slash command
  * keeps its name and the arguments typed; the text it expands into arrives in its own record and is not kept.
+ * `extras` names further blocks for one caller; Claude Code passes none.
  */
-export function cleanPrompt(raw: string): { text: string; interrupted: boolean; removed: string[] } {
+export function cleanPrompt(
+  raw: string,
+  extras: readonly string[] = [],
+): { text: string; interrupted: boolean; removed: string[] } {
   const removed: string[] = [];
   let s = raw;
   for (const { name, re } of INJECTED_RES) {
@@ -119,6 +135,9 @@ export function cleanPrompt(raw: string): { text: string; interrupted: boolean; 
     if (next !== s) removed.push(name);
     s = next;
   }
+  const extra = stripNamedBlocks(s, extras);
+  removed.push(...extra.removed);
+  s = extra.text;
   s = s.trim();
   if (s.startsWith('[Request interrupted by user')) return { text: '', interrupted: true, removed };
   if (CONTINUATION.test(s)) return { text: '', interrupted: false, removed: [...removed, 'continuation'] };
@@ -232,6 +251,7 @@ export function feedPrompt(
   locator: string,
   ts: number,
   typedByPerson = true,
+  extras: readonly string[] = [],
 ): void {
   if (!builder) return;
   if (!typedByPerson) {
@@ -246,7 +266,7 @@ export function feedPrompt(
   let before = false; // the marker came before any typed text: it ended the previous exchange
   let after = false;
   for (const raw of raws) {
-    const c = cleanPrompt(raw);
+    const c = cleanPrompt(raw, extras);
     removed = [...removed, ...c.removed];
     if (!c.interrupted && c.text) texts.push(c.text);
     else if (c.interrupted) {

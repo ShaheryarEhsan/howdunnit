@@ -9,8 +9,11 @@ import { isInside, pathKey } from '../paths';
 import { redactPatterns } from '../redact';
 import { chunkText } from '../text';
 import { restrictStoredDoc, stripNoise } from './claude-code';
-import { ExchangeBuilder, feedPrompt, noDrops } from './exchanges';
+import { ExchangeBuilder, feedPrompt, noDrops, stripNamedBlocks } from './exchanges';
 import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from './types';
+
+/** Blocks Cursor puts in a user bubble. Claude Code never passes these, so its prompts stay unchanged. */
+const CURSOR_INJECTED = ['timestamp', 'system_notification'];
 
 /** Lists workspace folders. A test can make this fail; discovery otherwise uses the real directory listing. */
 type ListDirs = (
@@ -81,20 +84,10 @@ export class CursorSource implements HistorySource {
     // A colon or semicolon in an untrusted id would make the key range include another chat.
     if (!chatId(file.sessionId)) return emptySession(file, Object.create(null) as Record<string, number>);
     const dbPath = this.dbPath();
-    let before: FileStamp;
-    try {
-      before = await fileStamp(dbPath);
-    } catch (err) {
-      if (isGone(err)) return emptySession(file, Object.create(null) as Record<string, number>);
-      throw err;
-    }
-    let db: DatabaseSync;
-    try {
-      db = await openReadOnly(dbPath);
-    } catch (err) {
-      if (isGone(err)) return emptySession(file, Object.create(null) as Record<string, number>);
-      throw err;
-    }
+    // A database that disappeared after discovery must throw. An empty session would look like a chat with no
+    // folder, and sync would delete the documents it already stored.
+    const before = await fileStamp(dbPath);
+    const db = await openReadOnly(dbPath);
     let parsed: ParsedSession;
     try {
       parsed = await this.readSession(db, file);
@@ -121,7 +114,6 @@ export class CursorSource implements HistorySource {
     const composer = readComposer(db, file.sessionId);
     if (composer.malformed) parsed.malformedLines++;
     const bubbles = readBubbles(db, file.sessionId);
-    parsed.malformedLines += bubbles.malformed;
     readChat(parsed, file, composer, bubbles);
     return parsed;
   }
@@ -618,8 +610,8 @@ interface BubbleRow {
 
 interface BubbleRows {
   byId: Map<string, BubbleRow>;
+  /** Bubble ids a header may point to whose row was not a usable object. Orphans are not counted. */
   bad: Set<string>;
-  malformed: number;
 }
 
 function emptySession(file: SessionFile, unknownTypes: Record<string, number>): ParsedSession {
@@ -713,19 +705,17 @@ function readBubbles(db: DatabaseSync, id: string): BubbleRows {
   const prefix = `bubbleId:${id}:`;
   const byId = new Map<string, BubbleRow>();
   const bad = new Set<string>();
-  let malformed = 0;
   for (const row of db.prepare(BUBBLE_SQL).iterate(prefix, `bubbleId:${id};`)) {
     if (typeof row.key !== 'string' || !row.key.startsWith(prefix)) continue;
     const bubbleId = row.key.slice(prefix.length);
     const bubble = row.ok === 1 && row.valueType === 'object' ? bubbleFromColumns(row) : null;
     if (!bubbleId || !bubble) {
-      malformed++;
       if (bubbleId) bad.add(bubbleId);
       continue;
     }
     byId.set(bubbleId, bubble);
   }
-  return { byId, bad, malformed };
+  return { byId, bad };
 }
 
 function bubbleFromColumns(row: object): BubbleRow {
@@ -772,7 +762,10 @@ function readChat(parsed: ParsedSession, file: SessionFile, composer: ComposerRo
       parsed.malformedLines++;
       continue;
     }
-    if (bubbles.bad.has(header.id)) continue;
+    if (bubbles.bad.has(header.id)) {
+      parsed.malformedLines++;
+      continue;
+    }
     const bubble = bubbles.byId.get(header.id);
     if (!bubble) {
       parsed.malformedLines++;
@@ -787,9 +780,9 @@ function readChat(parsed: ParsedSession, file: SessionFile, composer: ComposerRo
     const ts = stamp ?? lastTs ?? file.mtimeMs;
     const loc = `${prefix}#${header.id}`;
     if (header.type === 1 && typeof bubble.text === 'string') {
-      const shown = stripNoise(bubble.text);
+      const shown = stripNoise(stripNamedBlocks(bubble.text, CURSOR_INJECTED).text);
       if (shown) push('message', `User: ${shown}`, ts, loc);
-      feedPrompt(builder, [bubble.text], loc, ts);
+      feedPrompt(builder, [bubble.text], loc, ts, true, CURSOR_INJECTED);
     } else if (header.type === 2 && bubble.text) {
       push('message', `Assistant: ${bubble.text}`, ts, loc);
       builder?.assistantText(bubble.text, loc, ts);
