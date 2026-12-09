@@ -88,7 +88,8 @@ describe('ClaudeCodeSource.parse', () => {
   });
 
   it('keeps a timestamp tag and a system notification in a Claude prompt', async () => {
-    const raw = '<timestamp>noon</timestamp>\n<system_notification>ping</system_notification>\nKeep the tags.';
+    const raw =
+      '<timestamp>noon</timestamp>\n<system_notification>ping</system_notification>\n<user_query>keep this</user_query>\nKeep the tags.';
     const parsed = await parse(
       file([
         rec({ type: 'user', message: { content: raw } }),
@@ -101,6 +102,8 @@ describe('ClaudeCodeSource.parse', () => {
     expect(docs).toContain('<system_notification>ping</system_notification>');
     expect(prompt).toContain('<timestamp>noon</timestamp>');
     expect(prompt).toContain('<system_notification>ping</system_notification>');
+    expect(docs).toContain('<user_query>keep this</user_query>');
+    expect(prompt).toContain('<user_query>keep this</user_query>');
     expect(prompt).toContain('Keep the tags.');
   });
 

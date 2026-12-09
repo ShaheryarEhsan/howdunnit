@@ -9,11 +9,13 @@ import { isInside, pathKey } from '../paths';
 import { redactPatterns } from '../redact';
 import { chunkText } from '../text';
 import { restrictStoredDoc, stripNoise } from './claude-code';
-import { ExchangeBuilder, feedPrompt, noDrops, stripNamedBlocks } from './exchanges';
+import { ExchangeBuilder, feedPrompt, noDrops, stripNamedBlocks, unwrapNamedBlocks } from './exchanges';
 import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from './types';
 
 /** Blocks Cursor puts in a user bubble. Claude Code never passes these, so its prompts stay unchanged. */
 const CURSOR_INJECTED = ['timestamp', 'system_notification'];
+/** A tag Cursor wraps the real prompt in. The tags go; the text inside is the prompt. */
+const CURSOR_UNWRAP = ['user_query'];
 
 /** Lists workspace folders. A test can make this fail; discovery otherwise uses the real directory listing. */
 type ListDirs = (
@@ -776,9 +778,10 @@ function readChat(parsed: ParsedSession, file: SessionFile, composer: ComposerRo
     const ts = stamp ?? lastTs ?? file.mtimeMs;
     const loc = `${prefix}#${header.id}`;
     if (header.type === 1 && typeof bubble.text === 'string') {
-      const shown = stripNoise(stripNamedBlocks(bubble.text, CURSOR_INJECTED).text);
+      const text = unwrapNamedBlocks(bubble.text, CURSOR_UNWRAP);
+      const shown = stripNoise(stripNamedBlocks(text, CURSOR_INJECTED).text);
       if (shown) push('message', `User: ${shown}`, ts, loc);
-      feedPrompt(builder, [bubble.text], loc, ts, true, CURSOR_INJECTED);
+      feedPrompt(builder, [text], loc, ts, true, CURSOR_INJECTED);
     } else if (header.type === 2 && bubble.text) {
       push('message', `Assistant: ${bubble.text}`, ts, loc);
       builder?.assistantText(bubble.text, loc, ts);

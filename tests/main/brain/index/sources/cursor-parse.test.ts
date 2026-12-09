@@ -789,6 +789,103 @@ describe('CursorSource.parse', () => {
     expect(parsed.docs.map((doc) => doc.text)).toContain(`User: ${text}`);
   });
 
+  it('keeps a tag pair named inside a sentence', async () => {
+    const text =
+      'Explain what <timestamp>2026-01-01</timestamp> means in our log format, and what <system_notification>ping</system_notification> is.';
+    const parsed = await cursorPrompt(text);
+    expect(parsed.exchanges[0]?.userText).toBe(text);
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain(text);
+  });
+
+  it('keeps a fenced paste that contains the tag', async () => {
+    const text = [
+      'See the sample:',
+      '```',
+      '<log><timestamp>2026-01-01</timestamp></log>',
+      '```',
+      'Why do we use SKIP LOCKED for the queue?',
+    ].join('\n');
+    const parsed = await cursorPrompt(text);
+    const stored = [parsed.exchanges[0]?.userText, ...parsed.docs.map((doc) => doc.text)].join('\n');
+    expect(stored).toContain('<log><timestamp>2026-01-01</timestamp></log>');
+    expect(stored).toContain('Why do we use SKIP LOCKED for the queue?');
+  });
+
+  it('removes two separate wrappers without touching the text between them', async () => {
+    const text = [
+      '<timestamp>Saturday, Mar 1, 2026, 12:00 PM (UTC)</timestamp>',
+      'Why do we use SKIP LOCKED for the queue?',
+      '<system_notification>The user switched files.</system_notification>',
+      '<timestamp>Monday, Mar 2, 2026, 9:00 AM (UTC)</timestamp>',
+      'The timeout is five seconds.',
+    ].join('\n');
+    const parsed = await cursorPrompt(text);
+    const stored = [parsed.exchanges[0]?.userText, ...parsed.docs.map((doc) => doc.text)].join('\n');
+    expect(stored).toContain('Why do we use SKIP LOCKED for the queue?');
+    expect(stored).toContain('The timeout is five seconds.');
+    expect(stored).not.toContain('<timestamp>');
+    expect(stored).not.toContain('<system_notification>');
+  });
+
+  it('leaves a stray closing tag when wrappers are nested', async () => {
+    // Nesting is not parsed: a line-start wrapper ends at the first closing tag, and a later closer stays.
+    const text = '<timestamp><timestamp>inner</timestamp>REAL</timestamp> after the wrapper';
+    const parsed = await cursorPrompt(text);
+    const stored = [parsed.exchanges[0]?.userText, ...parsed.docs.map((doc) => doc.text)].join('\n');
+    expect(stored).toContain('REAL</timestamp> after the wrapper');
+    expect(stored).not.toContain('inner');
+  });
+
+  it('keeps a look-alike tag and an upper-case tag', async () => {
+    const text = [
+      '<timestamped>2026-01-01</timestamped>',
+      '<TIMESTAMP>noon</TIMESTAMP>',
+      'The field stays in the log.',
+    ].join('\n');
+    const parsed = await cursorPrompt(text);
+    expect(parsed.exchanges[0]?.userText).toBe(text);
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain('<timestamped>2026-01-01</timestamped>');
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain('<TIMESTAMP>noon</TIMESTAMP>');
+  });
+
+  it('keeps a tag that is not a Cursor wrapper', async () => {
+    const text = ['<file>queue.ts</file>', 'Open it before the call.'].join('\n');
+    const parsed = await cursorPrompt(text);
+    expect(parsed.exchanges[0]?.userText).toBe(text);
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain('<file>queue.ts</file>');
+  });
+
+  it('stores a user_query wrapper as its inner text', async () => {
+    const parsed = await cursorPrompt('<user_query>\nWhy do we use SKIP LOCKED for the queue?\n</user_query>');
+    const stored = [parsed.exchanges[0]?.userText, ...parsed.docs.map((doc) => doc.text)].join('\n');
+    expect(parsed.exchanges[0]?.userText).toBe('Why do we use SKIP LOCKED for the queue?');
+    expect(stored).toContain('User: Why do we use SKIP LOCKED for the queue?');
+    expect(stored).not.toContain('<user_query>');
+    expect(stored).not.toContain('</user_query>');
+  });
+
+  it('keeps a user_query tag named inside a sentence', async () => {
+    const text = 'Explain what <user_query> means in the log format.';
+    const parsed = await cursorPrompt(text);
+    expect(parsed.exchanges[0]?.userText).toBe(text);
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).toContain(text);
+  });
+
+  it('removes a leading timestamp wrapper and keeps the user_query text', async () => {
+    const text = [
+      '<timestamp>Saturday, Mar 1, 2026, 12:00 PM (UTC)</timestamp>',
+      '<user_query>',
+      'Why do we use SKIP LOCKED for the queue?',
+      '</user_query>',
+    ].join('\n');
+    const parsed = await cursorPrompt(text);
+    const stored = [parsed.exchanges[0]?.userText, ...parsed.docs.map((doc) => doc.text)].join('\n');
+    expect(parsed.exchanges[0]?.userText).toBe('Why do we use SKIP LOCKED for the queue?');
+    expect(stored).toContain('User: Why do we use SKIP LOCKED for the queue?');
+    expect(stored).not.toContain('<timestamp>');
+    expect(stored).not.toContain('<user_query>');
+  });
+
   it('does not discover a colon id that is only in composerData', async () => {
     const userDir = tempDir('cur-colon-data-');
     writeCursorHome(userDir, {
@@ -1027,6 +1124,24 @@ describe('CursorSource.parse', () => {
     expect(kept?.text).not.toContain('secret body');
   });
 });
+
+async function cursorPrompt(text: string): Promise<ParsedSession> {
+  const userDir = tempDir('cur-wrap-');
+  const home = writeCursorHome(userDir, {
+    headers: [{ composerId: ID, workspaceId: 'w' }],
+    data: [
+      composer(ID, {
+        fullConversationHeadersOnly: [
+          { bubbleId: 'u1', type: 1 },
+          { bubbleId: 'a1', type: 2 },
+        ],
+      }),
+    ],
+    extraKv: [bubble(ID, 'u1', { text, createdAt: T1 }), bubble(ID, 'a1', { text: 'Noted.', createdAt: T2 })],
+    workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+  });
+  return new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+}
 
 function session(dbPath: string, id: string, mtimeMs = 0): SessionFile {
   return { path: join(dbPath, id), sessionId: id, size: 0, mtimeMs, inProjectDir: true };
