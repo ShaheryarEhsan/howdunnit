@@ -7,7 +7,7 @@ import { Store } from '../../../../../src/main/brain/index/store';
 import { ClaudeCodeSource } from '../../../../../src/main/brain/index/sources/claude-code';
 import { CursorSource } from '../../../../../src/main/brain/index/sources/cursor';
 import type { ParsedSession, SessionFile } from '../../../../../src/main/brain/index/sources/types';
-import { writeCursorHome, type CursorData } from '../../../../helpers/cursor-db';
+import { CursorSyncSource, cursorProject, writeCursorHome, type CursorData } from '../../../../helpers/cursor-db';
 import { fakeGit } from '../../../../helpers/fake-git';
 import { tempDir } from '../../../../helpers/temp';
 
@@ -354,18 +354,35 @@ describe('CursorSource.parse', () => {
     const parsedText = parsed.docs.map((doc) => doc.text).join('\n');
     expect(parsedText).not.toContain(secret);
     expect(parsedText).toContain('[REDACTED:api-key]');
-    // syncIndex resolves the project with the host's path rules. Cursor folders are drive paths, so the
-    // stored-document check runs when this host's temp folder is one (Windows, where the app runs).
-    if (!drive) {
-      expect(process.platform).not.toBe('win32');
-      return;
-    }
-    const db = join(tempDir('cursor-redact-db-'), 'index.db');
-    await syncProject({ git: fakeGit(), projectDir: project, dbPath: db, sources: [new CursorSource(userDir)] });
-    const store = new Store(db);
+    const located = cursorProject('cursor-redact-sync-');
+    const synced = writeCursorHome(located.userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w', lastUpdatedAt: 3 }],
+      data: [
+        composer(ID, {
+          createdAt: 3,
+          workspaceIdentifier: { id: 'w' },
+          fullConversationHeadersOnly: [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'a1', type: 2 },
+          ],
+        }),
+      ],
+      extraKv: [
+        bubble(ID, 'u1', { text: `token ${secret}`, createdAt: T1 }),
+        bubble(ID, 'a1', { text: 'ok', createdAt: T2 }),
+      ],
+      workspaces: [{ id: 'w', json: { folder: located.folderUri } }],
+    });
+    await syncProject({
+      git: fakeGit(),
+      projectDir: located.project,
+      dbPath: located.indexPath,
+      sources: [new CursorSyncSource(located)],
+    });
+    const store = new Store(located.indexPath);
     try {
       const stored = store.docs
-        .docsOf(file.path)
+        .docsOf(join(synced.dbPath, ID))
         .map((doc) => doc.text)
         .join('\n');
       expect(stored).not.toContain(secret);

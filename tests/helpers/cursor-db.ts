@@ -1,6 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { isInside } from '../../src/main/brain/index/paths';
+import { CursorSource } from '../../src/main/brain/index/sources/cursor';
+import type { HistorySource, ParsedSession, SessionFile } from '../../src/main/brain/index/sources/types';
 import { tempDir } from './temp';
 
 /** A row of the global `composerHeaders` table (Cursor 3.33). `value` is stored and must not be selected. */
@@ -64,6 +67,38 @@ export function cursorProject(prefix: string): {
     folderUri,
     samePath,
   };
+}
+
+/**
+ * The real Cursor source, aimed at `cursorProject()`. On a host whose temp folder is not a drive path, discovery
+ * uses the drive-letter folder the fixture records, and a folder inside that root is reported as the temp project.
+ * An empty working-folder list is left empty.
+ */
+export class CursorSyncSource implements HistorySource {
+  readonly id = 'cursor';
+  readonly real: CursorSource;
+  parses = 0;
+  beforeParse?: () => void;
+  constructor(private readonly located: ReturnType<typeof cursorProject>) {
+    this.real = new CursorSource(located.userDir);
+  }
+  discover = (roots: string[]) => this.real.discover(this.located.samePath ? roots : [this.located.cursorFolder]);
+  parse = async (file: SessionFile, roots: string[], opts?: { sharedNames?: string[] }): Promise<ParsedSession> => {
+    this.parses += 1;
+    this.beforeParse?.();
+    const parsed = await this.real.parse(file, this.located.samePath ? roots : [this.located.cursorFolder], opts);
+    if (this.located.samePath || parsed.cwds.length === 0) return parsed;
+    return {
+      ...parsed,
+      cwds: parsed.cwds.map((cwd) => (isInside(cwd, this.located.cursorFolder) ? this.located.project : cwd)),
+    };
+  };
+  memoryDirs = async () => [];
+  readProblem = () => this.real.readProblem();
+  owns = (path: string) => this.real.owns(path);
+  restrictStored = (
+    ...args: Parameters<HistorySource['restrictStored']>
+  ): ReturnType<HistorySource['restrictStored']> => this.real.restrictStored(...args);
 }
 
 /**
