@@ -263,7 +263,10 @@ test.describe('cursor history', () => {
       await expect(coverage).toContainText(`${fx.sessions} sessions`);
       await expect(coverage).toContainText('1 memory note');
       const body = await main.locator('body').innerText();
-      expect(body).not.toContain(base);
+      // The card shows the project folder. The history line must not name the database or the Cursor user folder.
+      expect(body).not.toContain('state.vscdb');
+      expect(body).not.toContain('globalStorage');
+      expect(body).not.toContain(cursor);
     } finally {
       await app.close();
       removeTempDir(base);
