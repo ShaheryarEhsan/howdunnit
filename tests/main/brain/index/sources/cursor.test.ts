@@ -444,14 +444,36 @@ describe('CursorSource.discover', () => {
       mtimeMs: statSync(path).mtimeMs,
     });
     const before = { db: stamp(home.dbPath), wal: stamp(`${home.dbPath}-wal`) };
-    const src = new CursorSource(user);
-    const found = await src.discover([PROJ]);
-    const chat = found.files.find((f) => f.sessionId === 'wal-chat');
-    expect(chat).toBeDefined();
-    await src.parse(chat!, [PROJ]);
-    const after = { db: stamp(home.dbPath), wal: stamp(`${home.dbPath}-wal`) };
-    writer.close();
-    expect(after).toEqual(before);
+    const seen = new WeakSet<object>();
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!seen.has(this)) {
+        seen.add(this);
+        let writeError: unknown;
+        try {
+          this.exec('CREATE TABLE write_probe (id)');
+        } catch (err) {
+          writeError = err;
+        }
+        expect((writeError as { errcode?: number } | undefined)?.errcode).toBe(8);
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const src = new CursorSource(user);
+      const found = await src.discover([PROJ]);
+      const chat = found.files.find((f) => f.sessionId === 'wal-chat');
+      expect(chat).toBeDefined();
+      await src.parse(chat!, [PROJ]);
+      const after = { db: stamp(home.dbPath), wal: stamp(`${home.dbPath}-wal`) };
+      expect(after).toEqual(before);
+    } finally {
+      spy.mockRestore();
+      writer.close();
+    }
   });
 
   it('refuses a write on a live wal database', async () => {
