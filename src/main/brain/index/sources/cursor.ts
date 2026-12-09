@@ -90,7 +90,7 @@ export class CursorSource implements HistorySource {
     try {
       before = await fileStamp(dbPath);
     } catch (err) {
-      throw new Error(readFailure(this.userDir, err));
+      throw new Error(readFailure(this.userDir, err), { cause: err });
     }
     const readOnce = async (db: DatabaseSync): Promise<ParsedSession> => {
       try {
@@ -103,11 +103,12 @@ export class CursorSource implements HistorySource {
     try {
       parsed = await readOnce(await openReadOnly(dbPath));
     } catch (err) {
-      if (before.wal || !(await stampChanged(before, dbPath))) throw new Error(readFailure(this.userDir, err));
+      if (before.wal || !(await stampChanged(before, dbPath)))
+        throw new Error(readFailure(this.userDir, err), { cause: err });
       try {
         return await readOnce(openRetry(dbPath));
       } catch (again) {
-        throw new Error(readFailure(this.userDir, again));
+        throw new Error(readFailure(this.userDir, again), { cause: again });
       }
     }
     // Same re-check as discovery: an immutable read misses a wal that appears while it runs.
@@ -115,7 +116,7 @@ export class CursorSource implements HistorySource {
     try {
       return await readOnce(openRetry(dbPath));
     } catch (err) {
-      throw new Error(readFailure(this.userDir, err));
+      throw new Error(readFailure(this.userDir, err), { cause: err });
     }
   }
 
