@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
@@ -667,10 +667,9 @@ describe('CursorSource.parse', () => {
   });
 
   it('throws when the database path cannot be stated, instead of returning an empty session', async () => {
-    const userDir = tempDir('cur-loop-');
+    const userDir = tempDir('cur-stat-');
+    writeFileSync(join(userDir, 'globalStorage'), 'not-a-directory');
     const dbPath = join(userDir, 'globalStorage', 'state.vscdb');
-    mkdirSync(join(userDir, 'globalStorage'), { recursive: true });
-    symlinkSync('state.vscdb', dbPath, 'file');
     await expect(new CursorSource(userDir).parse(session(dbPath, ID), [FOLDER])).rejects.toThrow();
   });
 
@@ -688,7 +687,106 @@ describe('CursorSource.parse', () => {
     });
     const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
     expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: kept']);
-    expect(parsed.malformedLines).toBe(2);
+    expect(parsed.malformedLines).toBe(0);
+  });
+
+  it('counts a bad bubble a header points to and ignores an orphan bad row', async () => {
+    const userDir = tempDir('cur-orphan-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [
+        composer(ID, {
+          fullConversationHeadersOnly: [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'bad', type: 1 },
+          ],
+        }),
+      ],
+      extraKv: [
+        bubble(ID, 'u1', { text: 'kept', createdAt: T1 }),
+        { key: `bubbleId:${ID}:bad`, value: '{not json' },
+        { key: `bubbleId:${ID}:orphan`, value: '[]' },
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    expect(parsed.docs.map((doc) => doc.text)).toEqual(['User: kept']);
+    expect(parsed.malformedLines).toBe(1);
+  });
+
+  it('strips a timestamp wrapper and keeps the prompt', async () => {
+    const userDir = tempDir('cur-stamp-wrap-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [
+        composer(ID, {
+          fullConversationHeadersOnly: [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'a1', type: 2 },
+          ],
+        }),
+      ],
+      extraKv: [
+        bubble(ID, 'u1', {
+          text: '<timestamp>Saturday, Mar 1, 2026, 12:00 PM (UTC)</timestamp>\nWhy do we use SKIP LOCKED for the queue?',
+          createdAt: T1,
+        }),
+        bubble(ID, 'a1', { text: 'Because workers share Postgres.', createdAt: T2 }),
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    const shown = [...parsed.docs.map((doc) => doc.text), ...parsed.exchanges.map((row) => row.userText)].join('\n');
+    expect(shown).toContain('Why do we use SKIP LOCKED for the queue?');
+    expect(shown).not.toContain('<timestamp>');
+  });
+
+  it('does not start an exchange from a notification-only bubble', async () => {
+    const userDir = tempDir('cur-notice-');
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [
+        composer(ID, {
+          fullConversationHeadersOnly: [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'a1', type: 2 },
+          ],
+        }),
+      ],
+      extraKv: [
+        bubble(ID, 'u1', {
+          text: '<system_notification>The user switched files.</system_notification>',
+          createdAt: T1,
+        }),
+        bubble(ID, 'a1', { text: 'Nothing was asked.', createdAt: T2 }),
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    expect(parsed.exchanges).toHaveLength(0);
+    expect(parsed.docs.map((doc) => doc.text).join('\n')).not.toContain('system_notification');
+    expect(parsed.exchangeDrops?.injected).toBe(1);
+  });
+
+  it('leaves a prompt that only mentions the word timestamp unchanged', async () => {
+    const userDir = tempDir('cur-word-stamp-');
+    const text = 'Please check the timestamp field before the call.';
+    const home = writeCursorHome(userDir, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [
+        composer(ID, {
+          fullConversationHeadersOnly: [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'a1', type: 2 },
+          ],
+        }),
+      ],
+      extraKv: [bubble(ID, 'u1', { text, createdAt: T1 }), bubble(ID, 'a1', { text: 'Checked.', createdAt: T2 })],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+    expect(parsed.exchanges[0]?.userText).toBe(text);
+    expect(parsed.docs.map((doc) => doc.text)).toContain(`User: ${text}`);
   });
 
   it('does not discover a colon id that is only in composerData', async () => {

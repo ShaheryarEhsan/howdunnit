@@ -87,6 +87,20 @@ describe('ClaudeCodeSource.parse', () => {
     expect(title).toBe('Queue migration');
   });
 
+  it('keeps a timestamp tag and a system notification in a Claude prompt', async () => {
+    const raw = '<timestamp>noon</timestamp>\n<system_notification>ping</system_notification>\nKeep the tags.';
+    const parsed = await parse(
+      file([
+        rec({ type: 'user', message: { content: raw } }),
+        rec({ type: 'assistant', message: { content: [{ type: 'text', text: 'Noted.' }] } }),
+      ]),
+    );
+    const shown = [...parsed.docs.map((doc) => doc.text), ...parsed.exchanges.map((row) => row.userText)].join('\n');
+    expect(shown).toContain('<timestamp>noon</timestamp>');
+    expect(shown).toContain('<system_notification>ping</system_notification>');
+    expect(shown).toContain('Keep the tags.');
+  });
+
   it('does not index thinking blocks', async () => {
     const { docs } = await parse(
       file([
