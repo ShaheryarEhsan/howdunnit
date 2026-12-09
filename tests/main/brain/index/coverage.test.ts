@@ -172,6 +172,19 @@ describe('formatCoverage', () => {
   });
 });
 
+describe('coverageSummary history problems', () => {
+  it('names Cursor when that history could not be read, and drops the path', () => {
+    const s = coverageSummary({
+      ...base,
+      historyProblem:
+        'could not read Cursor history in C:\\Users\\someone\\AppData\\Roaming\\Cursor\\User (unreadable)',
+    });
+    expect(s.problems.join('\n')).toContain('Cursor');
+    expect(s.problems.join('\n')).not.toContain('C:\\Users');
+    expect(s.problems.join('\n')).not.toContain('AppData');
+  });
+});
+
 describe('formatExtraction', () => {
   it('counts files by method, most first', () => {
     const out = formatExtraction({ 'tree-sitter': 41, regex: 3 }, []);

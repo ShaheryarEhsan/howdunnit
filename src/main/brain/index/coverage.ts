@@ -110,7 +110,10 @@ export function coverageSummary(c: Coverage): CoverageSummary {
   const problems = [
     c.repo.problem && 'Code not updated: git could not read the repository.',
     missing > 0 && missingFilesSentence(missing),
-    c.historyProblem && 'History not updated: the Claude Code history folder could not be read.',
+    c.historyProblem &&
+      (c.historyProblem.includes('Cursor')
+        ? 'History not updated: Cursor history could not be read.'
+        : 'History not updated: the Claude Code history folder could not be read.'),
   ].filter((p): p is string => typeof p === 'string');
   return {
     codeFiles: c.repo.files,

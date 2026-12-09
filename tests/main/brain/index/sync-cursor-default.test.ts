@@ -6,6 +6,7 @@ import { historyLabeller } from '../../../../src/main/brain/answer/pipeline';
 import { encodeProjectPath } from '../../../../src/main/brain/index/paths';
 import { CursorSource } from '../../../../src/main/brain/index/sources/cursor';
 import { Store } from '../../../../src/main/brain/index/store';
+import { runIndexJob, type IndexJobMessage } from '../../../../src/main/brain/index-job';
 import { syncProject } from '../../../../src/main/brain/sync-project';
 import type { Decision } from '../../../../src/main/brain/model/decision';
 import { buildEvidence } from '../../../../src/main/brain/retrieve/evidence';
@@ -49,13 +50,25 @@ function home(): Home {
     const project = resolve(join(scratch, 'projectA'));
     mkdirSync(project, { recursive: true });
     writeFileSync(join(project, 'src.ts'), 'export const name = "project-A";\n');
-    return { scratch, project, user: join(scratch, 'cursor'), claude: join(scratch, 'claude'), db: join(scratch, 'i.db') };
+    return {
+      scratch,
+      project,
+      user: join(scratch, 'cursor'),
+      claude: join(scratch, 'claude'),
+      db: join(scratch, 'i.db'),
+    };
   }
   process.chdir(scratch);
   const project = 'C:\\projectA';
   mkdirSync(project, { recursive: true });
   writeFileSync(join(project, 'src.ts'), 'export const name = "project-A";\n');
-  return { scratch, project, user: join(scratch, 'cursor'), claude: join(scratch, 'claude'), db: join(scratch, 'i.db') };
+  return {
+    scratch,
+    project,
+    user: join(scratch, 'cursor'),
+    claude: join(scratch, 'claude'),
+    db: join(scratch, 'i.db'),
+  };
 }
 
 function folderUri(folder: string): string {
@@ -119,11 +132,19 @@ function textsOf(db: string): string[] {
   }
 }
 
-function infoOf(db: string, id: string): { path: string; info: { sessionId: string; reason?: string; included: boolean; subagentOf?: string } } | undefined {
+function infoOf(
+  db: string,
+  id: string,
+): { path: string; info: { sessionId: string; reason?: string; included: boolean; subagentOf?: string } } | undefined {
   const store = new Store(db);
   try {
     for (const row of store.files.all('session')) {
-      const info = JSON.parse(row.info) as { sessionId: string; reason?: string; included: boolean; subagentOf?: string };
+      const info = JSON.parse(row.info) as {
+        sessionId: string;
+        reason?: string;
+        included: boolean;
+        subagentOf?: string;
+      };
       if (info.sessionId === id) return { path: row.path, info };
     }
     return undefined;
@@ -138,7 +159,16 @@ describe('Cursor history on by default', () => {
     claudeSession(h, 'claude-1', 'claude note about the queue');
     const built = writeCursorHome(h.user, {
       headers: [{ composerId: 'chat-ledger', workspaceId: 'w', lastUpdatedAt: 10 }],
-      data: [composer('chat-ledger', [{ bubbleId: 'u1', type: 1 }, { bubbleId: 'a1', type: 2 }], 'Ledger choice')],
+      data: [
+        composer(
+          'chat-ledger',
+          [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'a1', type: 2 },
+          ],
+          'Ledger choice',
+        ),
+      ],
       extraKv: [
         bubble('chat-ledger', 'u1', 'Why did the ledger need a local audit?', T1, 1),
         bubble('chat-ledger', 'a1', 'The ledger needs a local audit so the trail stays on this machine.', T2, 2),
@@ -156,7 +186,12 @@ describe('Cursor history on by default', () => {
     const store = new Store(h.db);
     try {
       const path = join(built.dbPath, 'chat-ledger');
-      expect(store.history.exchangesOfSource(path).map((e) => e.userText).join('\n')).toContain('local audit');
+      expect(
+        store.history
+          .exchangesOfSource(path)
+          .map((e) => e.userText)
+          .join('\n'),
+      ).toContain('local audit');
       const hits = retrieve(store, 'why did the ledger need a local audit', 8);
       const hit = hits.find((item) => item.source === path);
       expect(hit?.locator).toBe('chat-ledger#u1');
@@ -264,7 +299,10 @@ describe('Cursor history on by default', () => {
       warnings.push(String(msg));
     });
     const orig = DatabaseSync.prototype.prepare;
-    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
       const stmt = orig.call(this, sql);
       if (String(sql).includes('$.text')) {
         const iterate = stmt.iterate.bind(stmt);
@@ -300,10 +338,7 @@ describe('Cursor history on by default', () => {
         { composerId: 'main-chat', workspaceId: 'w', lastUpdatedAt: 10 },
         { composerId: 'sub-chat', workspaceId: 'w', lastUpdatedAt: 11 },
       ],
-      data: [
-        composer('main-chat', [{ bubbleId: 'u1', type: 1 }]),
-        composer('sub-chat', [{ bubbleId: 'u1', type: 1 }]),
-      ],
+      data: [composer('main-chat', [{ bubbleId: 'u1', type: 1 }]), composer('sub-chat', [{ bubbleId: 'u1', type: 1 }])],
       extraKv: [
         bubble('main-chat', 'u1', 'main chat text about the ledger', T1),
         bubble('sub-chat', 'u1', 'subagent text that stays out', T1),
@@ -330,11 +365,11 @@ describe('Cursor history on by default', () => {
         { composerId: 'ours', workspaceId: 'w', lastUpdatedAt: 10 },
         { composerId: 'theirs', workspaceId: 'other', lastUpdatedAt: 11 },
       ],
-      data: [composer('ours', [{ bubbleId: 'u1', type: 1 }]), composer('theirs', [{ bubbleId: 'u1', type: 1 }], undefined, 'other')],
-      extraKv: [
-        bubble('ours', 'u1', 'our project text', T1),
-        bubble('theirs', 'u1', 'other project secret text', T1),
+      data: [
+        composer('ours', [{ bubbleId: 'u1', type: 1 }]),
+        composer('theirs', [{ bubbleId: 'u1', type: 1 }], undefined, 'other'),
       ],
+      extraKv: [bubble('ours', 'u1', 'our project text', T1), bubble('theirs', 'u1', 'other project secret text', T1)],
       workspaces: [
         { id: 'w', json: { folder: folderUri(h.project) } },
         { id: 'other', json: { folder: 'file:///c%3A/other' } },
@@ -346,7 +381,12 @@ describe('Cursor history on by default', () => {
     const store = new Store(h.db);
     try {
       expect(store.docs.docsOf(other?.path ?? '')).toEqual([]);
-      expect(store.docs.docsOf(infoOf(h.db, 'ours')?.path ?? '').map((d) => d.text).join('\n')).toContain('our project');
+      expect(
+        store.docs
+          .docsOf(infoOf(h.db, 'ours')?.path ?? '')
+          .map((d) => d.text)
+          .join('\n'),
+      ).toContain('our project');
     } finally {
       store.close();
     }
@@ -384,9 +424,7 @@ describe('Cursor history on by default', () => {
     const db = new DatabaseSync(dbPath);
     db.prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)').run(
       'composerData:from-table',
-      Buffer.from(
-        JSON.stringify({ fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] }),
-      ),
+      Buffer.from(JSON.stringify({ fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })),
     );
     db.close();
     const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare');
@@ -464,18 +502,23 @@ describe('Cursor history on by default', () => {
     const secret = ['sk-', 'b'.repeat(24)].join('');
     writeCursorHome(h.user, {
       headers: [{ composerId: 'chat-1', workspaceId: 'w', lastUpdatedAt: 10 }],
-      data: [composer('chat-1', [{ bubbleId: 'u1', type: 1 }, { bubbleId: 'a1', type: 2 }])],
-      extraKv: [
-        bubble('chat-1', 'u1', `use ${secret} for the call`, T1, 1),
-        bubble('chat-1', 'a1', 'ok', T2, 2),
+      data: [
+        composer('chat-1', [
+          { bubbleId: 'u1', type: 1 },
+          { bubbleId: 'a1', type: 2 },
+        ]),
       ],
+      extraKv: [bubble('chat-1', 'u1', `use ${secret} for the call`, T1, 1), bubble('chat-1', 'a1', 'ok', T2, 2)],
       workspaces: [{ id: 'w', json: { folder: folderUri(h.project) } }],
     });
     await sync(h);
     const store = new Store(h.db);
     try {
       const row = infoOf(h.db, 'chat-1');
-      const docs = store.docs.docsOf(row?.path ?? '').map((d) => d.text).join('\n');
+      const docs = store.docs
+        .docsOf(row?.path ?? '')
+        .map((d) => d.text)
+        .join('\n');
       const exchange = store.history.exchangesOf('chat-1')[0];
       expect(docs).not.toContain(secret);
       expect(docs).toContain('[REDACTED:api-key]');
@@ -484,6 +527,115 @@ describe('Cursor history on by default', () => {
     } finally {
       store.close();
     }
+  });
+
+  it('passes cursorDir from the index job into the sync', async () => {
+    const h = home();
+    writeCursorHome(h.user, {
+      headers: [{ composerId: 'chat-job', workspaceId: 'w', lastUpdatedAt: 10 }],
+      data: [composer('chat-job', [{ bubbleId: 'u1', type: 1 }])],
+      extraKv: [bubble('chat-job', 'u1', 'indexed by the job', T1)],
+      workspaces: [{ id: 'w', json: { folder: folderUri(h.project) } }],
+    });
+    const messages: IndexJobMessage[] = [];
+    await runIndexJob(
+      {
+        projectDir: h.project,
+        dbPath: h.db,
+        claudeDir: join(h.scratch, 'no-claude'),
+        cursorDir: h.user,
+        git: fakeGit({ files: () => ['src.ts'] }),
+      },
+      (message) => messages.push(message),
+    );
+    expect(messages.at(-1)).toMatchObject({ type: 'done', summary: { sessions: 1 } });
+    expect(textsOf(h.db).join('\n')).toContain('indexed by the job');
+  });
+
+  it('includes a chat under a previous location only after it is confirmed', async () => {
+    const h = home();
+    const old = 'C:\\oldplace';
+    writeCursorHome(h.user, {
+      headers: [{ composerId: 'chat-old', workspaceId: 'w', lastUpdatedAt: 10 }],
+      data: [composer('chat-old', [{ bubbleId: 'u1', type: 1 }])],
+      extraKv: [bubble('chat-old', 'u1', 'text from the old folder', T1)],
+      workspaces: [{ id: 'w', json: { folder: folderUri(old) } }],
+    });
+    const before = await sync(h);
+    expect(before.sessions.included).toBe(0);
+    expect(textsOf(h.db).join('\n')).not.toContain('old folder');
+    const after = await sync(h, { previousLocations: [old] });
+    expect(after.sessions.included).toBe(1);
+    expect(textsOf(h.db).join('\n')).toContain('old folder');
+  });
+
+  it.skipIf(process.platform !== 'win32')('excludes a Cursor chat recorded in a nested git repository', async () => {
+    const h = home();
+    const nested = join(h.project, 'vendor');
+    mkdirSync(join(nested, '.git'), { recursive: true });
+    writeCursorHome(h.user, {
+      headers: [{ composerId: 'chat-nested', workspaceId: 'w', lastUpdatedAt: 10 }],
+      data: [composer('chat-nested', [{ bubbleId: 'u1', type: 1 }])],
+      extraKv: [bubble('chat-nested', 'u1', 'nested repo text', T1)],
+      workspaces: [{ id: 'w', json: { folder: folderUri(nested) } }],
+    });
+    const cov = await sync(h);
+    expect(cov.sessions.included).toBe(0);
+    expect(infoOf(h.db, 'chat-nested')?.info.reason).toBe('nested-repo');
+    expect(textsOf(h.db).join('\n')).not.toContain('nested repo text');
+  });
+
+  it('keeps a Cursor chat from a retired worktree and does not read its new text', async () => {
+    const h = home();
+    const wt = 'C:\\wt';
+    const nl = '\n';
+    let listed = `worktree ${h.project}${nl}${nl}worktree ${wt}${nl}`;
+    const git = fakeGit({ files: () => ['src.ts'], worktrees: () => listed });
+    const built = writeCursorHome(h.user, {
+      headers: [{ composerId: 'chat-wt', workspaceId: 'w', lastUpdatedAt: 10 }],
+      data: [composer('chat-wt', [{ bubbleId: 'u1', type: 1 }])],
+      extraKv: [bubble('chat-wt', 'u1', 'old worktree text', T1)],
+      workspaces: [{ id: 'w', json: { folder: folderUri(wt) } }],
+    });
+    await syncProject({
+      git,
+      projectDir: h.project,
+      dbPath: h.db,
+      claudeDir: h.claude,
+      cursorDir: h.user,
+    });
+    expect(textsOf(h.db).join('\n')).toContain('old worktree text');
+    const db = new DatabaseSync(built.dbPath);
+    db.prepare('UPDATE composerHeaders SET lastUpdatedAt = 80 WHERE composerId = ?').run('chat-wt');
+    db.prepare('UPDATE cursorDiskKV SET value = ? WHERE key = ?').run(
+      Buffer.from(JSON.stringify({ _v: 3, type: 1, text: 'new worktree text', createdAt: T1 })),
+      'bubbleId:chat-wt:u1',
+    );
+    db.close();
+    listed = `worktree ${h.project}${nl}`;
+    await syncProject({
+      git,
+      projectDir: h.project,
+      dbPath: h.db,
+      claudeDir: h.claude,
+      cursorDir: h.user,
+    });
+    const joined = textsOf(h.db).join('\n');
+    expect(joined).toContain('old worktree text');
+    expect(joined).not.toContain('new worktree text');
+  });
+
+  it('does not report another folders Cursor chat in sharedHistoryWith', async () => {
+    const h = home();
+    writeCursorHome(h.user, {
+      headers: [{ composerId: 'theirs', workspaceId: 'other', lastUpdatedAt: 11 }],
+      data: [composer('theirs', [{ bubbleId: 'u1', type: 1 }], undefined, 'other')],
+      extraKv: [bubble('theirs', 'u1', 'other project text', T1)],
+      workspaces: [{ id: 'other', json: { folder: 'file:///c%3A/other' } }],
+    });
+    const cov = await sync(h);
+    expect(cov.sharedHistoryWith ?? []).not.toContain('c:\\other');
+    expect(textsOf(h.db).join('\n')).not.toContain('other project text');
   });
 
   it('has no settings key and no CLI switch for Cursor history', async () => {

@@ -476,6 +476,8 @@ async function syncSessions(
       else found.push({ source, f });
     }
     for (const f of d.outside ?? []) {
+      // A retired worktree is not a live root, but its chats are frozen below, not marked as another project.
+      if (f.mappedFolder && scope.retired.some((root) => isInside(f.mappedFolder as string, root))) continue;
       recordOutside(store, f);
       outsideOnDisk.push(f.path);
     }
