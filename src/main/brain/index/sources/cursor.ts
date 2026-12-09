@@ -361,19 +361,26 @@ interface FolderCache {
   bad: Set<string>;
 }
 
+/** A JSON number comes back as REAL, so a 64-bit integer never reaches node:sqlite as an out-of-range int. Text stays text. */
+const jsonTime = (path: string): string =>
+  `CASE WHEN json_type(value, '${path}') IN ('integer', 'real') THEN CAST(json_extract(value, '${path}') AS REAL) ELSE json_extract(value, '${path}') END`;
+
+const columnTime = (column: string): string =>
+  `CASE WHEN typeof(${column}) IN ('integer', 'real') THEN CAST(${column} AS REAL) ELSE ${column} END AS ${column}`;
+
 // The character after ':' keeps the range to this prefix and nothing past it (`agentKv:`, `bubbleId:`, `checkpointId:`).
 // json_extract pulls the fields discovery needs; the rest of a multi-megabyte composerData value stays in the file.
 const DATA_ROWS = `SELECT key,
     json_extract(value, '$.workspaceIdentifier.id') AS workspaceId,
     json_extract(value, '$.workspaceIdentifier.uri.fsPath') AS fsPath,
-    json_extract(value, '$.createdAt') AS createdAt,
-    json_extract(value, '$.lastUpdatedAt') AS lastUpdatedAt,
+    ${jsonTime('$.createdAt')} AS createdAt,
+    ${jsonTime('$.lastUpdatedAt')} AS lastUpdatedAt,
     json_array_length(value, '$.fullConversationHeadersOnly') AS headers
   FROM cursorDiskKV
   WHERE key >= 'composerData:' AND key < 'composerData;' AND json_valid(value)`;
 const DATA_EXISTS =
   "SELECT 1 AS present FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;' LIMIT 1";
-const HEADER_ROWS = 'SELECT composerId, workspaceId, createdAt, lastUpdatedAt FROM composerHeaders';
+const HEADER_ROWS = `SELECT composerId, workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders`;
 const LEGACY_SQL = "SELECT value FROM ItemTable WHERE key = 'composer.composerData'";
 const TABLE_SQL = 'SELECT 1 AS present FROM sqlite_master WHERE type = ? AND name = ?';
 const DATA_PREFIX = 'composerData:';
@@ -526,9 +533,13 @@ function openRetry(dbPath: string): DatabaseSync {
   return new DatabaseSync(dbPath, { readOnly: true, timeout: BUSY_MS });
 }
 
+/** The range `Date` accepts, in milliseconds. A wider finite number throws when formatted. */
+const DATE_RANGE_MS = 8_640_000_000_000_000;
+
 function epoch(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= DATE_RANGE_MS ? value : undefined;
 }
+
 
 /**
  * `file:///c%3A/...` to a Windows path. Skipped, not reported: a UNC `file://server/...`, `file://localhost/...`,
@@ -569,15 +580,15 @@ const COMPOSER_SQL = `SELECT json_valid(value) AS ok,
   CASE WHEN json_valid(value) THEN json_type(value, '$.name') END AS nameType,
   CASE WHEN json_valid(value) THEN json_extract(value, '$.name') END AS name,
   CASE WHEN json_valid(value) THEN json_type(value, '$.createdAt') END AS createdType,
-  CASE WHEN json_valid(value) THEN json_extract(value, '$.createdAt') END AS createdAt,
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.createdAt')} END AS createdAt,
   CASE WHEN json_valid(value) THEN json_type(value, '$.fullConversationHeadersOnly') END AS headersType,
   CASE WHEN json_valid(value) THEN json_extract(value, '$.fullConversationHeadersOnly') END AS headers
   FROM cursorDiskKV WHERE key = ?`;
 const COMPOSER_FIELDS = `SELECT json_valid(value) AS ok,
   CASE WHEN json_valid(value) THEN json_extract(value, '$.workspaceIdentifier.id') END AS workspaceId,
   CASE WHEN json_valid(value) THEN json_extract(value, '$.workspaceIdentifier.uri.fsPath') END AS fsPath,
-  CASE WHEN json_valid(value) THEN json_extract(value, '$.createdAt') END AS createdAt,
-  CASE WHEN json_valid(value) THEN json_extract(value, '$.lastUpdatedAt') END AS lastUpdatedAt
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.createdAt')} END AS createdAt,
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.lastUpdatedAt')} END AS lastUpdatedAt
   FROM cursorDiskKV WHERE key = ?`;
 const BUBBLE_SQL = `SELECT key,
   json_valid(value) AS ok,
@@ -585,9 +596,9 @@ const BUBBLE_SQL = `SELECT key,
   CASE WHEN json_valid(value) THEN json_type(value, '$.text') END AS textType,
   CASE WHEN json_valid(value) THEN json_extract(value, '$.text') END AS text,
   CASE WHEN json_valid(value) THEN json_type(value, '$.createdAt') END AS createdType,
-  CASE WHEN json_valid(value) THEN json_extract(value, '$.createdAt') END AS createdAt
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.createdAt')} END AS createdAt
   FROM cursorDiskKV WHERE key >= ? AND key < ?`;
-const ONE_HEADER = 'SELECT workspaceId, createdAt, lastUpdatedAt FROM composerHeaders WHERE composerId = ?';
+const ONE_HEADER = `SELECT workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders WHERE composerId = ?`;
 
 interface ComposerRow {
   name?: string;
@@ -644,12 +655,8 @@ function readComposer(db: DatabaseSync, id: string): ComposerRow {
     if (row.name) name = row.name;
   } else if (wrongType(row.nameType, 'text')) malformed = true;
   let createdAt: number | undefined;
-  if (
-    (row.createdType === 'integer' || row.createdType === 'real') &&
-    typeof row.createdAt === 'number' &&
-    Number.isFinite(row.createdAt)
-  ) {
-    createdAt = row.createdAt;
+  if ((row.createdType === 'integer' || row.createdType === 'real') && typeof row.createdAt === 'number') {
+    createdAt = epoch(row.createdAt);
   } else if (wrongType(row.createdType, 'integer', 'real')) malformed = true;
   const headers = headerList(row.headersType, row.headers);
   if (headers.malformed) malformed = true;
@@ -737,7 +744,7 @@ function bubbleFromColumns(row: object): BubbleRow {
 
 /** ISO-8601 via `Date.parse`, or a finite number of epoch milliseconds. Anything else is missing. */
 function bubbleTime(value: string | number | undefined): number | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value === 'number') return epoch(value);
   if (typeof value !== 'string') return undefined;
   const parsed = Date.parse(value);
   return Number.isNaN(parsed) ? undefined : parsed;
