@@ -1150,6 +1150,34 @@ describe('CursorSource.parse', () => {
     expect(parsed.cwds).not.toContain('c:\\other');
   });
 
+  it('does not open or fail on an unrelated corrupt workspace database during parse', async () => {
+    const userDir = tempDir('cur-parse-unrelated-');
+    const home = writeCursorHome(userDir, {
+      headersTable: false,
+      data: [
+        composer('migrated', { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] }),
+        composer('orphan', { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] }),
+      ],
+      extraKv: [
+        bubble('migrated', 'u1', { text: 'kept', createdAt: T1 }),
+        bubble('orphan', 'u1', { text: 'no folder', createdAt: T1 }),
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI }, allComposers: [{ composerId: 'migrated' }] }],
+    });
+    const other = join(userDir, 'workspaceStorage', 'other');
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, 'workspace.json'), JSON.stringify({ folder: 'file:///c%3A/other' }));
+    writeFileSync(join(other, 'state.vscdb'), 'not a database');
+
+    const src = new CursorSource(userDir);
+    const migrated = await src.parse(session(home.dbPath, 'migrated'), [FOLDER]);
+    expect(migrated.cwds).toEqual([FOLDER]);
+    expect(migrated.docs.map((doc) => doc.text)).toEqual(['User: kept']);
+
+    const orphan = await src.parse(session(home.dbPath, 'orphan'), [FOLDER]);
+    expect(orphan.cwds).toEqual([]);
+  });
+
   it('returns the header folder and no documents when the database has no cursorDiskKV table', async () => {
     const userDir = tempDir('cur-no-kv-');
     const home = writeCursorHome(userDir, {

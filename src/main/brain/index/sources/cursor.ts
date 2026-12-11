@@ -80,7 +80,7 @@ export class CursorSource implements HistorySource {
    * One chat: message documents and exchanges, in header order, with the same prompt rules as Claude Code.
    * Tool calls are not read. A malformed bubble is skipped and counted; it never throws.
    */
-  async parse(file: SessionFile, _roots: string[], _opts: { sharedNames?: string[] } = {}): Promise<ParsedSession> {
+  async parse(file: SessionFile, roots: string[], _opts: { sharedNames?: string[] } = {}): Promise<ParsedSession> {
     // A colon or semicolon in an untrusted id would make the key range include another chat.
     if (!chatId(file.sessionId)) return emptySession(file, Object.create(null) as Record<string, number>);
     const dbPath = this.dbPath();
@@ -94,7 +94,7 @@ export class CursorSource implements HistorySource {
     }
     const readOnce = async (db: DatabaseSync): Promise<ParsedSession> => {
       try {
-        return await this.readSession(db, file);
+        return await this.readSession(db, file, roots);
       } finally {
         db.close();
       }
@@ -121,9 +121,9 @@ export class CursorSource implements HistorySource {
   }
 
   /** One chat from an already-open database. A workspace that exists but cannot be read is thrown, not stored as no folder. */
-  private async readSession(db: DatabaseSync, file: SessionFile): Promise<ParsedSession> {
+  private async readSession(db: DatabaseSync, file: SessionFile, roots: string[]): Promise<ParsedSession> {
     const parsed = emptySession(file, Object.create(null) as Record<string, number>);
-    const folder = await this.folderForChat(db, file.sessionId);
+    const folder = await this.folderForChat(db, file.sessionId, roots);
     if (folder) parsed.cwds = [folder];
     if (!tableExists(db, 'cursorDiskKV')) return parsed;
     const composer = readComposer(db, file.sessionId);
@@ -135,16 +135,16 @@ export class CursorSource implements HistorySource {
 
   /**
    * The folder for this composer id only: its header row, its composerData row, and that workspace file.
-   * A legacy list is read only when the global index has no row for the id.
+   * A legacy list is read only when the global index has no folder for the id.
    */
-  private async folderForChat(db: DatabaseSync, id: string): Promise<string | undefined> {
+  private async folderForChat(db: DatabaseSync, id: string, roots: string[]): Promise<string | undefined> {
     const chat = readChatRow(db, id);
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
     let folder = await this.folderOf(chat, unreadable, cache);
     if (!folder) {
       const legacy = new Map<string, Chat>();
-      await this.addLegacy(legacy, unreadable, cache);
+      await this.addLegacy(legacy, unreadable, cache, roots.length ? roots : undefined);
       folder = legacy.get(id)?.legacy?.folder;
     }
     if (folder) return folder;
@@ -204,15 +204,19 @@ export class CursorSource implements HistorySource {
     }
     const changed = !before.wal && (await stampChanged(before, dbPath));
     if (!changed) return failed ? { problem: readFailure(this.userDir, failed) } : this.remember(before, first!);
+    let retryStamp: FileStamp;
+    let second: ReturnType<typeof scanIndex>;
     let again: DatabaseSync | undefined;
     try {
+      retryStamp = await fileStamp(dbPath);
       again = openRetry(dbPath);
-      return this.remember(before, scanIndex(again, this.userDir));
+      second = scanIndex(again, this.userDir);
     } catch (err) {
       return { problem: readFailure(this.userDir, err) };
     } finally {
       again?.close();
     }
+    return (await stampChanged(retryStamp, dbPath)) ? second : this.remember(retryStamp, second);
   }
 
   private cachedIndex(stamp: FileStamp): { chats: Map<string, Chat> } | undefined {
@@ -227,7 +231,7 @@ export class CursorSource implements HistorySource {
   }
 
   private stampKey(stamp: FileStamp): string {
-    return `${stamp.size}:${stamp.mtimeMs}:${stamp.wal}`;
+    return `${stamp.size}:${stamp.mtimeMs}:${stamp.side}`;
   }
 
   private copyChats(chats: Map<string, Chat>): Map<string, Chat> {
@@ -465,26 +469,33 @@ interface FileStamp {
   size: number;
   mtimeMs: number;
   wal: boolean;
+  side: string;
 }
 
 async function fileStamp(dbPath: string): Promise<FileStamp> {
-  const info = await stat(dbPath);
-  return { size: info.size, mtimeMs: info.mtimeMs, wal: await hotJournal(dbPath) };
+  const [info, { wal, side }] = await Promise.all([stat(dbPath), sideStamp(dbPath)]);
+  return { size: info.size, mtimeMs: info.mtimeMs, wal, side };
 }
 
-async function hotJournal(dbPath: string): Promise<boolean> {
+async function sideStamp(dbPath: string): Promise<{ wal: boolean; side: string }> {
+  const parts: string[] = [];
+  let wal = false;
   for (const suffix of ['-wal', '-journal']) {
     try {
-      await stat(`${dbPath}${suffix}`);
-      return true;
+      const info = await stat(`${dbPath}${suffix}`);
+      wal = true;
+      parts.push(`${suffix}:${info.size}:${info.mtimeMs}`);
     } catch (err) {
-      if (!isGone(err)) return true;
+      if (!isGone(err)) {
+        wal = true;
+        parts.push(`${suffix}:unreadable`);
+      }
     }
   }
-  return false;
+  return { wal, side: parts.join('|') };
 }
 
-/** True when a writer started during an immutable read: a new `-wal`, or the database file itself moved. */
+/** True when a writer started or committed during a read: a side file changed, or the database file itself moved. */
 async function stampChanged(before: FileStamp, dbPath: string): Promise<boolean> {
   let after: FileStamp;
   try {
@@ -492,7 +503,7 @@ async function stampChanged(before: FileStamp, dbPath: string): Promise<boolean>
   } catch {
     return true;
   }
-  return before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.wal !== after.wal;
+  return before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.side !== after.side;
 }
 
 function tableExists(db: DatabaseSync, name: string): boolean {
@@ -562,7 +573,7 @@ const BUSY_MS = 2000;
  * connection, because immutable ignores it.
  */
 async function openReadOnly(dbPath: string): Promise<DatabaseSync> {
-  if (await hotJournal(dbPath)) return openRetry(dbPath);
+  if ((await sideStamp(dbPath)).wal) return openRetry(dbPath);
   const uri = pathToFileURL(dbPath);
   uri.searchParams.set('mode', 'ro');
   uri.searchParams.set('immutable', '1');

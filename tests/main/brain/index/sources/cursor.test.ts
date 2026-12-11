@@ -259,6 +259,79 @@ describe('CursorSource.discover', () => {
     }
   });
 
+  it('reads the global index again when a live wal gains a chat on the same source', async () => {
+    const user = tempDir('cursor-wal-cache-');
+    const home = writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const writer = new DatabaseSync(home.dbPath);
+    writer.exec('PRAGMA journal_mode=WAL');
+    writer.exec('PRAGMA wal_autocheckpoint=0');
+    writer
+      .prepare('INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)')
+      .run('wal-1', 'w', 1, 2);
+    try {
+      const src = new CursorSource(user);
+      expect(ids(await src.discover([PROJ]).then((r) => r.files))).toEqual(['kept', 'wal-1']);
+      writer
+        .prepare('INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)')
+        .run('wal-2', 'w', 1, 3);
+      expect(ids(await src.discover([PROJ]).then((r) => r.files))).toEqual(['kept', 'wal-1', 'wal-2']);
+    } finally {
+      writer.close();
+    }
+  });
+
+  it('reuses the reread global index after a wal appears during the immutable read', async () => {
+    const user = tempDir('cursor-race-cache-');
+    const home = writeCursorHome(user, {
+      headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const writers: DatabaseSync[] = [];
+    let injected = false;
+    let injecting = false;
+    let scans = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!injecting && String(sql).includes("key >= 'composerData:'") && String(sql).includes('json_extract')) {
+        scans += 1;
+        if (!injected) {
+          injected = true;
+          injecting = true;
+          try {
+            const writer = new DatabaseSync(home.dbPath);
+            writer.exec('PRAGMA journal_mode=WAL');
+            writer.exec('PRAGMA wal_autocheckpoint=0');
+            writer
+              .prepare(
+                'INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)',
+              )
+              .run('during', 'w', 1, 3);
+            writers.push(writer);
+          } finally {
+            injecting = false;
+          }
+        }
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const src = new CursorSource(user);
+      expect(await src.readProblem()).toBeUndefined();
+      const found = await src.discover([PROJ]);
+      expect(ids(found.files)).toEqual(['during', 'kept']);
+      expect(scans).toBe(2);
+    } finally {
+      spy.mockRestore();
+      for (const writer of writers) writer.close();
+    }
+  });
+
   it('does not treat a bare drive as a project folder', async () => {
     const user = tempDir('cursor-bare-drive-');
     writeCursorHome(user, {
