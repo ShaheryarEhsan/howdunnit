@@ -83,8 +83,13 @@ export const capExchange = (e: Exchange): Exchange => ({
   progressText: clipWords(e.progressText, PROGRESS_CAP),
 });
 
-const tag = (s: string, name: string): string | undefined =>
-  new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(s)?.[1].trim();
+function tag(s: string, name: string): string | undefined {
+  const open = `<${name}>`;
+  const start = s.indexOf(open);
+  if (start < 0) return undefined;
+  const end = s.indexOf(`</${name}>`, start + open.length);
+  return end < 0 ? undefined : s.slice(start + open.length, end).trim();
+}
 
 /** Blocks the harness injects wherever they sit in a prompt. */
 const INJECTED_ANYWHERE = ['system-reminder', 'local-command-stdout', 'local-command-stderr', 'local-command-caveat'];
@@ -98,13 +103,61 @@ const INJECTED_AT_LINE_START = [
   'ide_diagnostics',
   'user-prompt-submit-hook',
 ];
-const blockRe = (name: string, lineStart: boolean): RegExp =>
-  new RegExp(`${lineStart ? '^[ \\t]*' : ''}<${name}(?:\\s[^>]*)?>[\\s\\S]*?</${name}>`, lineStart ? 'gm' : 'g');
-const INJECTED_RES: Array<{ name: string; re: RegExp }> = [
-  ...INJECTED_ANYWHERE.map((name) => ({ name, re: blockRe(name, false) })),
-  ...INJECTED_AT_LINE_START.map((name) => ({ name, re: blockRe(name, true) })),
+const INJECTED_BLOCKS: Array<{ name: string; lineStart: boolean }> = [
+  ...INJECTED_ANYWHERE.map((name) => ({ name, lineStart: false })),
+  ...INJECTED_AT_LINE_START.map((name) => ({ name, lineStart: true })),
 ];
 const CONTINUATION = /^This session is being continued from a previous conversation/;
+
+const isLineBreak = (ch: string): boolean => ch === '\n' || ch === '\r' || ch === '\u2028' || ch === '\u2029';
+
+/**
+ * Removes or unwraps `<name ...>...</name>` blocks in one linear pass with `indexOf`, avoiding the quadratic
+ * rescanning of `<tag ...>[\s\S]*?</tag>` when an input holds many opening tags and no closing tag.
+ */
+export function editNamedBlocks(
+  raw: string,
+  name: string,
+  opts: { lineStart: boolean; unwrap?: boolean; attrs?: boolean },
+): { text: string; changed: boolean } {
+  const closeTag = `</${name}>`;
+  if (!raw.includes(closeTag)) return { text: raw, changed: false };
+  const openPrefix = `<${name}`;
+  const allowAttrs = opts.attrs !== false;
+  let out = '';
+  let cursor = 0;
+  let search = 0;
+  let changed = false;
+  while (search < raw.length) {
+    const openAt = raw.indexOf(openPrefix, search);
+    if (openAt < 0) break;
+    const afterName = openAt + openPrefix.length;
+    const nextCh = raw[afterName];
+    if (nextCh !== '>' && !(allowAttrs && nextCh !== undefined && /\s/.test(nextCh))) {
+      search = afterName;
+      continue;
+    }
+    let start = openAt;
+    if (opts.lineStart) {
+      while (start > cursor && (raw[start - 1] === ' ' || raw[start - 1] === '\t')) start--;
+      if (start > 0 && !isLineBreak(raw[start - 1])) {
+        search = afterName;
+        continue;
+      }
+    }
+    const gt = nextCh === '>' ? afterName : raw.indexOf('>', afterName + 1);
+    if (gt < 0) break;
+    const closeAt = raw.indexOf(closeTag, gt + 1);
+    if (closeAt < 0) break;
+    out += raw.slice(cursor, start);
+    if (opts.unwrap) out += raw.slice(gt + 1, closeAt);
+    cursor = closeAt + closeTag.length;
+    search = cursor;
+    changed = true;
+  }
+  if (!changed) return { text: raw, changed: false };
+  return { text: out + raw.slice(cursor), changed: true };
+}
 
 /**
  * Removes named blocks that start a line, the same rule as `INJECTED_AT_LINE_START`. A tag named inside a sentence
@@ -115,9 +168,9 @@ export function stripNamedBlocks(raw: string, names: readonly string[]): { text:
   const removed: string[] = [];
   let s = raw;
   for (const name of names) {
-    const next = s.replace(blockRe(name, true), '');
-    if (next !== s) removed.push(name);
-    s = next;
+    const res = editNamedBlocks(s, name, { lineStart: true });
+    if (res.changed) removed.push(name);
+    s = res.text;
   }
   return { text: s.trim(), removed };
 }
@@ -126,7 +179,7 @@ export function stripNamedBlocks(raw: string, names: readonly string[]): { text:
 export function unwrapNamedBlocks(raw: string, names: readonly string[]): string {
   let s = raw;
   for (const name of names) {
-    s = s.replace(new RegExp(`^[ \\t]*<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, 'gm'), '$1');
+    s = editNamedBlocks(s, name, { lineStart: true, unwrap: true }).text;
   }
   return s;
 }
@@ -143,10 +196,10 @@ export function cleanPrompt(
 ): { text: string; interrupted: boolean; removed: string[] } {
   const removed: string[] = [];
   let s = raw;
-  for (const { name, re } of INJECTED_RES) {
-    const next = s.replace(re, '');
-    if (next !== s) removed.push(name);
-    s = next;
+  for (const { name, lineStart } of INJECTED_BLOCKS) {
+    const res = editNamedBlocks(s, name, { lineStart });
+    if (res.changed) removed.push(name);
+    s = res.text;
   }
   const extra = stripNamedBlocks(s, extras);
   removed.push(...extra.removed);
@@ -157,9 +210,9 @@ export function cleanPrompt(
   const name = tag(s, 'command-name');
   if (name) return { text: `${name} ${tag(s, 'command-args') ?? ''}`.trim(), interrupted: false, removed };
   // Command wrappers without a name carry nothing typed; the paste wrapper's tags go, its content stays (it is marked as pasted).
-  s = s
-    .replace(/<command-(?:message|args)>[\s\S]*?<\/command-(?:message|args)>/g, '')
-    .replace(/^[ \t]*<\/?pasted_content(?:\s[^>]*)?>[ \t]*$/gm, '');
+  s = editNamedBlocks(s, 'command-message', { lineStart: false, attrs: false }).text;
+  s = editNamedBlocks(s, 'command-args', { lineStart: false, attrs: false }).text;
+  s = s.replace(/^[ \t]*<\/?pasted_content(?:\s[^>\r\n]*)?>[ \t]*$/gm, '');
   return { text: s.trim(), interrupted: false, removed };
 }
 

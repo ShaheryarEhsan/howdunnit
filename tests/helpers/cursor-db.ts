@@ -31,8 +31,6 @@ export interface CursorWorkspace {
   id: string;
   /** Written as `workspace.json`. Omit the file by leaving this unset. */
   json?: unknown;
-  /** Legacy `ItemTable['composer.composerData'].allComposers` in this workspace's database. */
-  allComposers?: Record<string, unknown>[];
 }
 
 export interface CursorHome {
@@ -175,16 +173,4 @@ function writeWorkspace(userDir: string, ws: CursorWorkspace): void {
   const dir = join(userDir, 'workspaceStorage', ws.id);
   mkdirSync(dir, { recursive: true });
   if (ws.json !== undefined) writeFileSync(join(dir, 'workspace.json'), JSON.stringify(ws.json));
-  if (!ws.allComposers) return;
-  const db = new DatabaseSync(join(dir, 'state.vscdb'));
-  try {
-    db.exec('BEGIN');
-    db.exec('CREATE TABLE ItemTable (key TEXT, value TEXT)');
-    const insert = db.prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)');
-    insert.run('composer.composerData', Buffer.from(JSON.stringify({ allComposers: ws.allComposers })));
-    insert.run('workbench.panel.aichat', Buffer.from('x'.repeat(1000)));
-    db.exec('COMMIT');
-  } finally {
-    db.close();
-  }
 }
