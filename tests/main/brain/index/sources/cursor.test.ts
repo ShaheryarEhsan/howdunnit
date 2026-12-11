@@ -4,12 +4,13 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  rmSync,
   statSync,
   utimesSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
-import { readdir } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
@@ -129,70 +130,11 @@ describe('CursorSource.discover', () => {
     const home = writeCursorHome(user, {
       headers: [{ composerId: 'same', workspaceId: 'w', lastUpdatedAt: 9 }],
       data: [{ composerId: 'same', workspaceId: 'w', fsPath: 'c:\\proj', headers: 6, lastUpdatedAt: 8 }],
-      workspaces: [
-        {
-          id: 'w',
-          json: { folder: PROJ_URI },
-          allComposers: [{ composerId: 'same', lastUpdatedAt: 1, fullConversationHeadersOnly: [{}] }],
-        },
-      ],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const found = await new CursorSource(user).discover([PROJ]);
     expect(found.files).toHaveLength(1);
     expect(file(found.files, 'same')).toMatchObject({ path: join(home.dbPath, 'same'), size: 6 });
-  });
-
-  it('includes a legacy allComposers id the global index does not have, and does not repeat one it does', async () => {
-    const user = tempDir('cursor-legacy-');
-    writeCursorHome(user, {
-      headers: [{ composerId: 'global-1', workspaceId: 'w', lastUpdatedAt: 7 }],
-      workspaces: [
-        {
-          id: 'w',
-          json: { folder: PROJ_URI },
-          allComposers: [
-            { composerId: 'global-1', lastUpdatedAt: 1 },
-            { composerId: 'legacy-1', lastUpdatedAt: 15, fullConversationHeadersOnly: [{}, {}, {}, {}] },
-          ],
-        },
-      ],
-    });
-    const found = await new CursorSource(user).discover([PROJ]);
-    expect(ids(found.files)).toEqual(['global-1', 'legacy-1']);
-    expect(file(found.files, 'legacy-1')).toMatchObject({ inProjectDir: true, size: 4, mtimeMs: 15 });
-  });
-
-  it('uses a legacy folder for a composerData chat that has no workspace of its own', async () => {
-    const user = tempDir('cursor-legacy-data-');
-    const home = writeCursorHome(user, {
-      headersTable: false,
-      data: [
-        {
-          composerId: 'migrated',
-          raw: JSON.stringify({ fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] }),
-        },
-      ],
-      extraKv: [
-        {
-          key: 'bubbleId:migrated:u1',
-          value: JSON.stringify({ _v: 3, type: 1, text: 'kept', createdAt: '2026-03-01T12:00:00.000Z' }),
-        },
-      ],
-      workspaces: [
-        {
-          id: 'w',
-          json: { folder: PROJ_URI },
-          allComposers: [{ composerId: 'migrated', lastUpdatedAt: 9, fullConversationHeadersOnly: [{}] }],
-        },
-      ],
-    });
-    const src = new CursorSource(user);
-    const found = await src.discover([PROJ]);
-    expect(ids(found.files)).toEqual(['migrated']);
-    expect(file(found.files, 'migrated').path).toBe(join(home.dbPath, 'migrated'));
-    const parsed = await src.parse(file(found.files, 'migrated'), [PROJ]);
-    expect(parsed.cwds).toEqual(['c:\\proj']);
-    expect(parsed.docs.map((doc) => doc.text)).toContain('User: kept');
   });
 
   it('drops a chat with no folder', async () => {
@@ -216,47 +158,6 @@ describe('CursorSource.discover', () => {
     const found = await new CursorSource(user).discover([PROJ]);
     expect(ids(found.files)).toEqual(['kept']);
     expect(found.unreadable).toEqual([]);
-  });
-
-  it('does not let an unrelated corrupt workspace database hold the history', async () => {
-    const user = tempDir('cursor-unrelated-');
-    writeCursorHome(user, {
-      headers: [{ composerId: 'kept', workspaceId: 'w' }],
-      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
-    });
-    const other = join(user, 'workspaceStorage', 'other');
-    mkdirSync(other, { recursive: true });
-    writeFileSync(join(other, 'workspace.json'), JSON.stringify({ folder: 'file:///c%3A/other' }));
-    writeFileSync(join(other, 'state.vscdb'), 'not a database');
-    const found = await new CursorSource(user).discover([PROJ]);
-    expect(ids(found.files)).toEqual(['kept']);
-    expect(found.unreadable).toEqual([]);
-  });
-
-  it('reads the global index once for a problem check and a discovery', async () => {
-    const user = tempDir('cursor-once-index-');
-    writeCursorHome(user, {
-      headers: [{ composerId: 'kept', workspaceId: 'w' }],
-      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
-    });
-    let scans = 0;
-    const orig = DatabaseSync.prototype.prepare;
-    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
-      this: DatabaseSync,
-      sql: string,
-    ) {
-      if (String(sql).includes('json_extract') && String(sql).includes("key >= 'composerData:'")) scans += 1;
-      return orig.call(this, sql);
-    });
-    try {
-      const src = new CursorSource(user);
-      expect(await src.readProblem()).toBeUndefined();
-      const found = await src.discover([PROJ]);
-      expect(ids(found.files)).toEqual(['kept']);
-      expect(scans).toBe(1);
-    } finally {
-      spy.mockRestore();
-    }
   });
 
   it('does not treat a bare drive as a project folder', async () => {
@@ -546,38 +447,6 @@ describe('CursorSource.discover', () => {
     expect(ids(await new CursorSource(user).discover(['proj']).then((r) => r.files))).toEqual([]);
   });
 
-  it('lists a legacy database and an unreadable workspace directory with the global database', async () => {
-    const user = tempDir('cursor-legacy-bad-');
-    const home = writeCursorHome(user, {
-      headers: [{ composerId: 'kept', workspaceId: 'good' }],
-      workspaces: [
-        { id: 'good', json: { folder: PROJ_URI } },
-        { id: 'legacy', json: { folder: PROJ_URI }, allComposers: [{ composerId: 'old', lastUpdatedAt: 4 }] },
-      ],
-    });
-    writeFileSync(join(user, 'workspaceStorage', 'legacy', 'state.vscdb'), 'not a database');
-    const found = await new CursorSource(user).discover([PROJ]);
-    expect(ids(found.files)).toEqual(['kept']);
-    const legacyDir = join(user, 'workspaceStorage', 'legacy');
-    expect(found.unreadable).toContain(legacyDir);
-    expect(found.unreadable.some((dir) => isInside(join(home.dbPath, 'old'), dir))).toBe(true);
-
-    const listed = tempDir('cursor-list-');
-    const listedHome = writeCursorHome(listed, {
-      headers: [{ composerId: 'kept', workspaceId: 'good' }],
-      workspaces: [{ id: 'good', json: { folder: PROJ_URI } }],
-    });
-    const denied = Object.assign(new Error('denied'), { code: 'EACCES' });
-    const again = await new CursorSource(listed, {
-      readdir: async (path, opts) => {
-        if (String(path).includes('workspaceStorage')) throw denied;
-        return readdir(path, opts);
-      },
-    }).discover([PROJ]);
-    expect(again.unreadable).toContain(join(listed, 'workspaceStorage'));
-    expect(again.unreadable.some((dir) => isInside(join(listedHome.dbPath, 'kept'), dir))).toBe(true);
-  });
-
   it('agrees when a data page in the middle of the database is corrupt', async () => {
     const user = tempDir('cursor-pages-');
     const data = Array.from({ length: 400 }, (_, i) => ({
@@ -815,7 +684,7 @@ describe('CursorSource.discover', () => {
     const user = tempDir('cursor-readonly-');
     writeCursorHome(user, {
       headers: [{ composerId: 'proj-chat', workspaceId: 'w' }],
-      workspaces: [{ id: 'w', json: { folder: PROJ_URI }, allComposers: [{ composerId: 'legacy-1' }] }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const seen = new WeakSet<object>();
     let handles = 0;
@@ -838,11 +707,8 @@ describe('CursorSource.discover', () => {
       return orig.call(this, sql);
     });
     try {
-      expect(ids(await new CursorSource(user).discover([PROJ]).then((r) => r.files))).toEqual([
-        'legacy-1',
-        'proj-chat',
-      ]);
-      expect(handles).toBeGreaterThanOrEqual(2);
+      expect(ids(await new CursorSource(user).discover([PROJ]).then((r) => r.files))).toEqual(['proj-chat']);
+      expect(handles).toBeGreaterThanOrEqual(1);
     } finally {
       spy.mockRestore();
     }
@@ -885,9 +751,7 @@ describe('CursorSource.discover', () => {
     const home = writeCursorHome(user, {
       headers: [{ composerId: 'proj-chat', workspaceId: 'w', lastUpdatedAt: 3 }],
       data: [{ composerId: 'proj-chat', workspaceId: 'w', headers: 1 }],
-      workspaces: [
-        { id: 'w', json: { folder: PROJ_URI }, allComposers: [{ composerId: 'legacy-1', lastUpdatedAt: 4 }] },
-      ],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const before = readFileSync(home.dbPath);
     const mtime = statSync(home.dbPath).mtimeMs;
@@ -979,6 +843,35 @@ describe('CursorSource.readProblem', () => {
     const src = new CursorSource(user);
     expect(await src.readProblem()).toBeUndefined();
     expect(await src.discover([PROJ])).toEqual({ files: [], unreadable: [] });
+  });
+
+  it('returns a problem instead of rejecting when the database disappears right after the initial stat', async () => {
+    const user = tempDir('cursor-vanish-after-stat-');
+    const makeSource = (): { src: CursorSource; dbPath: string } => {
+      const home = writeCursorHome(user, {
+        headers: [{ composerId: 'kept', workspaceId: 'w' }],
+        workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+      });
+      let seenDb = 0;
+      const droppingStat = (async (path, opts) => {
+        const info = await stat(path, opts as never);
+        if (String(path) === home.dbPath) {
+          seenDb += 1;
+          if (seenDb === 1) rmSync(home.dbPath);
+        }
+        return info;
+      }) as typeof stat;
+      return { src: new CursorSource(user, { stat: droppingStat }), dbPath: home.dbPath };
+    };
+    const first = makeSource();
+    const problem = await first.src.readProblem();
+    expect(problem).toEqual(expect.any(String));
+    expect(problem).not.toBe('');
+    expect(problem).not.toContain(first.dbPath);
+    expect(problem).not.toContain('state.vscdb');
+
+    const second = makeSource();
+    await expect(second.src.discover([PROJ])).resolves.toEqual({ files: [], unreadable: [second.dbPath] });
   });
 
   it('names a database that has only agentKv rows and no composer index', async () => {

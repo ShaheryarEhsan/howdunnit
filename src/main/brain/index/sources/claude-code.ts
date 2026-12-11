@@ -12,7 +12,7 @@ import { sessionTitleDoc } from '../doc-text';
 import { chunkText } from '../text';
 import type { DocKind, NewDoc } from '../../types';
 import { SECRET_MARK } from './constants';
-import { ExchangeBuilder, feedPrompt } from './exchanges';
+import { editNamedBlocks, ExchangeBuilder, feedPrompt } from './exchanges';
 import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from './types';
 
 interface Block {
@@ -164,7 +164,8 @@ const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}
 const headTail = (s: string): string =>
   s.length <= RESULT_HEAD + RESULT_TAIL ? s : `${s.slice(0, RESULT_HEAD)}\n…\n${s.slice(-RESULT_TAIL)}`;
 /** User text with harness reminder blocks removed. The exchange cleaner is separate: it also drops other injected blocks. */
-export const stripNoise = (s: string): string => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+export const stripNoise = (s: string): string =>
+  editNamedBlocks(s, 'system-reminder', { lineStart: false, attrs: false }).text.trim();
 
 function resultText(content: unknown): string {
   if (typeof content === 'string') return content;

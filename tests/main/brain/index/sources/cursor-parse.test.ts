@@ -1083,6 +1083,19 @@ describe('CursorSource.parse', () => {
     expect(stored).not.toContain('<user_query>');
   });
 
+  it('cleans a 260 KB user bubble of unclosed wrapper tags without going quadratic', async () => {
+    const unclosed = ' <timestamp tz="utc">\n'.repeat(13_000);
+    const text = `<timestamp>noon</timestamp>\n<user_query>Why SKIP LOCKED?</user_query>\n${unclosed}`;
+    expect(text.length).toBeGreaterThan(260_000);
+    const start = performance.now();
+    const parsed = await cursorPrompt(text);
+    const elapsedMs = performance.now() - start;
+    expect(parsed.exchanges[0]?.userText).toContain('Why SKIP LOCKED?');
+    expect(parsed.docs[0]?.text).toContain('Why SKIP LOCKED?');
+    expect(parsed.docs[0]?.text).not.toContain('noon');
+    expect(elapsedMs).toBeLessThan(1000);
+  });
+
   it('does not discover a colon id that is only in composerData', async () => {
     const userDir = tempDir('cur-colon-data-');
     writeCursorHome(userDir, {
@@ -1097,70 +1110,42 @@ describe('CursorSource.parse', () => {
     expect(found.files.map((file) => file.sessionId)).toEqual(['good-chat']);
   });
 
-  it('does not discover a colon id that is only in a legacy list', async () => {
-    const userDir = tempDir('cur-colon-legacy-');
-    writeCursorHome(userDir, {
-      headers: [],
-      headersTable: true,
-      kvTable: false,
-      workspaces: [
-        {
-          id: 'w',
-          json: { folder: FOLDER_URI },
-          allComposers: [{ composerId: 'good-chat' }, { composerId: 'bad:chat' }],
-        },
-      ],
-    });
-    const found = await new CursorSource(userDir).discover([FOLDER]);
-    expect(found.files.map((file) => file.sessionId).sort()).toEqual(['good-chat']);
-  });
-
-  it('uses the legacy list folder when the index has no row for the chat', async () => {
-    const userDir = tempDir('cur-legacy-only-');
-    const home = writeCursorHome(userDir, {
-      headersTable: false,
-      kvTable: false,
-      workspaces: [
-        {
-          id: 'w',
-          json: { folder: FOLDER_URI },
-          allComposers: [{ composerId: 'legacy-chat' }],
-        },
-      ],
-    });
-    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, 'legacy-chat'), [FOLDER]);
-    expect(parsed.cwds).toEqual([FOLDER]);
-  });
-
-  it('keeps the index folder when a legacy list names another folder', async () => {
-    const userDir = tempDir('cur-legacy-lose-');
-    const home = writeCursorHome(userDir, {
-      headers: [{ composerId: 'both', workspaceId: 'w-proj' }],
-      workspaces: [
-        { id: 'w-proj', json: { folder: FOLDER_URI } },
-        {
-          id: 'w-other',
-          json: { folder: 'file:///c%3A/other' },
-          allComposers: [{ composerId: 'both' }],
-        },
-      ],
-    });
-    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, 'both'), [FOLDER]);
-    expect(parsed.cwds).toEqual([FOLDER]);
-    expect(parsed.cwds).not.toContain('c:\\other');
-  });
-
-  it('returns the header folder and no documents when the database has no cursorDiskKV table', async () => {
-    const userDir = tempDir('cur-no-kv-');
-    const home = writeCursorHome(userDir, {
+  it('throws when a listed chat is missing cursorDiskKV, composerData or bubbleId rows', async () => {
+    const noKv = tempDir('cur-no-kv-');
+    const noKvHome = writeCursorHome(noKv, {
       headers: [{ composerId: ID, workspaceId: 'w' }],
       kvTable: false,
       workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
     });
-    const parsed = await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
-    expect(parsed.cwds).toEqual([FOLDER]);
-    expect(parsed.docs).toEqual([]);
-    expect(parsed.malformedLines).toBe(0);
+    await expect(new CursorSource(noKv).parse(session(noKvHome.dbPath, ID), [FOLDER])).rejects.toThrow(noKv);
+    await expect(new CursorSource(noKv).parse(session(noKvHome.dbPath, ID), [FOLDER])).rejects.not.toThrow(
+      /state\.vscdb|globalStorage/,
+    );
+
+    const noData = tempDir('cur-no-data-');
+    const noDataHome = writeCursorHome(noData, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    await expect(new CursorSource(noData).parse(session(noDataHome.dbPath, ID), [FOLDER])).rejects.toThrow(noData);
+
+    const noBubbles = tempDir('cur-no-bubbles-');
+    const noBubblesHome = writeCursorHome(noBubbles, {
+      headers: [{ composerId: ID, workspaceId: 'w' }],
+      data: [
+        composer(ID, {
+          name: 'Dropped messages',
+          fullConversationHeadersOnly: [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'a1', type: 2 },
+          ],
+        }),
+      ],
+      workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+    });
+    await expect(new CursorSource(noBubbles).parse(session(noBubblesHome.dbPath, ID), [FOLDER])).rejects.toThrow(
+      noBubbles,
+    );
   });
 
   it('asks the bubble query for this id up to the semicolon bound', async () => {

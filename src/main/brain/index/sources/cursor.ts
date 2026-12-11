@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,33 +17,29 @@ const CURSOR_INJECTED = ['timestamp', 'system_notification'];
 /** A tag Cursor wraps the real prompt in. The tags go; the text inside is the prompt. */
 const CURSOR_UNWRAP = ['user_query'];
 
-/** Lists workspace folders. A test can make this fail; discovery otherwise uses the real directory listing. */
-type ListDirs = (
-  path: string,
-  options: { withFileTypes: true },
-) => Promise<readonly { name: string; isDirectory(): boolean }[]>;
-
 /**
  * Cursor keeps every project's chats in one global SQLite file and maps them to folders. Discovery reads the
- * `composerHeaders` table, the `composerData:` key range and each workspace's `workspace.json` (plus a legacy
- * `allComposers` list for ids the global index does not have). It never scans `agentKv:`, `bubbleId:` or `checkpointId:`.
- * Parsing one chat reads that chat's `composerData:<id>` row and its `bubbleId:<id>:` range, then resolves the folder
- * again with the same mapping.
+ * `composerHeaders` table, the `composerData:` key range and each workspace's `workspace.json`. It never scans
+ * `agentKv:`, `bubbleId:` or `checkpointId:`. Parsing one chat reads that chat's `composerData:<id>` row and its
+ * `bubbleId:<id>:` range, then resolves the folder again with the same mapping.
  */
+/** The stat call `CursorSource` makes when checking and opening the database. Only a test passes its own. */
+export interface CursorFs {
+  stat: typeof stat;
+}
+
 export class CursorSource implements HistorySource {
   readonly id = 'cursor';
   readonly userDir: string;
-  private readonly listDir: ListDirs;
-  /** One successful global-index read, reused while the database stamp is unchanged. */
-  private indexCache?: { key: string; chats: Map<string, Chat> };
+  private readonly fs: CursorFs;
 
-  constructor(cursorUserDir?: string, io?: { readdir?: ListDirs }) {
+  constructor(cursorUserDir?: string, fileSystem: CursorFs = { stat }) {
+    this.fs = fileSystem;
     const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
     // Vitest sets HOWDUNNIT_CURSOR_DIR to an empty temp folder. A packaged app never reads it: the variable
     // is consulted only while Vitest is running, so it is not a user option.
     const isolated = process.env.VITEST ? process.env.HOWDUNNIT_CURSOR_DIR : undefined;
     this.userDir = cursorUserDir ?? isolated ?? join(base, 'Cursor', 'User');
-    this.listDir = io?.readdir ?? readdir;
   }
 
   /**
@@ -61,7 +57,6 @@ export class CursorSource implements HistorySource {
     if (!loaded.chats) return loaded.problem ? { files: [], unreadable: [dbPath] } : { files: [], unreadable: [] };
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
-    await this.addLegacy(loaded.chats, unreadable, cache, roots);
     const files = await this.filesFor(loaded.chats, roots, unreadable, cache);
     // Session paths are `<state.vscdb>\<id>`. A workspace directory is not a parent of those paths, so sync's
     // isInside check only holds them when the database path itself is listed.
@@ -81,7 +76,7 @@ export class CursorSource implements HistorySource {
 
   /**
    * One chat: message documents and exchanges, in header order, with the same prompt rules as Claude Code.
-   * Tool calls are not read. A malformed bubble is skipped and counted; it never throws.
+   * Tool calls are not read. A malformed bubble is skipped and counted; missing chat rows throw so sync keeps what it stored.
    */
   async parse(file: SessionFile, _roots: string[], _opts: { sharedNames?: string[] } = {}): Promise<ParsedSession> {
     // A colon or semicolon in an untrusted id would make the key range include another chat.
@@ -91,7 +86,7 @@ export class CursorSource implements HistorySource {
     // folder, and sync would delete the documents it already stored. The message names the user folder only.
     let before: FileStamp;
     try {
-      before = await fileStamp(dbPath);
+      before = await fileStamp(dbPath, this.fs.stat);
     } catch (err) {
       throw new Error(readFailure(this.userDir, err), { cause: err });
     }
@@ -104,9 +99,9 @@ export class CursorSource implements HistorySource {
     };
     let parsed: ParsedSession;
     try {
-      parsed = await readOnce(await openReadOnly(dbPath));
+      parsed = await readOnce(await openReadOnly(dbPath, this.fs.stat));
     } catch (err) {
-      if (before.wal || !(await stampChanged(before, dbPath)))
+      if (before.wal || !(await stampChanged(before, dbPath, this.fs.stat)))
         throw new Error(readFailure(this.userDir, err), { cause: err });
       try {
         return await readOnce(openRetry(dbPath));
@@ -115,7 +110,7 @@ export class CursorSource implements HistorySource {
       }
     }
     // Same re-check as discovery: an immutable read misses a wal that appears while it runs.
-    if (before.wal || !(await stampChanged(before, dbPath))) return parsed;
+    if (before.wal || !(await stampChanged(before, dbPath, this.fs.stat))) return parsed;
     try {
       return await readOnce(openRetry(dbPath));
     } catch (err) {
@@ -123,33 +118,27 @@ export class CursorSource implements HistorySource {
     }
   }
 
-  /** One chat from an already-open database. A workspace that exists but cannot be read is thrown, not stored as no folder. */
+  /** One chat from an already-open database. Missing rows or an unreadable workspace throw so stored history stays. */
   private async readSession(db: DatabaseSync, file: SessionFile): Promise<ParsedSession> {
     const parsed = emptySession(file, Object.create(null) as Record<string, number>);
     const folder = await this.folderForChat(db, file.sessionId);
     if (folder) parsed.cwds = [folder];
-    if (!tableExists(db, 'cursorDiskKV')) return parsed;
+    if (!tableExists(db, 'cursorDiskKV')) throw new Error(readFailure(this.userDir));
     const composer = readComposer(db, file.sessionId);
+    if (!composer.present) throw new Error(readFailure(this.userDir));
     if (composer.malformed) parsed.malformedLines++;
     const bubbles = readBubbles(db, file.sessionId);
+    if (missingBubbleRows(composer.headers, bubbles)) throw new Error(readFailure(this.userDir));
     readChat(parsed, file, composer, bubbles);
     return parsed;
   }
 
-  /**
-   * The folder for this composer id only: its header row, its composerData row, and that workspace file.
-   * A legacy list is read only when the global index has no row for the id.
-   */
+  /** The folder for this composer id only: its header row, its composerData row, and that workspace file. */
   private async folderForChat(db: DatabaseSync, id: string): Promise<string | undefined> {
     const chat = readChatRow(db, id);
     const unreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
-    let folder = await this.folderOf(chat, unreadable, cache);
-    if (!folder) {
-      const legacy = new Map<string, Chat>();
-      await this.addLegacy(legacy, unreadable, cache);
-      folder = legacy.get(id)?.legacy?.folder;
-    }
+    const folder = await this.folderOf(chat, unreadable, cache);
     if (folder) return folder;
     if (unreadable.length) throw new Error(readFailure(this.userDir));
     return undefined;
@@ -174,7 +163,7 @@ export class CursorSource implements HistorySource {
    */
   private async loadIndex(): Promise<{ chats?: Map<string, Chat>; problem?: string }> {
     try {
-      const info = await stat(this.userDir);
+      const info = await this.fs.stat(this.userDir);
       if (!info.isDirectory()) return {};
     } catch (err) {
       if (isGone(err)) return {};
@@ -182,17 +171,16 @@ export class CursorSource implements HistorySource {
     }
     const dbPath = this.dbPath();
     try {
-      await stat(dbPath);
+      await this.fs.stat(dbPath);
     } catch (err) {
       if (isGone(err)) return {};
       return { problem: readFailure(this.userDir, err) };
     }
-    const before = await fileStamp(dbPath);
-    const cached = this.cachedIndex(before);
-    if (cached) return cached;
+    let before: FileStamp;
     let db: DatabaseSync;
     try {
-      db = await openReadOnly(dbPath);
+      before = await fileStamp(dbPath, this.fs.stat);
+      db = await openReadOnly(dbPath, this.fs.stat);
     } catch (err) {
       return { problem: readFailure(this.userDir, err) };
     }
@@ -205,111 +193,16 @@ export class CursorSource implements HistorySource {
     } finally {
       db.close();
     }
-    const changed = !before.wal && (await stampChanged(before, dbPath));
-    if (!changed) return failed ? { problem: readFailure(this.userDir, failed) } : this.remember(before, first!);
+    const changed = !before.wal && (await stampChanged(before, dbPath, this.fs.stat));
+    if (!changed) return failed ? { problem: readFailure(this.userDir, failed) } : first!;
     let again: DatabaseSync | undefined;
     try {
       again = openRetry(dbPath);
-      return this.remember(before, scanIndex(again, this.userDir));
+      return scanIndex(again, this.userDir);
     } catch (err) {
       return { problem: readFailure(this.userDir, err) };
     } finally {
       again?.close();
-    }
-  }
-
-  private cachedIndex(stamp: FileStamp): { chats: Map<string, Chat> } | undefined {
-    if (this.indexCache?.key !== this.stampKey(stamp)) return undefined;
-    return { chats: this.copyChats(this.indexCache.chats) };
-  }
-
-  private remember(stamp: FileStamp, result: { chats?: Map<string, Chat>; problem?: string }) {
-    if (!result.chats) return result;
-    this.indexCache = { key: this.stampKey(stamp), chats: this.copyChats(result.chats) };
-    return { chats: this.copyChats(result.chats) };
-  }
-
-  private stampKey(stamp: FileStamp): string {
-    return `${stamp.size}:${stamp.mtimeMs}:${stamp.wal}`;
-  }
-
-  private copyChats(chats: Map<string, Chat>): Map<string, Chat> {
-    const copy = new Map<string, Chat>();
-    for (const [id, chat] of chats) {
-      copy.set(id, {
-        ...chat,
-        table: chat.table ? { ...chat.table } : undefined,
-        data: chat.data ? { ...chat.data } : undefined,
-        legacy: chat.legacy ? { ...chat.legacy } : undefined,
-      });
-    }
-    return copy;
-  }
-
-  /** Workspace databases still list chats the global index missed. An id already found keeps its row. */
-  private async addLegacy(
-    chats: Map<string, Chat>,
-    unreadable: string[],
-    cache: FolderCache,
-    roots?: string[],
-  ): Promise<void> {
-    const storage = join(this.userDir, 'workspaceStorage');
-    let entries;
-    try {
-      entries = await this.listDir(storage, { withFileTypes: true });
-    } catch (err) {
-      if (!isGone(err)) unreadable.push(storage);
-      return;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !safeSegment(entry.name)) continue;
-      await this.addWorkspaceLegacy(entry.name, chats, unreadable, cache, roots);
-    }
-  }
-
-  private async addWorkspaceLegacy(
-    id: string,
-    chats: Map<string, Chat>,
-    unreadable: string[],
-    cache: FolderCache,
-    roots?: string[],
-  ): Promise<void> {
-    const dir = this.workspaceDir(id);
-    const folder = await this.folderFor(id, unreadable, cache);
-    if (!folder || (roots && !roots.some((root) => isInside(folder, root)))) return;
-    const dbPath = join(dir, 'state.vscdb');
-    try {
-      await stat(dbPath);
-    } catch (err) {
-      if (!isGone(err)) markUnreadable(unreadable, dir);
-      return;
-    }
-    let db: DatabaseSync | undefined;
-    try {
-      db = await openReadOnly(dbPath);
-      if (!tableExists(db, 'ItemTable')) return;
-      const row = db.prepare(LEGACY_SQL).get();
-      const parsed = row ? jsonOf(row.value) : undefined;
-      if (!isBag(parsed) || !Array.isArray(parsed.allComposers)) return;
-      for (const item of parsed.allComposers) {
-        if (!isBag(item) || !chatId(item.composerId)) continue;
-        const legacy = {
-          folder,
-          createdAt: item.createdAt,
-          lastUpdatedAt: item.lastUpdatedAt,
-          headers: headerCount(item.fullConversationHeadersOnly),
-        };
-        const existing = chats.get(item.composerId);
-        if (existing) {
-          if (!existing.legacy) existing.legacy = legacy;
-          continue;
-        }
-        chats.set(item.composerId, { id: item.composerId, legacy });
-      }
-    } catch {
-      markUnreadable(unreadable, dir);
-    } finally {
-      db?.close();
     }
   }
 
@@ -331,14 +224,14 @@ export class CursorSource implements HistorySource {
         sessionId: chat.id,
         inProjectDir: roots.some((root) => pathKey(root) === pathKey(folder)),
         folderName: encodeProjectPath(folder),
-        size: chat.data?.headers ?? chat.legacy?.headers ?? 0,
+        size: chat.data?.headers ?? 0,
         mtimeMs: mtimeOf(chat),
       });
     }
     return files;
   }
 
-  /** Table workspace, then composerData's workspace id, then its `fsPath`, then a legacy list. The first folder wins. */
+  /** Table workspace, then composerData's workspace id, then its `fsPath`. The first folder wins. */
   private async folderOf(chat: Chat, unreadable: string[], cache: FolderCache): Promise<string | undefined> {
     const fromTable = typeof chat.table?.workspaceId === 'string' ? chat.table.workspaceId : undefined;
     if (fromTable) {
@@ -349,7 +242,7 @@ export class CursorSource implements HistorySource {
       const folder = await this.folderFor(chat.data.workspaceId, unreadable, cache);
       if (folder) return folder;
     }
-    return chat.data?.fsPath ?? chat.legacy?.folder;
+    return chat.data?.fsPath;
   }
 
   /**
@@ -392,7 +285,6 @@ interface Chat {
   skip?: boolean;
   table?: { workspaceId: unknown; createdAt: unknown; lastUpdatedAt: unknown };
   data?: DataFields;
-  legacy?: { folder: string; createdAt: unknown; lastUpdatedAt: unknown; headers: number };
 }
 
 interface DataFields {
@@ -415,8 +307,8 @@ const jsonTime = (path: string): string =>
 const columnTime = (column: string): string =>
   `CASE WHEN typeof(${column}) IN ('integer', 'real') THEN CAST(${column} AS REAL) ELSE ${column} END AS ${column}`;
 
-// The character after ':' keeps the range to this prefix and nothing past it (`agentKv:`, `bubbleId:`, `checkpointId:`).
-// json_extract pulls the fields discovery needs; the rest of a multi-megabyte composerData value stays in the file.
+// The character after ':' keeps the range to this prefix and skips `agentKv:`, `bubbleId:` and `checkpointId:`.
+// SQLite still reads and parses each `composerData:` value in full; `json_extract` only avoids copying the whole JSON into JS.
 const DATA_ROWS = `SELECT key,
     json_extract(value, '$.workspaceIdentifier.id') AS workspaceId,
     json_extract(value, '$.workspaceIdentifier.uri.fsPath') AS fsPath,
@@ -428,7 +320,7 @@ const DATA_ROWS = `SELECT key,
 const DATA_EXISTS =
   "SELECT 1 AS present FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;' LIMIT 1";
 const HEADER_ROWS = `SELECT composerId, workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders`;
-const LEGACY_SQL = "SELECT value FROM ItemTable WHERE key = 'composer.composerData'";
+const HEADER_ROWS_SUB = `SELECT composerId, workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')}, isSubagent FROM composerHeaders`;
 const TABLE_SQL = 'SELECT 1 AS present FROM sqlite_master WHERE type = ? AND name = ?';
 const DATA_PREFIX = 'composerData:';
 
@@ -474,15 +366,15 @@ interface FileStamp {
   wal: boolean;
 }
 
-async function fileStamp(dbPath: string): Promise<FileStamp> {
-  const info = await stat(dbPath);
-  return { size: info.size, mtimeMs: info.mtimeMs, wal: await hotJournal(dbPath) };
+async function fileStamp(dbPath: string, statFn: typeof stat = stat): Promise<FileStamp> {
+  const info = await statFn(dbPath);
+  return { size: info.size, mtimeMs: info.mtimeMs, wal: await hotJournal(dbPath, statFn) };
 }
 
-async function hotJournal(dbPath: string): Promise<boolean> {
+async function hotJournal(dbPath: string, statFn: typeof stat = stat): Promise<boolean> {
   for (const suffix of ['-wal', '-journal']) {
     try {
-      await stat(`${dbPath}${suffix}`);
+      await statFn(`${dbPath}${suffix}`);
       return true;
     } catch (err) {
       if (!isGone(err)) return true;
@@ -491,11 +383,11 @@ async function hotJournal(dbPath: string): Promise<boolean> {
   return false;
 }
 
-/** True when a writer started during an immutable read: a new `-wal`, or the database file itself moved. */
-async function stampChanged(before: FileStamp, dbPath: string): Promise<boolean> {
+/** True when a writer started during an immutable read: a side file appeared, or the database file itself moved. */
+async function stampChanged(before: FileStamp, dbPath: string, statFn: typeof stat = stat): Promise<boolean> {
   let after: FileStamp;
   try {
-    after = await fileStamp(dbPath);
+    after = await fileStamp(dbPath, statFn);
   } catch {
     return true;
   }
@@ -509,8 +401,6 @@ function tableExists(db: DatabaseSync, name: string): boolean {
 function hasComposerData(db: DatabaseSync): boolean {
   return db.prepare(DATA_EXISTS).get() !== undefined;
 }
-
-const HEADER_ROWS_SUB = 'SELECT composerId, workspaceId, createdAt, lastUpdatedAt, isSubagent FROM composerHeaders';
 
 /** True when the header table has the subagent flag. Older fixtures and databases do not. */
 function hasSubagentColumn(db: DatabaseSync): boolean {
@@ -559,27 +449,6 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
   return chats;
 }
 
-function jsonOf(value: unknown): Bag | undefined {
-  const text = textOf(value);
-  if (text === undefined) return undefined;
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    return isBag(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function textOf(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
-  if (value instanceof Uint8Array) return Buffer.from(value).toString('utf8');
-  return undefined;
-}
-
-function headerCount(value: unknown): number {
-  return Array.isArray(value) ? value.length : 0;
-}
-
 /** Matches the index connection in `store/schema.ts`. A non-immutable open waits out a short lock. */
 const BUSY_MS = 2000;
 
@@ -588,8 +457,8 @@ const BUSY_MS = 2000;
  * create side files beside Cursor's file. A side file that is already there is opened with a normal read-only
  * connection, because immutable ignores it.
  */
-async function openReadOnly(dbPath: string): Promise<DatabaseSync> {
-  if (await hotJournal(dbPath)) return openRetry(dbPath);
+async function openReadOnly(dbPath: string, statFn: typeof stat = stat): Promise<DatabaseSync> {
+  if (await hotJournal(dbPath, statFn)) return openRetry(dbPath);
   const uri = pathToFileURL(dbPath);
   uri.searchParams.set('mode', 'ro');
   uri.searchParams.set('immutable', '1');
@@ -633,15 +502,15 @@ function windowsPath(p: string): string | undefined {
   return /^[A-Za-z]:\\/.test(s) ? s : undefined;
 }
 
-/** The newest finite `lastUpdatedAt`, or else the newest finite `createdAt`. A legacy-only chat uses its own stamps. */
+/** The newest finite `lastUpdatedAt`, or else the newest finite `createdAt`. */
 function mtimeOf(chat: Chat): number {
   const latest = (values: unknown[]): number | undefined => {
     const nums = values.map(epoch).filter((n): n is number => n !== undefined);
     return nums.length ? Math.max(...nums) : undefined;
   };
   return (
-    latest([chat.table?.lastUpdatedAt, chat.data?.lastUpdatedAt, chat.legacy?.lastUpdatedAt]) ??
-    latest([chat.table?.createdAt, chat.data?.createdAt, chat.legacy?.createdAt]) ??
+    latest([chat.table?.lastUpdatedAt, chat.data?.lastUpdatedAt]) ??
+    latest([chat.table?.createdAt, chat.data?.createdAt]) ??
     0
   );
 }
@@ -672,6 +541,7 @@ const BUBBLE_SQL = `SELECT key,
 const ONE_HEADER = `SELECT workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders WHERE composerId = ?`;
 
 interface ComposerRow {
+  present: boolean;
   name?: string;
   createdAt?: number;
   headers: ChatHeader[];
@@ -718,8 +588,8 @@ function wrongType(type: unknown, ...ok: string[]): boolean {
 
 function readComposer(db: DatabaseSync, id: string): ComposerRow {
   const row = db.prepare(COMPOSER_SQL).get(`composerData:${id}`);
-  if (!row) return { headers: [], malformed: false };
-  if (row.ok !== 1) return { headers: [], malformed: true };
+  if (!row) return { present: false, headers: [], malformed: false };
+  if (row.ok !== 1) return { present: true, headers: [], malformed: true };
   let malformed = false;
   let name: string | undefined;
   if (row.nameType === 'text' && typeof row.name === 'string') {
@@ -731,7 +601,12 @@ function readComposer(db: DatabaseSync, id: string): ComposerRow {
   } else if (wrongType(row.createdType, 'integer', 'real')) malformed = true;
   const headers = headerList(row.headersType, row.headers);
   if (headers.malformed) malformed = true;
-  return { name, createdAt, headers: headers.headers, malformed };
+  return { present: true, name, createdAt, headers: headers.headers, malformed };
+}
+
+function missingBubbleRows(headers: ChatHeader[], bubbles: BubbleRows): boolean {
+  const ids = headers.map((h) => h.id).filter((id): id is string => id !== undefined);
+  return ids.length > 0 && !ids.some((id) => bubbles.byId.has(id) || bubbles.bad.has(id));
 }
 
 function headerList(type: unknown, value: unknown): { headers: ChatHeader[]; malformed: boolean } {
