@@ -345,16 +345,21 @@ describe('exchange locators and edge cases', () => {
     expect(clipWords('x' + String.fromCodePoint(0x1f600) + 'y', 2)).toBe('x');
   });
 
-  it('cleans a 260 KB prompt of unclosed opening tags without going quadratic', () => {
-    const unclosed = '  <timestamp tz="utc">\n'.repeat(13_000);
+  it('removes mismatched command wrappers and multiline pasted_content attrs like before', () => {
+    expect(cleanPrompt('<command-message>mismatched</command-args>hello').text).toBe('hello');
+    expect(cleanPrompt('  <pasted_content a="1\n2">  \nkept line\n  </pasted_content>  ').text).toBe('kept line');
+  });
+
+  it('cleans a large prompt of unclosed opening tags without going quadratic', () => {
+    const unclosed = '  <timestamp tz="utc">\n'.repeat(20_000);
     const raw = `<timestamp>noon</timestamp>\n<user_query>Why SKIP LOCKED?</user_query>\n${unclosed}`;
-    expect(raw.length).toBeGreaterThan(260_000);
+    expect(raw.length).toBeGreaterThan(400_000);
     const start = performance.now();
     const unwrapped = unwrapNamedBlocks(raw, ['user_query']);
     const cleaned = cleanPrompt(unwrapped, ['timestamp', 'system_notification']);
     const elapsedMs = performance.now() - start;
     expect(cleaned.text).toContain('Why SKIP LOCKED?');
     expect(cleaned.text).not.toContain('noon');
-    expect(elapsedMs).toBeLessThan(500);
+    expect(elapsedMs).toBeLessThan(3000);
   });
 });

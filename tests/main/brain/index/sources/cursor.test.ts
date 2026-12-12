@@ -47,6 +47,7 @@ describe('CursorSource.discover', () => {
         { composerId: 'nested-chat', workspaceId: 'w-nested', lastUpdatedAt: 11 },
         { composerId: 'other-chat', workspaceId: 'w-other', lastUpdatedAt: 12 },
       ],
+      data: [{ composerId: 'proj-chat' }, { composerId: 'nested-chat' }, { composerId: 'other-chat' }],
       workspaces: [
         { id: 'w-proj', json: { folder: PROJ_URI } },
         { id: 'w-nested', json: { folder: 'file:///c%3A/proj/pkg' } },
@@ -73,6 +74,7 @@ describe('CursorSource.discover', () => {
         { composerId: 'proj-chat', workspaceId: 'w-proj' },
         { composerId: 'proj2-chat', workspaceId: 'w-proj2' },
       ],
+      data: [{ composerId: 'proj-chat' }, { composerId: 'proj2-chat' }],
       workspaces: [
         { id: 'w-proj', json: { folder: PROJ_URI } },
         { id: 'w-proj2', json: { folder: 'file:///c%3A/proj2' } },
@@ -91,6 +93,7 @@ describe('CursorSource.discover', () => {
         { composerId: 'by-id', workspaceId: 'w-proj', headers: 3 },
         { composerId: 'by-id-other', workspaceId: 'w-other', headers: 1 },
       ],
+      extraKv: [{ key: 'bubbleId:by-id:b', value: '{}' }],
       workspaces: [
         { id: 'w-proj', json: { folder: PROJ_URI } },
         { id: 'w-other', json: { folder: 'file:///c%3A/other' } },
@@ -115,6 +118,7 @@ describe('CursorSource.discover', () => {
         { composerId: 'by-path', fsPath: 'c:\\proj', headers: 4 },
         { composerId: 'by-path-other', fsPath: 'c:\\other', headers: 1 },
       ],
+      extraKv: [{ key: 'bubbleId:by-path:b', value: '{}' }],
     });
     const found = await new CursorSource(user).discover([PROJ]);
     expect(ids(found.files)).toEqual(['by-path']);
@@ -130,6 +134,7 @@ describe('CursorSource.discover', () => {
     const home = writeCursorHome(user, {
       headers: [{ composerId: 'same', workspaceId: 'w', lastUpdatedAt: 9 }],
       data: [{ composerId: 'same', workspaceId: 'w', fsPath: 'c:\\proj', headers: 6, lastUpdatedAt: 8 }],
+      extraKv: [{ key: 'bubbleId:same:b', value: '{}' }],
       workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const found = await new CursorSource(user).discover([PROJ]);
@@ -147,7 +152,7 @@ describe('CursorSource.discover', () => {
         { composerId: 'unknown', workspaceId: 'missing' },
         { composerId: 'climbs', workspaceId: '..' },
       ],
-      data: [{ composerId: 'no-info', createdAt: 1 }],
+      data: [{ composerId: 'kept' }, { composerId: 'no-info', createdAt: 1 }],
       workspaces: [
         { id: 'w-proj', json: { folder: PROJ_URI } },
         { id: 'empty', json: {} },
@@ -190,6 +195,7 @@ describe('CursorSource.discover', () => {
     const user = tempDir('cursor-hash-name-');
     writeCursorHome(user, {
       headers: [{ composerId: 'sharp', workspaceId: 'w' }],
+      data: [{ composerId: 'sharp' }],
       workspaces: [{ id: 'w', json: { folder: 'file:///c%3A/C%23' } }],
     });
     const found = await new CursorSource(user).discover(['c:\\C#']);
@@ -214,6 +220,7 @@ describe('CursorSource.discover', () => {
         { composerId: 'multi', workspaceId: 'w-multi' },
         { composerId: 'remote', workspaceId: 'w-remote' },
       ],
+      data: [{ composerId: 'kept' }, { composerId: 'multi' }, { composerId: 'remote' }],
       workspaces: [
         { id: 'w-proj', json: { folder: PROJ_URI } },
         { id: 'w-multi', json: { workspace: 'file:///c%3A/proj/app.code-workspace' } },
@@ -229,6 +236,7 @@ describe('CursorSource.discover', () => {
     const user = tempDir('cursor-retry-index-');
     writeCursorHome(user, {
       headers: [{ composerId: 'kept', workspaceId: 'w', lastUpdatedAt: 3 }],
+      data: [{ composerId: 'kept' }],
       workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const dbPath = join(user, 'globalStorage', 'state.vscdb');
@@ -270,6 +278,8 @@ describe('CursorSource.discover', () => {
         { composerId: 'table-last', lastUpdatedAt: 100, createdAt: 1 },
         { composerId: 'data-last', lastUpdatedAt: 20, createdAt: 2 },
         { composerId: 'table-created', createdAt: 5 },
+        { composerId: 'strs' },
+        { composerId: 'none' },
         { composerId: 'data-created', fsPath: 'c:\\proj', createdAt: 40 },
         {
           composerId: 'bad-stamp',
@@ -305,6 +315,7 @@ describe('CursorSource.discover', () => {
     const user = tempDir('cursor-folder-name-');
     writeCursorHome(user, {
       headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      data: [{ composerId: 'kept' }],
       workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const found = await new CursorSource(user).discover([PROJ]);
@@ -318,6 +329,7 @@ describe('CursorSource.discover', () => {
         { composerId: 'kept', workspaceId: 'w' },
         { composerId: 'bad#id', workspaceId: 'w' },
       ],
+      data: [{ composerId: 'kept' }, { composerId: 'bad#id' }],
       workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const found = await new CursorSource(user).discover([PROJ]);
@@ -342,7 +354,7 @@ describe('CursorSource.discover', () => {
       const found = await new CursorSource(user).discover([PROJ]);
       expect(ids(found.files)).toEqual(['proj-chat']);
       const queries = [...prepare.mock.calls, ...exec.mock.calls].map((call) => String(call[0]));
-      expect(queries.join('\n')).not.toMatch(/agentKv|bubbleId|checkpointId/);
+      expect(queries.join('\n')).not.toMatch(/agentKv|checkpointId|\$\.text/);
       const kv = queries.filter((q) => q.includes('cursorDiskKV') && !/explain/i.test(q));
       expect(kv.length).toBeGreaterThan(0);
       expect(kv.some((q) => q.includes('json_extract') && q.includes('json_valid'))).toBe(true);
@@ -354,8 +366,8 @@ describe('CursorSource.discover', () => {
             .all()
             .map((row) => String(row.detail))
             .join(' ');
-          // AND keeps one index search. OR is a multi-index read of every key, and no WHERE is a scan.
-          expect(detail).toContain('key>? AND key<?');
+          // AND keeps one index search; single-key lookup uses `key=?`. No query may fall back to SCAN.
+          expect(detail).toMatch(/key>\? AND key<\?|key=\?/);
           expect(detail).not.toMatch(/SCAN/);
         }
       } finally {
@@ -367,6 +379,73 @@ describe('CursorSource.discover', () => {
     }
   });
 
+  it('holds missing, invalid-JSON, bad-header, unusable-bubble-id and partial-bubble chats in unreadable without hiding healthy chats', async () => {
+    const user = tempDir('cursor-incomplete-chats-');
+    const home = writeCursorHome(user, {
+      headers: [
+        { composerId: 'healthy', workspaceId: 'w' },
+        { composerId: 'missing-data', workspaceId: 'w' },
+        { composerId: 'bad-json', workspaceId: 'w' },
+        { composerId: 'bad-headers-type', workspaceId: 'w' },
+        { composerId: 'no-bubble-id', workspaceId: 'w' },
+        { composerId: 'missing-all-bubbles', workspaceId: 'w' },
+        { composerId: 'missing-some-bubbles', workspaceId: 'w' },
+        { composerId: 'other-broken', workspaceId: 'w-other' },
+      ],
+      data: [
+        {
+          composerId: 'healthy',
+          raw: JSON.stringify({
+            fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }],
+          }),
+        },
+        { composerId: 'bad-json', raw: '{not-json' },
+        {
+          composerId: 'bad-headers-type',
+          raw: JSON.stringify({ fullConversationHeadersOnly: 'not-an-array' }),
+        },
+        {
+          composerId: 'no-bubble-id',
+          raw: JSON.stringify({ fullConversationHeadersOnly: [{ type: 1 }, { bubbleId: 'u1', type: 1 }] }),
+        },
+        {
+          composerId: 'missing-all-bubbles',
+          raw: JSON.stringify({ fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] }),
+        },
+        {
+          composerId: 'missing-some-bubbles',
+          raw: JSON.stringify({
+            fullConversationHeadersOnly: [
+              { bubbleId: 'u1', type: 1 },
+              { bubbleId: 'a1', type: 2 },
+            ],
+          }),
+        },
+      ],
+      extraKv: [
+        { key: 'bubbleId:healthy:u1', value: '{}' },
+        { key: 'bubbleId:no-bubble-id:u1', value: '{}' },
+        { key: 'bubbleId:missing-some-bubbles:u1', value: '{}' },
+      ],
+      workspaces: [
+        { id: 'w', json: { folder: PROJ_URI } },
+        { id: 'w-other', json: { folder: 'file:///c%3A/other' } },
+      ],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual(['healthy']);
+    expect(found.unreadable).toEqual([
+      join(home.dbPath, 'missing-data'),
+      join(home.dbPath, 'bad-json'),
+      join(home.dbPath, 'bad-headers-type'),
+      join(home.dbPath, 'no-bubble-id'),
+      join(home.dbPath, 'missing-all-bubbles'),
+      join(home.dbPath, 'missing-some-bubbles'),
+    ]);
+    expect(found.unreadable).not.toContain(home.dbPath);
+    expect(found.unreadable).not.toContain(join(home.dbPath, 'other-broken'));
+  });
+
   it('lists a workspace folder it cannot read and still returns the others', async () => {
     const user = tempDir('cursor-unreadable-');
     const home = writeCursorHome(user, {
@@ -374,6 +453,7 @@ describe('CursorSource.discover', () => {
         { composerId: 'good', workspaceId: 'good' },
         { composerId: 'hidden', workspaceId: 'bad' },
       ],
+      data: [{ composerId: 'good' }, { composerId: 'hidden' }],
       workspaces: [{ id: 'good', json: { folder: PROJ_URI } }],
     });
     mkdirSync(join(user, 'workspaceStorage', 'bad', 'workspace.json'), { recursive: true });
@@ -396,6 +476,7 @@ describe('CursorSource.discover', () => {
         { composerId: 'broken', raw: 'not-json' },
         { composerId: 'kept', fsPath: 'c:\\proj', headers: 1 },
       ],
+      extraKv: [{ key: 'bubbleId:kept:b', value: '{}' }],
     });
     const found = await new CursorSource(user).discover([PROJ]);
     expect(ids(found.files)).toEqual(['kept']);
@@ -434,6 +515,10 @@ describe('CursorSource.discover', () => {
         { composerId: 'kept', headers: 1 },
         { composerId: 'plain-path', fsPath: 'proj' },
         { composerId: 'drive-path', fsPath: 'c:\\proj', headers: 1 },
+      ],
+      extraKv: [
+        { key: 'bubbleId:kept:b', value: '{}' },
+        { key: 'bubbleId:drive-path:b', value: '{}' },
       ],
       workspaces: [
         { id: 'w', json: { folder: PROJ_URI } },
@@ -487,6 +572,9 @@ describe('CursorSource.discover', () => {
     writer
       .prepare('INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)')
       .run('wal-chat', 'w', 1, 2);
+    writer
+      .prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)')
+      .run('composerData:wal-chat', Buffer.from('{}'));
     writer.exec('COMMIT');
     expect(existsSync(`${home.dbPath}-wal`)).toBe(true);
     const seen = new WeakSet<object>();
@@ -522,6 +610,7 @@ describe('CursorSource.discover', () => {
     const user = tempDir('cursor-race-');
     const home = writeCursorHome(user, {
       headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      data: [{ composerId: 'kept' }],
       workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     expect(existsSync(`${home.dbPath}-wal`)).toBe(false);
@@ -546,6 +635,9 @@ describe('CursorSource.discover', () => {
               'INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)',
             )
             .run('during', 'w', 1, 3);
+          writer
+            .prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)')
+            .run('composerData:during', Buffer.from('{}'));
           writer.exec('COMMIT');
           writers.push(writer);
         } finally {
@@ -618,6 +710,7 @@ describe('CursorSource.discover', () => {
     const user = tempDir('cursor-readonly-');
     writeCursorHome(user, {
       headers: [{ composerId: 'proj-chat', workspaceId: 'w' }],
+      data: [{ composerId: 'proj-chat' }],
       workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const seen = new WeakSet<object>();
@@ -652,6 +745,7 @@ describe('CursorSource.discover', () => {
     const quiet = tempDir('cursor-nowal-');
     const quietHome = writeCursorHome(quiet, {
       headers: [{ composerId: 'kept', workspaceId: 'w' }],
+      data: [{ composerId: 'kept' }],
       workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const mode = new DatabaseSync(quietHome.dbPath);
@@ -672,6 +766,9 @@ describe('CursorSource.discover', () => {
     writer
       .prepare('INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)')
       .run('wal-chat', 'w', 1, 2);
+    writer
+      .prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)')
+      .run('composerData:wal-chat', Buffer.from('{}'));
     expect(existsSync(`${liveHome.dbPath}-wal`)).toBe(true);
     try {
       expect(ids(await new CursorSource(live).discover([PROJ]).then((r) => r.files))).toEqual(['wal-chat']);
@@ -685,6 +782,7 @@ describe('CursorSource.discover', () => {
     const home = writeCursorHome(user, {
       headers: [{ composerId: 'proj-chat', workspaceId: 'w', lastUpdatedAt: 3 }],
       data: [{ composerId: 'proj-chat', workspaceId: 'w', headers: 1 }],
+      extraKv: [{ key: 'bubbleId:proj-chat:b', value: '{}' }],
       workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const before = readFileSync(home.dbPath);
@@ -827,6 +925,7 @@ describe('CursorSource surface', () => {
     const user = tempDir('cursor-owns-');
     const home = writeCursorHome(user, {
       headers: [{ composerId: 'proj-chat', workspaceId: 'w' }],
+      data: [{ composerId: 'proj-chat' }],
       workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     const src = new CursorSource(user);

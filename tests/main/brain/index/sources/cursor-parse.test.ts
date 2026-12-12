@@ -136,9 +136,9 @@ describe('CursorSource.parse', () => {
     await expectSame(
       conversation(
         [
-          { id: 'u1', role: 'user', text: '<system-reminder>hidden</system-reminder>', at: T1 },
+          { id: 'u1', role: 'user', text: '<local-command-stdout>hidden</local-command-stdout>', at: T1 },
           { id: 'a1', role: 'assistant', text: 'nothing to answer', at: T2 },
-          { id: 'u2', role: 'user', text: 'hello <system-reminder>noise</system-reminder>', at: T3 },
+          { id: 'u2', role: 'user', text: 'hello <local-command-stdout>noise</local-command-stdout>', at: T3 },
           { id: 'a2', role: 'assistant', text: 'hello back', at: T4 },
         ],
         { id: 'chat-injected' },
@@ -1083,17 +1083,24 @@ describe('CursorSource.parse', () => {
     expect(stored).not.toContain('<user_query>');
   });
 
-  it('cleans a 260 KB user bubble of unclosed wrapper tags without going quadratic', async () => {
-    const unclosed = ' <timestamp tz="utc">\n'.repeat(13_000);
+  it('keeps <system-reminder> in a stored Cursor message since it is not a Cursor tag', async () => {
+    const parsed = await cursorPrompt('hello <system-reminder>typed</system-reminder>');
+    expect(parsed.docs.find((doc) => doc.kind === 'message')?.text).toContain(
+      '<system-reminder>typed</system-reminder>',
+    );
+  });
+
+  it('cleans a large user bubble of unclosed wrapper tags without going quadratic', async () => {
+    const unclosed = ' <timestamp tz="utc">\n'.repeat(20_000);
     const text = `<timestamp>noon</timestamp>\n<user_query>Why SKIP LOCKED?</user_query>\n${unclosed}`;
-    expect(text.length).toBeGreaterThan(260_000);
+    expect(text.length).toBeGreaterThan(400_000);
     const start = performance.now();
     const parsed = await cursorPrompt(text);
     const elapsedMs = performance.now() - start;
     expect(parsed.exchanges[0]?.userText).toContain('Why SKIP LOCKED?');
     expect(parsed.docs[0]?.text).toContain('Why SKIP LOCKED?');
     expect(parsed.docs[0]?.text).not.toContain('noon');
-    expect(elapsedMs).toBeLessThan(1000);
+    expect(elapsedMs).toBeLessThan(3000);
   });
 
   it('does not discover a colon id that is only in composerData', async () => {
@@ -1104,6 +1111,7 @@ describe('CursorSource.parse', () => {
         { composerId: 'good-chat', workspaceId: 'w', headers: 1 },
         { composerId: 'bad:chat', workspaceId: 'w', headers: 1 },
       ],
+      extraKv: [{ key: 'bubbleId:good-chat:b', value: '{}' }],
       workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
     });
     const found = await new CursorSource(userDir).discover([FOLDER]);

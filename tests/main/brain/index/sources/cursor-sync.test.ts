@@ -155,58 +155,106 @@ describe('Cursor chats through syncProject', () => {
     expect({ threw: Boolean(thrown), docsLeft: left > 0 }).toEqual({ threw: true, docsLeft: true });
   });
 
-  it('keeps stored documents and exchanges when a listed chat loses its composerData row', async () => {
-    const project = cursorProject('cursor-sync-missing-data-');
-    const built = home(project.userDir, project.folderUri, { last: 100 });
-    const src = open(project);
-    await sync(project, src);
-    const db = new DatabaseSync(built.dbPath);
-    db.prepare("DELETE FROM cursorDiskKV WHERE key = 'composerData:chat-1'").run();
-    db.prepare('UPDATE composerHeaders SET lastUpdatedAt = 999').run();
-    db.close();
-    let thrown: unknown;
-    try {
+  it('holds stored history and indexes healthy chats without failing sync when composerData or bubble rows are missing or incomplete', async () => {
+    const cases: Array<{ name: string; corrupt: (db: DatabaseSync) => void }> = [
+      {
+        name: 'missing-data',
+        corrupt: (db) => {
+          db.prepare("DELETE FROM cursorDiskKV WHERE key = 'composerData:chat-1'").run();
+        },
+      },
+      {
+        name: 'missing-all-bubbles',
+        corrupt: (db) => {
+          db.prepare("DELETE FROM cursorDiskKV WHERE key LIKE 'bubbleId:chat-1:%'").run();
+        },
+      },
+      {
+        name: 'missing-some-bubbles',
+        corrupt: (db) => {
+          db.prepare("DELETE FROM cursorDiskKV WHERE key = 'bubbleId:chat-1:a1'").run();
+        },
+      },
+      {
+        name: 'invalid-composer-json',
+        corrupt: (db) => {
+          db.prepare("UPDATE cursorDiskKV SET value = ? WHERE key = 'composerData:chat-1'").run(Buffer.from('{bad'));
+        },
+      },
+      {
+        name: 'wrong-headers-type',
+        corrupt: (db) => {
+          db.prepare("UPDATE cursorDiskKV SET value = ? WHERE key = 'composerData:chat-1'").run(
+            Buffer.from(
+              JSON.stringify({
+                name: 'Queue design',
+                workspaceIdentifier: { id: 'w' },
+                fullConversationHeadersOnly: 'bad',
+              }),
+            ),
+          );
+        },
+      },
+      {
+        name: 'unusable-header-bubble-id',
+        corrupt: (db) => {
+          db.prepare("UPDATE cursorDiskKV SET value = ? WHERE key = 'composerData:chat-1'").run(
+            Buffer.from(
+              JSON.stringify({
+                name: 'Queue design',
+                workspaceIdentifier: { id: 'w' },
+                fullConversationHeadersOnly: [{ type: 1 }, { bubbleId: 'a1', type: 2 }],
+              }),
+            ),
+          );
+        },
+      },
+    ];
+    for (const c of cases) {
+      const project = cursorProject(`cursor-sync-${c.name}-`);
+      const built = home(project.userDir, project.folderUri, { last: 100 });
+      const src = open(project);
       await sync(project, src);
-    } catch (err) {
-      thrown = err;
-    }
-    const path = join(built.dbPath, 'chat-1');
-    const left = peek(project.indexPath, (store) => ({
-      messages: store.docs.docsOf(path).filter((doc) => doc.kind === 'message').length,
-      exchanges: store.history.exchangesOfSource(path).length,
-    }));
-    expect({ threw: Boolean(thrown), messagesLeft: left.messages > 0, exchangesLeft: left.exchanges > 0 }).toEqual({
-      threw: true,
-      messagesLeft: true,
-      exchangesLeft: true,
-    });
-  });
+      const db = new DatabaseSync(built.dbPath);
+      c.corrupt(db);
+      // Add a healthy sibling chat in the same DB so we prove the refresh completes and indexes other chats.
+      db.prepare(
+        'INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)',
+      ).run('chat-healthy', 'w', 50, 200);
+      db.prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)').run(
+        'composerData:chat-healthy',
+        Buffer.from(
+          JSON.stringify({
+            name: 'Healthy chat',
+            createdAt: 50,
+            workspaceIdentifier: { id: 'w' },
+            fullConversationHeadersOnly: [{ bubbleId: 'h1', type: 1 }],
+          }),
+        ),
+      );
+      db.prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)').run(
+        'bubbleId:chat-healthy:h1',
+        Buffer.from(JSON.stringify({ _v: 3, type: 1, text: 'Other healthy chat stays indexed.', createdAt: T1 })),
+      );
+      db.prepare("UPDATE composerHeaders SET lastUpdatedAt = 999 WHERE composerId = 'chat-1'").run();
+      db.close();
 
-  it('keeps stored documents and exchanges when a listed chat loses its bubbleId rows', async () => {
-    const project = cursorProject('cursor-sync-missing-bubbles-');
-    const built = home(project.userDir, project.folderUri, { last: 100 });
-    const src = open(project);
-    await sync(project, src);
-    const db = new DatabaseSync(built.dbPath);
-    db.prepare("DELETE FROM cursorDiskKV WHERE key LIKE 'bubbleId:chat-1:%'").run();
-    db.prepare('UPDATE composerHeaders SET lastUpdatedAt = 999').run();
-    db.close();
-    let thrown: unknown;
-    try {
-      await sync(project, src);
-    } catch (err) {
-      thrown = err;
+      await expect(sync(project, src, { keepDeletedHistory: false })).resolves.toBeTruthy();
+
+      const keptPath = join(built.dbPath, 'chat-1');
+      const healthyPath = join(built.dbPath, 'chat-healthy');
+      const state = peek(project.indexPath, (store) => ({
+        messages: store.docs.docsOf(keptPath).filter((doc) => doc.kind === 'message').length,
+        exchanges: store.history.exchangesOfSource(keptPath).length,
+        healthyTexts: store.docs.docsOf(healthyPath).map((doc) => doc.text),
+      }));
+      expect({ case: c.name, messagesLeft: state.messages > 0, exchangesLeft: state.exchanges > 0 }).toEqual({
+        case: c.name,
+        messagesLeft: true,
+        exchangesLeft: true,
+      });
+      expect(state.healthyTexts.join('\n')).toContain('Other healthy chat stays indexed.');
     }
-    const path = join(built.dbPath, 'chat-1');
-    const left = peek(project.indexPath, (store) => ({
-      messages: store.docs.docsOf(path).filter((doc) => doc.kind === 'message').length,
-      exchanges: store.history.exchangesOfSource(path).length,
-    }));
-    expect({ threw: Boolean(thrown), messagesLeft: left.messages > 0, exchangesLeft: left.exchanges > 0 }).toEqual({
-      threw: true,
-      messagesLeft: true,
-      exchangesLeft: true,
-    });
   });
 
   it('does not parse an unchanged chat again on the next sync', async () => {
