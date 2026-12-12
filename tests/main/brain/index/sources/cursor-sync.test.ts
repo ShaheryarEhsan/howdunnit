@@ -152,7 +152,9 @@ describe('Cursor chats through syncProject', () => {
       thrown = err;
     }
     const left = peek(project.indexPath, (store) => store.docs.docsOf(join(built.dbPath, 'chat-1')).length);
-    expect({ threw: Boolean(thrown), docsLeft: left > 0 }).toEqual({ threw: true, docsLeft: true });
+    // The parse still throws when the database vanishes. Sync catches that one chat, so the run finishes and the
+    // stored documents stay.
+    expect({ threw: Boolean(thrown), docsLeft: left > 0 }).toEqual({ threw: false, docsLeft: true });
   });
 
   it('keeps stored documents and exchanges when a listed chat loses its composerData row', async () => {
@@ -165,8 +167,9 @@ describe('Cursor chats through syncProject', () => {
     db.prepare('UPDATE composerHeaders SET lastUpdatedAt = 999').run();
     db.close();
     let thrown: unknown;
+    let unreadableChats: number | undefined;
     try {
-      await sync(project, src);
+      unreadableChats = (await sync(project, src)).unreadableChats;
     } catch (err) {
       thrown = err;
     }
@@ -175,11 +178,13 @@ describe('Cursor chats through syncProject', () => {
       messages: store.docs.docsOf(path).filter((doc) => doc.kind === 'message').length,
       exchanges: store.history.exchangesOfSource(path).length,
     }));
-    expect({ threw: Boolean(thrown), messagesLeft: left.messages > 0, exchangesLeft: left.exchanges > 0 }).toEqual({
-      threw: true,
-      messagesLeft: true,
-      exchangesLeft: true,
-    });
+    // The parse throws; sync catches that one chat, counts it and keeps what it stored.
+    expect({
+      threw: Boolean(thrown),
+      unreadableChats,
+      messagesLeft: left.messages > 0,
+      exchangesLeft: left.exchanges > 0,
+    }).toEqual({ threw: false, unreadableChats: 1, messagesLeft: true, exchangesLeft: true });
   });
 
   it('keeps stored documents and exchanges when a listed chat loses its bubbleId rows', async () => {
@@ -192,8 +197,9 @@ describe('Cursor chats through syncProject', () => {
     db.prepare('UPDATE composerHeaders SET lastUpdatedAt = 999').run();
     db.close();
     let thrown: unknown;
+    let unreadableChats: number | undefined;
     try {
-      await sync(project, src);
+      unreadableChats = (await sync(project, src)).unreadableChats;
     } catch (err) {
       thrown = err;
     }
@@ -202,11 +208,13 @@ describe('Cursor chats through syncProject', () => {
       messages: store.docs.docsOf(path).filter((doc) => doc.kind === 'message').length,
       exchanges: store.history.exchangesOfSource(path).length,
     }));
-    expect({ threw: Boolean(thrown), messagesLeft: left.messages > 0, exchangesLeft: left.exchanges > 0 }).toEqual({
-      threw: true,
-      messagesLeft: true,
-      exchangesLeft: true,
-    });
+    // The parse throws; sync catches that one chat, counts it and keeps what it stored.
+    expect({
+      threw: Boolean(thrown),
+      unreadableChats,
+      messagesLeft: left.messages > 0,
+      exchangesLeft: left.exchanges > 0,
+    }).toEqual({ threw: false, unreadableChats: 1, messagesLeft: true, exchangesLeft: true });
   });
 
   it('does not parse an unchanged chat again on the next sync', async () => {

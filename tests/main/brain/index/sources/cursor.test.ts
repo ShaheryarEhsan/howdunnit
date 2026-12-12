@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import {
   closeSync,
   existsSync,
@@ -174,12 +175,16 @@ describe('CursorSource.discover', () => {
     const user = tempDir('cursor-uri-extra-');
     writeCursorHome(user, {
       headers: [
-        { composerId: 'query', workspaceId: 'q' },
-        { composerId: 'fragment', workspaceId: 'f' },
+        { composerId: 'query-only', workspaceId: 'qo' },
+        { composerId: 'query-slash', workspaceId: 'qs' },
+        { composerId: 'fragment-only', workspaceId: 'fo' },
+        { composerId: 'fragment-slash', workspaceId: 'fs' },
       ],
       workspaces: [
-        { id: 'q', json: { folder: 'file:///c%3A/proj?windowId=1' } },
-        { id: 'f', json: { folder: 'file:///c%3A/proj/#section' } },
+        { id: 'qo', json: { folder: 'file:///c%3A/proj?windowId=1' } },
+        { id: 'qs', json: { folder: 'file:///c%3A/proj/?windowId=1' } },
+        { id: 'fo', json: { folder: 'file:///c%3A/proj#section' } },
+        { id: 'fs', json: { folder: 'file:///c%3A/proj/#section' } },
       ],
     });
     const found = await new CursorSource(user).discover([PROJ]);
@@ -299,6 +304,25 @@ describe('CursorSource.discover', () => {
     });
     const found = await new CursorSource(user).discover([PROJ]);
     expect(file(found.files, 'newer-data').mtimeMs).toBe(900);
+  });
+
+  it('does not throw when a header timestamp is a 64-bit integer outside JS safe range', async () => {
+    const user = tempDir('cursor-wide-header-');
+    const home = writeCursorHome(user, {
+      headers: [],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const db = new DatabaseSync(home.dbPath);
+    try {
+      db.prepare(
+        'INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)',
+      ).run('wide', 'w', 42, 1_700_000_000_000_000_000n);
+    } finally {
+      db.close();
+    }
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual(['wide']);
+    expect(file(found.files, 'wide').mtimeMs).toBe(42);
   });
 
   it('names the history folder after the project path', async () => {
@@ -474,6 +498,72 @@ describe('CursorSource.discover', () => {
     expect(isInside(join(home.dbPath, 'c0'), home.dbPath)).toBe(true);
   });
 
+  it('leaves the database and its wal unchanged while a writer is connected', async () => {
+    const user = tempDir('cursor-wal-live-');
+    const home = writeCursorHome(user, {
+      headers: [{ composerId: 'wal-chat', workspaceId: 'w', lastUpdatedAt: 2 }],
+      data: [
+        {
+          composerId: 'wal-chat',
+          raw: JSON.stringify({
+            fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }],
+            workspaceIdentifier: { id: 'w' },
+          }),
+        },
+      ],
+      extraKv: [
+        {
+          key: 'bubbleId:wal-chat:u1',
+          value: JSON.stringify({ _v: 3, type: 1, text: 'already stored', createdAt: '2026-09-15T10:00:00.000Z' }),
+        },
+      ],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const writer = new DatabaseSync(home.dbPath);
+    writer.exec('PRAGMA journal_mode=WAL');
+    writer.exec('PRAGMA wal_autocheckpoint=0');
+    writer.exec('BEGIN');
+    writer
+      .prepare('INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES (?, ?, ?, ?)')
+      .run('extra', 'w', 3, 4);
+    writer.exec('COMMIT');
+    const stamp = (path: string): { size: number; mtimeMs: number } => ({
+      size: statSync(path).size,
+      mtimeMs: statSync(path).mtimeMs,
+    });
+    const before = { db: stamp(home.dbPath), wal: stamp(`${home.dbPath}-wal`) };
+    const seen = new WeakSet<object>();
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!seen.has(this)) {
+        seen.add(this);
+        let writeError: unknown;
+        try {
+          this.exec('CREATE TABLE write_probe (id)');
+        } catch (err) {
+          writeError = err;
+        }
+        expect((writeError as { errcode?: number } | undefined)?.errcode).toBe(8);
+      }
+      return orig.call(this, sql);
+    });
+    try {
+      const src = new CursorSource(user);
+      const found = await src.discover([PROJ]);
+      const chat = found.files.find((f) => f.sessionId === 'wal-chat');
+      expect(chat).toBeDefined();
+      await src.parse(chat!, [PROJ]);
+      const after = { db: stamp(home.dbPath), wal: stamp(`${home.dbPath}-wal`) };
+      expect(after).toEqual(before);
+    } finally {
+      spy.mockRestore();
+      writer.close();
+    }
+  });
+
   it('refuses a write on a live wal database', async () => {
     const user = tempDir('cursor-wal-ro-');
     const home = writeCursorHome(user, {
@@ -525,6 +615,8 @@ describe('CursorSource.discover', () => {
       workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
     });
     expect(existsSync(`${home.dbPath}-wal`)).toBe(false);
+    const seen = new WeakSet<object>();
+    let handles = 0;
     const writers: DatabaseSync[] = [];
     let injected = false;
     let injecting = false;
@@ -533,6 +625,17 @@ describe('CursorSource.discover', () => {
       this: DatabaseSync,
       sql: string,
     ) {
+      if (!injecting && !seen.has(this)) {
+        seen.add(this);
+        handles += 1;
+        let writeError: unknown;
+        try {
+          this.exec('CREATE TABLE write_probe (id)');
+        } catch (err) {
+          writeError = err;
+        }
+        expect((writeError as { errcode?: number } | undefined)?.errcode).toBe(8);
+      }
       if (!injecting && !injected && String(sql).includes('composerHeaders')) {
         injected = true;
         injecting = true;
@@ -558,9 +661,59 @@ describe('CursorSource.discover', () => {
       const found = await new CursorSource(user).discover([PROJ]);
       expect(ids(found.files)).toEqual(['during', 'kept']);
       expect(found.unreadable).toEqual([]);
+      expect(handles).toBeGreaterThanOrEqual(2);
     } finally {
       spy.mockRestore();
       for (const writer of writers) writer.close();
+    }
+  });
+
+  it('waits out a brief exclusive lock held by another process via busy timeout', async () => {
+    const user = tempDir('cursor-busy-child-');
+    const home = writeCursorHome(user, {
+      headers: [{ composerId: 'before', workspaceId: 'w', lastUpdatedAt: 1 }],
+      workspaces: [{ id: 'w', json: { folder: PROJ_URI } }],
+    });
+    const script = [
+      "const { DatabaseSync } = require('node:sqlite');",
+      'const db = new DatabaseSync(process.argv[1]);',
+      "db.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; PRAGMA locking_mode=EXCLUSIVE;');",
+      // An initial committed WAL write ensures state.vscdb-wal exists on disk before discover() runs.
+      "db.exec(\"BEGIN EXCLUSIVE; INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES ('warm', 'w', 1, 1); COMMIT;\");",
+      "db.exec('BEGIN EXCLUSIVE');",
+      "db.exec(\"INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt) VALUES ('after-lock', 'w', 1, 2);\");",
+      "process.stdout.write('locked\\n');",
+      "setTimeout(() => { db.exec('COMMIT'); db.close(); }, 350);",
+    ].join(' ');
+    const child = spawn(process.execPath, ['-e', script, home.dbPath], {
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    await new Promise<void>((resolveReady, rejectReady) => {
+      let out = '';
+      child.stdout.on('data', (chunk: Buffer) => {
+        out += chunk.toString();
+        if (out.includes('locked')) resolveReady();
+      });
+      child.once('error', rejectReady);
+      child.once('exit', (code) => {
+        if (!out.includes('locked')) rejectReady(new Error(`lock holder exited (${code}): ${stderr}`));
+      });
+    });
+    const exited = new Promise<number | null>((resolveExit) => {
+      child.once('exit', (code) => resolveExit(code));
+    });
+    try {
+      expect(existsSync(`${home.dbPath}-wal`)).toBe(true);
+      const found = await new CursorSource(user).discover([PROJ]);
+      expect(ids(found.files)).toEqual(['after-lock', 'before', 'warm']);
+      expect(found.unreadable).toEqual([]);
+    } finally {
+      expect(await exited).toBe(0);
     }
   });
 

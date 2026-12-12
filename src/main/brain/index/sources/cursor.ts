@@ -36,7 +36,10 @@ export class CursorSource implements HistorySource {
   constructor(cursorUserDir?: string, fileSystem: CursorFs = { stat }) {
     this.fs = fileSystem;
     const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
-    this.userDir = cursorUserDir ?? join(base, 'Cursor', 'User');
+    // Vitest sets HOWDUNNIT_CURSOR_DIR to an empty temp folder. A packaged app never reads it: the variable
+    // is consulted only while Vitest is running, so it is not a user option.
+    const isolated = process.env.VITEST ? process.env.HOWDUNNIT_CURSOR_DIR : undefined;
+    this.userDir = cursorUserDir ?? isolated ?? join(base, 'Cursor', 'User');
   }
 
   /**
@@ -85,7 +88,8 @@ export class CursorSource implements HistorySource {
     try {
       before = await fileStamp(dbPath, this.fs.stat);
     } catch (err) {
-      throw new Error(readFailure(this.userDir, err), { cause: err });
+      // eslint-disable-next-line preserve-caught-error -- cause is dropped so no raw database path travels on the error
+      throw new Error(readFailure(this.userDir, err));
     }
     const readOnce = async (db: DatabaseSync): Promise<ParsedSession> => {
       try {
@@ -98,12 +102,15 @@ export class CursorSource implements HistorySource {
     try {
       parsed = await readOnce(await openReadOnly(dbPath, this.fs.stat));
     } catch (err) {
-      if (before.wal || !(await stampChanged(before, dbPath, this.fs.stat)))
-        throw new Error(readFailure(this.userDir, err), { cause: err });
+      if (before.wal || !(await stampChanged(before, dbPath, this.fs.stat))) {
+        // eslint-disable-next-line preserve-caught-error -- cause is dropped so no raw database path travels on the error
+        throw new Error(readFailure(this.userDir, err));
+      }
       try {
         return await readOnce(openRetry(dbPath));
       } catch (again) {
-        throw new Error(readFailure(this.userDir, again), { cause: again });
+        // eslint-disable-next-line preserve-caught-error -- cause is dropped so no raw database path travels on the error
+        throw new Error(readFailure(this.userDir, again));
       }
     }
     // Same re-check as discovery: an immutable read misses a wal that appears while it runs.
@@ -111,7 +118,8 @@ export class CursorSource implements HistorySource {
     try {
       return await readOnce(openRetry(dbPath));
     } catch (err) {
-      throw new Error(readFailure(this.userDir, err), { cause: err });
+      // eslint-disable-next-line preserve-caught-error -- cause is dropped so no raw database path travels on the error
+      throw new Error(readFailure(this.userDir, err));
     }
   }
 
@@ -212,7 +220,9 @@ export class CursorSource implements HistorySource {
     const dbPath = this.dbPath();
     const files: SessionFile[] = [];
     for (const chat of chats.values()) {
+      if (chat.skip) continue;
       const folder = await this.folderOf(chat, unreadable, cache);
+      // Another folder is dropped here, before sync classifies. Its messages are never read.
       if (!folder || !roots.some((root) => isInside(folder, root))) continue;
       files.push({
         path: join(dbPath, chat.id),
@@ -276,6 +286,8 @@ export class CursorSource implements HistorySource {
 
 interface Chat {
   id: string;
+  /** Header said this row is a subagent. The parent id is not in the database, so the chat is left out. */
+  skip?: boolean;
   table?: { workspaceId: unknown; createdAt: unknown; lastUpdatedAt: unknown };
   data?: DataFields;
 }
@@ -313,6 +325,7 @@ const DATA_ROWS = `SELECT key,
 const DATA_EXISTS =
   "SELECT 1 AS present FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;' LIMIT 1";
 const HEADER_ROWS = `SELECT composerId, workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders`;
+const HEADER_ROWS_SUB = `SELECT composerId, workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')}, isSubagent FROM composerHeaders`;
 const TABLE_SQL = 'SELECT 1 AS present FROM sqlite_master WHERE type = ? AND name = ?';
 const DATA_PREFIX = 'composerData:';
 
@@ -394,11 +407,29 @@ function hasComposerData(db: DatabaseSync): boolean {
   return db.prepare(DATA_EXISTS).get() !== undefined;
 }
 
+/** True when the header table has the subagent flag. Older fixtures and databases do not. */
+function hasSubagentColumn(db: DatabaseSync): boolean {
+  return (
+    db.prepare("SELECT 1 AS present FROM pragma_table_info('composerHeaders') WHERE name = 'isSubagent'").get() !==
+    undefined
+  );
+}
+
+/** 1 or true. Anything else, including a missing column, is a normal chat. The parent id is not known. */
+function markedSubagent(value: unknown): boolean {
+  return value === 1 || value === true;
+}
+
 function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string, Chat> {
   const chats = new Map<string, Chat>();
   if (headers) {
-    for (const row of db.prepare(HEADER_ROWS).all()) {
+    const sql = hasSubagentColumn(db) ? HEADER_ROWS_SUB : HEADER_ROWS;
+    for (const row of db.prepare(sql).all()) {
       if (!chatId(row.composerId)) continue;
+      if (markedSubagent(row.isSubagent)) {
+        chats.set(row.composerId, { id: row.composerId, skip: true });
+        continue;
+      }
       chats.set(row.composerId, {
         id: row.composerId,
         table: { workspaceId: row.workspaceId, createdAt: row.createdAt, lastUpdatedAt: row.lastUpdatedAt },
@@ -409,7 +440,7 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
   for (const row of db.prepare(DATA_ROWS).iterate()) {
     if (typeof row.key !== 'string' || !row.key.startsWith(DATA_PREFIX)) continue;
     const id = row.key.slice(DATA_PREFIX.length);
-    if (!chatId(id)) continue;
+    if (!chatId(id) || chats.get(id)?.skip) continue;
     const chat = chats.get(id) ?? { id };
     chat.data = {
       workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,

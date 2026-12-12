@@ -1,10 +1,15 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync as SqliteDatabase } from 'node:sqlite';
 import { isInside } from '../../src/main/brain/index/paths';
 import { CursorSource } from '../../src/main/brain/index/sources/cursor';
 import type { HistorySource, ParsedSession, SessionFile } from '../../src/main/brain/index/sources/types';
 import { tempDir } from './temp';
+
+// Playwright cannot import node:sqlite statically. The built-in is taken from the process; the type stays type-only.
+const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as {
+  DatabaseSync: new (location: string, options?: { readOnly?: boolean }) => SqliteDatabase;
+};
 
 /** A row of the global `composerHeaders` table (Cursor 3.33). `value` is stored and must not be selected. */
 export interface CursorHeader {
