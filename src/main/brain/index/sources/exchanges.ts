@@ -1,3 +1,6 @@
+import type { NewDoc } from '../../types';
+import { commandPaths, outsidePath, type ScopeOptions } from '../scope';
+
 /**
  * Clean "exchanges": what the developer typed and what the assistant visibly replied. Thinking, ordinary tool calls
  * and tool results never enter one. All text is untrusted data: it is only stored, never executed or followed.
@@ -83,8 +86,13 @@ export const capExchange = (e: Exchange): Exchange => ({
   progressText: clipWords(e.progressText, PROGRESS_CAP),
 });
 
-const tag = (s: string, name: string): string | undefined =>
-  new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(s)?.[1].trim();
+function tag(s: string, name: string): string | undefined {
+  const open = `<${name}>`;
+  const start = s.indexOf(open);
+  if (start < 0) return undefined;
+  const end = s.indexOf(`</${name}>`, start + open.length);
+  return end < 0 ? undefined : s.slice(start + open.length, end).trim();
+}
 
 /** Blocks the harness injects wherever they sit in a prompt. */
 const INJECTED_ANYWHERE = ['system-reminder', 'local-command-stdout', 'local-command-stderr', 'local-command-caveat'];
@@ -98,36 +106,149 @@ const INJECTED_AT_LINE_START = [
   'ide_diagnostics',
   'user-prompt-submit-hook',
 ];
-const blockRe = (name: string, lineStart: boolean): RegExp =>
-  new RegExp(`${lineStart ? '^[ \\t]*' : ''}<${name}(?:\\s[^>]*)?>[\\s\\S]*?</${name}>`, lineStart ? 'gm' : 'g');
-const INJECTED_RES: Array<{ name: string; re: RegExp }> = [
-  ...INJECTED_ANYWHERE.map((name) => ({ name, re: blockRe(name, false) })),
-  ...INJECTED_AT_LINE_START.map((name) => ({ name, re: blockRe(name, true) })),
+const INJECTED_BLOCKS: Array<{ name: string; lineStart: boolean }> = [
+  ...INJECTED_ANYWHERE.map((name) => ({ name, lineStart: false })),
+  ...INJECTED_AT_LINE_START.map((name) => ({ name, lineStart: true })),
 ];
 const CONTINUATION = /^This session is being continued from a previous conversation/;
+
+const isLineBreak = (ch: string): boolean => ch === '\n' || ch === '\r' || ch === '\u2028' || ch === '\u2029';
+
+/**
+ * Removes or unwraps `<name ...>...</name>` blocks in one linear pass with `indexOf`, avoiding the quadratic
+ * rescanning of `<tag ...>[\s\S]*?</tag>` when an input holds many opening tags and no closing tag.
+ */
+export function editNamedBlocks(
+  raw: string,
+  name: string,
+  opts: { lineStart: boolean; unwrap?: boolean; attrs?: boolean },
+): { text: string; changed: boolean } {
+  const closeTag = `</${name}>`;
+  if (!raw.includes(closeTag)) return { text: raw, changed: false };
+  const openPrefix = `<${name}`;
+  const allowAttrs = opts.attrs !== false;
+  let out = '';
+  let cursor = 0;
+  let search = 0;
+  let changed = false;
+  while (search < raw.length) {
+    const openAt = raw.indexOf(openPrefix, search);
+    if (openAt < 0) break;
+    const afterName = openAt + openPrefix.length;
+    const nextCh = raw[afterName];
+    if (nextCh !== '>' && !(allowAttrs && nextCh !== undefined && /\s/.test(nextCh))) {
+      search = afterName;
+      continue;
+    }
+    let start = openAt;
+    if (opts.lineStart) {
+      while (start > cursor && (raw[start - 1] === ' ' || raw[start - 1] === '\t')) start--;
+      if (start > 0 && !isLineBreak(raw[start - 1])) {
+        search = afterName;
+        continue;
+      }
+    }
+    const gt = nextCh === '>' ? afterName : raw.indexOf('>', afterName + 1);
+    if (gt < 0) break;
+    const closeAt = raw.indexOf(closeTag, gt + 1);
+    if (closeAt < 0) break;
+    out += raw.slice(cursor, start);
+    if (opts.unwrap) out += raw.slice(gt + 1, closeAt);
+    cursor = closeAt + closeTag.length;
+    search = cursor;
+    changed = true;
+  }
+  if (!changed) return { text: raw, changed: false };
+  return { text: out + raw.slice(cursor), changed: true };
+}
+
+/**
+ * Removes named blocks that start a line, the same rule as `INJECTED_AT_LINE_START`. A tag named inside a sentence
+ * or a paste stays. Nesting is not parsed: the block ends at the first closing tag. An empty list leaves the text,
+ * so Claude's prompt rules stay as they are.
+ */
+export function stripNamedBlocks(raw: string, names: readonly string[]): { text: string; removed: string[] } {
+  const removed: string[] = [];
+  let s = raw;
+  for (const name of names) {
+    const res = editNamedBlocks(s, name, { lineStart: true });
+    if (res.changed) removed.push(name);
+    s = res.text;
+  }
+  return { text: s.trim(), removed };
+}
+
+/** Keeps the inside of a named block that starts a line. The tags go and the text stays. A mid-line mention is left alone. */
+export function unwrapNamedBlocks(raw: string, names: readonly string[]): string {
+  let s = raw;
+  for (const name of names) {
+    s = editNamedBlocks(s, name, { lineStart: true, unwrap: true }).text;
+  }
+  return s;
+}
+
+function stripCommandWrappers(raw: string): string {
+  const openMsg = '<command-message>';
+  const openArgs = '<command-args>';
+  const closeMsg = '</command-message>';
+  const closeArgs = '</command-args>';
+  if (!raw.includes(closeMsg) && !raw.includes(closeArgs)) return raw;
+  let out = '';
+  let cursor = 0;
+  let search = 0;
+  let changed = false;
+  while (search < raw.length) {
+    const mAt = raw.indexOf(openMsg, search);
+    const aAt = raw.indexOf(openArgs, search);
+    const openAt = mAt < 0 ? aAt : aAt < 0 ? mAt : Math.min(mAt, aAt);
+    if (openAt < 0) break;
+    const afterOpen = openAt + (openAt === mAt ? openMsg.length : openArgs.length);
+    const cmAt = raw.indexOf(closeMsg, afterOpen);
+    const caAt = raw.indexOf(closeArgs, afterOpen);
+    const closeEnd =
+      cmAt < 0
+        ? caAt < 0
+          ? -1
+          : caAt + closeArgs.length
+        : caAt < 0
+          ? cmAt + closeMsg.length
+          : Math.min(cmAt + closeMsg.length, caAt + closeArgs.length);
+    if (closeEnd < 0) break;
+    out += raw.slice(cursor, openAt);
+    cursor = closeEnd;
+    search = closeEnd;
+    changed = true;
+  }
+  return changed ? out + raw.slice(cursor) : raw;
+}
 
 /**
  * The text of a typed prompt without what the harness injected. `removed` names the kinds of block taken out (a
  * continuation notice counts as one), `interrupted` is true for Claude Code's interruption marker. A slash command
  * keeps its name and the arguments typed; the text it expands into arrives in its own record and is not kept.
+ * `extras` names further blocks for one caller; Claude Code passes none.
  */
-export function cleanPrompt(raw: string): { text: string; interrupted: boolean; removed: string[] } {
+export function cleanPrompt(
+  raw: string,
+  extras: readonly string[] = [],
+): { text: string; interrupted: boolean; removed: string[] } {
   const removed: string[] = [];
   let s = raw;
-  for (const { name, re } of INJECTED_RES) {
-    const next = s.replace(re, '');
-    if (next !== s) removed.push(name);
-    s = next;
+  for (const { name, lineStart } of INJECTED_BLOCKS) {
+    const res = editNamedBlocks(s, name, { lineStart });
+    if (res.changed) removed.push(name);
+    s = res.text;
   }
+  const extra = stripNamedBlocks(s, extras);
+  removed.push(...extra.removed);
+  s = extra.text;
   s = s.trim();
   if (s.startsWith('[Request interrupted by user')) return { text: '', interrupted: true, removed };
   if (CONTINUATION.test(s)) return { text: '', interrupted: false, removed: [...removed, 'continuation'] };
   const name = tag(s, 'command-name');
   if (name) return { text: `${name} ${tag(s, 'command-args') ?? ''}`.trim(), interrupted: false, removed };
   // Command wrappers without a name carry nothing typed; the paste wrapper's tags go, its content stays (it is marked as pasted).
-  s = s
-    .replace(/<command-(?:message|args)>[\s\S]*?<\/command-(?:message|args)>/g, '')
-    .replace(/^[ \t]*<\/?pasted_content(?:\s[^>]*)?>[ \t]*$/gm, '');
+  s = stripCommandWrappers(s).replace(/^[ \t]*<\/?pasted_content(?:\s[^>]*)?>[ \t]*$/gm, '');
   return { text: s.trim(), interrupted: false, removed };
 }
 
@@ -220,6 +341,54 @@ function askedText(input: Record<string, unknown>): string {
       return `Asked: ${str(q?.question)} Options: ${labels.join(' | ')}`;
     })
     .join('\n');
+}
+
+/**
+ * One typed prompt: its text blocks are cleaned and joined, so a locator names one exchange. A record the harness
+ * did not take from a person, or that held only injected text, is counted and can end the open exchange.
+ */
+export function feedPrompt(
+  builder: ExchangeBuilder | undefined,
+  raws: string[],
+  locator: string,
+  ts: number,
+  typedByPerson = true,
+  extras: readonly string[] = [],
+): void {
+  if (!builder) return;
+  if (!typedByPerson) {
+    if (raws.some((raw) => raw.trim())) {
+      builder.drops.nonHuman += 1;
+      builder.detach();
+    }
+    return;
+  }
+  const texts: string[] = [];
+  let removed: string[] = [];
+  let before = false; // the marker came before any typed text: it ended the previous exchange
+  let after = false;
+  for (const raw of raws) {
+    const c = cleanPrompt(raw, extras);
+    removed = [...removed, ...c.removed];
+    if (!c.interrupted && c.text) texts.push(c.text);
+    else if (c.interrupted) {
+      if (texts.length) after = true;
+      else before = true;
+    }
+  }
+  if (before) builder.interrupted();
+  if (texts.length) builder.userPrompt(texts.join('\n\n'), locator, ts);
+  else if (removed.length && !before && !after) {
+    // Everything in the record was injected. A notification or continuation also ends the open exchange: what the assistant says next answers it.
+    builder.drops.injected += 1;
+    if (
+      removed.includes('task-notification') ||
+      removed.includes('continuation') ||
+      removed.includes('system_notification')
+    )
+      builder.detach();
+  }
+  if (after) builder.interrupted();
 }
 
 /** Feeds on a session's records in order and yields its exchanges. */
@@ -346,4 +515,70 @@ export class ExchangeBuilder {
     this.done.push(d.ex);
     this.open = undefined;
   }
+}
+
+export const OUTSIDE_MARK = '[outside this project: not indexed]';
+
+// Input keys that name files or folders, in tools and MCP servers (filePath, paths, uri, ...).
+const PATH_KEY = /path|file|dir|folder|cwd|uri|root/i;
+
+/**
+ * True when a tool call names a file or folder outside the project: any path-like input, Glob's pattern, or a path
+ * a shell command reaches. Temp folders for the project or for a folder the session started in (see ScopeOptions)
+ * count as inside. ExitPlanMode only names where the harness saved this session's plan.
+ */
+export function touchesOutside(
+  name: string,
+  input: Record<string, unknown>,
+  cwd: string,
+  roots: string[],
+  scope: ScopeOptions,
+): boolean {
+  const outside = (p: string): boolean => outsidePath(p.replace(/^file:\/\/\/?/i, ''), cwd, roots, scope);
+  if (name !== 'ExitPlanMode') {
+    for (const [k, v] of Object.entries(input)) {
+      if (!PATH_KEY.test(k) && !(name === 'Glob' && k === 'pattern')) continue;
+      for (const p of Array.isArray(v) ? v : [v])
+        if (typeof p === 'string' && p && p.length < 1000 && !p.includes('\n') && outside(p)) return true;
+    }
+  }
+  return typeof input.command === 'string' && commandPaths(input.command, cwd).some(outside);
+}
+
+/** A stored action's input as far as its text shows it: a clipped JSON summary still yields its complete string fields. */
+function shownInput(shown: string): Record<string, unknown> {
+  if (shown.startsWith('$ ')) return { command: shown.slice(2) };
+  if (shown.startsWith('file: ')) return { file_path: shown.slice(6).split('\n')[0] };
+  try {
+    return JSON.parse(shown) as Record<string, unknown>;
+  } catch {
+    const out: Record<string, unknown> = {};
+    for (const m of shown.matchAll(/"(\w+)":("(?:[^"\\]|\\.)*")/g)) {
+      try {
+        out[m[1]] = JSON.parse(m[2]);
+      } catch {
+        // not a complete string
+      }
+    }
+    return out;
+  }
+}
+
+/**
+ * Today's rules for a snippet kept from a deleted session, which can't be parsed again:
+ * thinking blocks go, and an action on something outside the project keeps only its first line.
+ */
+export function restrictStoredDoc(
+  doc: NewDoc,
+  cwd: string,
+  roots: string[],
+  scope: ScopeOptions = {},
+): NewDoc | undefined {
+  if ((doc.kind as string) === 'thinking') return undefined;
+  const nl = doc.text.indexOf('\n');
+  const arrow = doc.text.indexOf('\n→ ', nl);
+  if (doc.kind !== 'action' || nl < 0 || arrow < 0) return doc; // not an action, or already reduced to a mark
+  const head = doc.text.slice(0, nl);
+  const outside = touchesOutside(head.split(':')[0], shownInput(doc.text.slice(nl + 1, arrow)), cwd, roots, scope);
+  return outside ? { ...doc, text: `${head}\n${OUTSIDE_MARK}` } : doc;
 }

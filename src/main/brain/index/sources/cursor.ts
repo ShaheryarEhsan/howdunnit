@@ -1,33 +1,49 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import type { NewDoc } from '../../types';
-import { isInside, pathKey } from '../paths';
+import type { DocKind, NewDoc } from '../../types';
+import { sessionTitleDoc } from '../doc-text';
+import { encodeProjectPath, isInside, pathKey } from '../paths';
+import { redactPatterns } from '../redact';
+import { chunkText } from '../text';
+import {
+  ExchangeBuilder,
+  feedPrompt,
+  noDrops,
+  restrictStoredDoc,
+  stripNamedBlocks,
+  unwrapNamedBlocks,
+} from './exchanges';
 import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from './types';
 
-/** Lists workspace folders. A test can make this fail; discovery otherwise uses the real directory listing. */
-type ListDirs = (
-  path: string,
-  options: { withFileTypes: true },
-) => Promise<readonly { name: string; isDirectory(): boolean }[]>;
+/** Blocks Cursor puts in a user bubble. Claude Code never passes these, so its prompts stay unchanged. */
+const CURSOR_INJECTED = ['timestamp', 'system_notification'];
+/** A tag Cursor wraps the real prompt in. The tags go; the text inside is the prompt. */
+const CURSOR_UNWRAP = ['user_query'];
 
 /**
  * Cursor keeps every project's chats in one global SQLite file and maps them to folders. Discovery reads the
- * `composerHeaders` table, the `composerData:` key range and each workspace's `workspace.json` (plus a legacy
- * `allComposers` list for ids the global index does not have). It never scans `agentKv:`, `bubbleId:` or `checkpointId:`.
- * Message text is a later change.
+ * `composerHeaders` table, the `composerData:` key range, each workspace's `workspace.json`, and checks referenced
+ * `bubbleId:` keys for chats in the project's folders without loading `agentKv:`, `checkpointId:` or bubble text.
+ * Parsing one chat reads that chat's `composerData:<id>` row and its `bubbleId:<id>:` range, then resolves the
+ * folder again with the same mapping.
  */
+/** The stat call `CursorSource` makes when checking and opening the database. Only a test passes its own. */
+export interface CursorFs {
+  stat: typeof stat;
+}
+
 export class CursorSource implements HistorySource {
   readonly id = 'cursor';
   readonly userDir: string;
-  private readonly listDir: ListDirs;
+  private readonly fs: CursorFs;
 
-  constructor(cursorUserDir?: string, io?: { readdir?: ListDirs }) {
+  constructor(cursorUserDir?: string, fileSystem: CursorFs = { stat }) {
+    this.fs = fileSystem;
     const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
     this.userDir = cursorUserDir ?? join(base, 'Cursor', 'User');
-    this.listDir = io?.readdir ?? readdir;
   }
 
   /**
@@ -43,14 +59,44 @@ export class CursorSource implements HistorySource {
     const dbPath = this.dbPath();
     const loaded = await this.loadIndex();
     if (!loaded.chats) return loaded.problem ? { files: [], unreadable: [dbPath] } : { files: [], unreadable: [] };
-    const unreadable: string[] = [];
+    const folderUnreadable: string[] = [];
+    const chatUnreadable: string[] = [];
     const cache: FolderCache = { found: new Map(), bad: new Set() };
-    await this.addLegacy(loaded.chats, unreadable, cache);
-    const files = await this.filesFor(loaded.chats, roots, unreadable, cache);
+    const candidates: Array<{ chat: Chat; folder: string; sessionPath: string }> = [];
+    for (const chat of loaded.chats.values()) {
+      const folder = await this.folderOf(chat, folderUnreadable, cache);
+      if (!folder || !roots.some((root) => isInside(folder, root))) continue;
+      const sessionPath = join(dbPath, chat.id);
+      if (!chat.data || !chat.data.valid || wrongType(chat.data.headersType, 'array')) {
+        markUnreadable(chatUnreadable, sessionPath);
+        continue;
+      }
+      candidates.push({ chat, folder, sessionPath });
+    }
+    const unreadable = [...folderUnreadable, ...chatUnreadable];
     // Session paths are `<state.vscdb>\<id>`. A workspace directory is not a parent of those paths, so sync's
     // isInside check only holds them when the database path itself is listed.
-    if (unreadable.length > 0) markUnreadable(unreadable, dbPath);
-    return { files, unreadable };
+    if (folderUnreadable.length > 0) markUnreadable(unreadable, dbPath);
+    if (candidates.some((c) => c.chat.data!.headers > 0)) {
+      let incomplete: Set<string>;
+      try {
+        incomplete = await withReadOnlyDb(dbPath, this.fs.stat, (db) => incompleteChatPaths(db, candidates));
+      } catch {
+        markUnreadable(unreadable, dbPath);
+        return { files: [], unreadable };
+      }
+      for (const path of incomplete) markUnreadable(unreadable, path);
+      return {
+        files: candidates
+          .filter((c) => !incomplete.has(c.sessionPath))
+          .map((c) => toSessionFile(c.chat, c.folder, c.sessionPath, roots)),
+        unreadable,
+      };
+    }
+    return {
+      files: candidates.map((c) => toSessionFile(c.chat, c.folder, c.sessionPath, roots)),
+      unreadable,
+    };
   }
 
   /** A stored session file belongs to this source when it sits under the Cursor user folder. */
@@ -63,12 +109,52 @@ export class CursorSource implements HistorySource {
     return [];
   }
 
-  async parse(_file: SessionFile, _roots: string[]): Promise<ParsedSession> {
-    throw new Error('not yet');
+  /**
+   * One chat: message documents and exchanges, in header order, with the same prompt rules as Claude Code.
+   * Tool calls are not read. Missing chat rows throw so sync keeps what it stored.
+   */
+  async parse(file: SessionFile, _roots: string[], _opts: { sharedNames?: string[] } = {}): Promise<ParsedSession> {
+    // A colon or semicolon in an untrusted id would make the key range include another chat.
+    if (!chatId(file.sessionId)) return emptySession(file, Object.create(null) as Record<string, number>);
+    const dbPath = this.dbPath();
+    // A database that disappeared after discovery must throw. An empty session would look like a chat with no
+    // folder, and sync would delete the documents it already stored. The message names the user folder only.
+    try {
+      return await withReadOnlyDb(dbPath, this.fs.stat, (db) => this.readSession(db, file));
+    } catch (err) {
+      // eslint-disable-next-line preserve-caught-error -- cause is dropped so no raw database path travels on the error
+      throw new Error(readFailure(this.userDir, err));
+    }
   }
 
-  restrictStored(_doc: NewDoc, _cwd: string, _roots: string[], _scope: { sharedNames?: string[] }): NewDoc | undefined {
-    throw new Error('not yet');
+  /** One chat from an already-open database. Missing rows or an unreadable workspace throw so stored history stays. */
+  private async readSession(db: DatabaseSync, file: SessionFile): Promise<ParsedSession> {
+    const parsed = emptySession(file, Object.create(null) as Record<string, number>);
+    const folder = await this.folderForChat(db, file.sessionId);
+    if (folder) parsed.cwds = [folder];
+    if (!tableExists(db, 'cursorDiskKV')) throw new Error(readFailure(this.userDir));
+    const composer = readComposer(db, file.sessionId);
+    if (!composer.present) throw new Error(readFailure(this.userDir));
+    if (composer.malformed) parsed.malformedLines++;
+    const bubbles = readBubbles(db, file.sessionId);
+    if (missingBubbleRows(composer.headers, bubbles)) throw new Error(readFailure(this.userDir));
+    readChat(parsed, file, composer, bubbles);
+    return parsed;
+  }
+
+  /** The folder for this composer id only: its header row, its composerData row, and that workspace file. */
+  private async folderForChat(db: DatabaseSync, id: string): Promise<string | undefined> {
+    const chat = readChatRow(db, id);
+    const unreadable: string[] = [];
+    const cache: FolderCache = { found: new Map(), bad: new Set() };
+    const folder = await this.folderOf(chat, unreadable, cache);
+    if (folder) return folder;
+    if (unreadable.length) throw new Error(readFailure(this.userDir));
+    return undefined;
+  }
+
+  restrictStored(doc: NewDoc, cwd: string, roots: string[], scope: { sharedNames?: string[] }): NewDoc | undefined {
+    return restrictStoredDoc(doc, cwd, roots, scope);
   }
 
   private dbPath(): string {
@@ -86,7 +172,7 @@ export class CursorSource implements HistorySource {
    */
   private async loadIndex(): Promise<{ chats?: Map<string, Chat>; problem?: string }> {
     try {
-      const info = await stat(this.userDir);
+      const info = await this.fs.stat(this.userDir);
       if (!info.isDirectory()) return {};
     } catch (err) {
       if (isGone(err)) return {};
@@ -94,119 +180,19 @@ export class CursorSource implements HistorySource {
     }
     const dbPath = this.dbPath();
     try {
-      await stat(dbPath);
+      await this.fs.stat(dbPath);
     } catch (err) {
       if (isGone(err)) return {};
       return { problem: readFailure(this.userDir, err) };
     }
-    const before = await fileStamp(dbPath);
-    let db: DatabaseSync;
     try {
-      db = await openReadOnly(dbPath);
+      return await withReadOnlyDb(dbPath, this.fs.stat, (db) => scanIndex(db, this.userDir));
     } catch (err) {
       return { problem: readFailure(this.userDir, err) };
     }
-    let first: ReturnType<typeof scanIndex>;
-    try {
-      first = scanIndex(db, this.userDir);
-    } catch (err) {
-      return { problem: readFailure(this.userDir, err) };
-    } finally {
-      db.close();
-    }
-    if (before.wal || !(await stampChanged(before, dbPath))) return first;
-    let again: DatabaseSync | undefined;
-    try {
-      again = new DatabaseSync(dbPath, { readOnly: true });
-      return scanIndex(again, this.userDir);
-    } catch (err) {
-      return { problem: readFailure(this.userDir, err) };
-    } finally {
-      again?.close();
-    }
   }
 
-  /** Workspace databases still list chats the global index missed. An id already found is left as it is. */
-  private async addLegacy(chats: Map<string, Chat>, unreadable: string[], cache: FolderCache): Promise<void> {
-    const storage = join(this.userDir, 'workspaceStorage');
-    let entries;
-    try {
-      entries = await this.listDir(storage, { withFileTypes: true });
-    } catch (err) {
-      if (!isGone(err)) unreadable.push(storage);
-      return;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !safeSegment(entry.name)) continue;
-      await this.addWorkspaceLegacy(entry.name, chats, unreadable, cache);
-    }
-  }
-
-  private async addWorkspaceLegacy(
-    id: string,
-    chats: Map<string, Chat>,
-    unreadable: string[],
-    cache: FolderCache,
-  ): Promise<void> {
-    const dir = this.workspaceDir(id);
-    const dbPath = join(dir, 'state.vscdb');
-    try {
-      await stat(dbPath);
-    } catch (err) {
-      if (!isGone(err)) markUnreadable(unreadable, dir);
-      return;
-    }
-    let db: DatabaseSync | undefined;
-    try {
-      db = await openReadOnly(dbPath);
-      if (!tableExists(db, 'ItemTable')) return;
-      const row = db.prepare(LEGACY_SQL).get();
-      const parsed = row ? jsonOf(row.value) : undefined;
-      if (!isBag(parsed) || !Array.isArray(parsed.allComposers)) return;
-      const folder = await this.folderFor(id, unreadable, cache);
-      if (!folder) return;
-      for (const item of parsed.allComposers) {
-        if (!isBag(item) || !safeSegment(item.composerId) || chats.has(item.composerId)) continue;
-        chats.set(item.composerId, {
-          id: item.composerId,
-          legacy: {
-            folder,
-            createdAt: item.createdAt,
-            lastUpdatedAt: item.lastUpdatedAt,
-            headers: headerCount(item.fullConversationHeadersOnly),
-          },
-        });
-      }
-    } catch {
-      markUnreadable(unreadable, dir);
-    } finally {
-      db?.close();
-    }
-  }
-
-  private async filesFor(
-    chats: Map<string, Chat>,
-    roots: string[],
-    unreadable: string[],
-    cache: FolderCache,
-  ): Promise<SessionFile[]> {
-    const dbPath = this.dbPath();
-    const files: SessionFile[] = [];
-    for (const chat of chats.values()) {
-      const folder = await this.folderOf(chat, unreadable, cache);
-      if (!folder || !roots.some((root) => isInside(folder, root))) continue;
-      files.push({
-        path: join(dbPath, chat.id),
-        sessionId: chat.id,
-        inProjectDir: roots.some((root) => pathKey(root) === pathKey(folder)),
-        size: chat.data?.headers ?? chat.legacy?.headers ?? 0,
-        mtimeMs: mtimeOf(chat),
-      });
-    }
-    return files;
-  }
-
-  /** Table workspace, then composerData's workspace id, then its `fsPath`, then a legacy list. The first folder wins. */
+  /** Table workspace, then composerData's workspace id, then its `fsPath`. The first folder wins. */
   private async folderOf(chat: Chat, unreadable: string[], cache: FolderCache): Promise<string | undefined> {
     const fromTable = typeof chat.table?.workspaceId === 'string' ? chat.table.workspaceId : undefined;
     if (fromTable) {
@@ -217,7 +203,7 @@ export class CursorSource implements HistorySource {
       const folder = await this.folderFor(chat.data.workspaceId, unreadable, cache);
       if (folder) return folder;
     }
-    return chat.data?.fsPath ?? chat.legacy?.folder;
+    return chat.data?.fsPath;
   }
 
   /**
@@ -258,14 +244,15 @@ interface Chat {
   id: string;
   table?: { workspaceId: unknown; createdAt: unknown; lastUpdatedAt: unknown };
   data?: DataFields;
-  legacy?: { folder: string; createdAt: unknown; lastUpdatedAt: unknown; headers: number };
 }
 
 interface DataFields {
+  valid: boolean;
   workspaceId?: string;
   fsPath?: string;
   createdAt?: number;
   lastUpdatedAt?: number;
+  headersType?: string;
   headers: number;
 }
 
@@ -274,21 +261,34 @@ interface FolderCache {
   bad: Set<string>;
 }
 
-// The character after ':' keeps the range to this prefix and nothing past it (`agentKv:`, `bubbleId:`, `checkpointId:`).
-// json_extract pulls the fields discovery needs; the rest of a multi-megabyte composerData value stays in the file.
+/** A JSON number comes back as REAL, so a 64-bit integer never reaches node:sqlite as an out-of-range int. Text stays text. */
+const jsonTime = (path: string): string =>
+  `CASE WHEN json_type(value, '${path}') IN ('integer', 'real') THEN CAST(json_extract(value, '${path}') AS REAL) ELSE json_extract(value, '${path}') END`;
+
+const columnTime = (column: string): string =>
+  `CASE WHEN typeof(${column}) IN ('integer', 'real') THEN CAST(${column} AS REAL) ELSE ${column} END AS ${column}`;
+
+// The character after ':' keeps the range to this prefix and skips `agentKv:`, `bubbleId:` and `checkpointId:`.
+// SQLite still reads and parses each `composerData:` value in full; `json_extract` only avoids copying the whole JSON into JS.
 const DATA_ROWS = `SELECT key,
-    json_extract(value, '$.workspaceIdentifier.id') AS workspaceId,
-    json_extract(value, '$.workspaceIdentifier.uri.fsPath') AS fsPath,
-    json_extract(value, '$.createdAt') AS createdAt,
-    json_extract(value, '$.lastUpdatedAt') AS lastUpdatedAt,
-    json_array_length(value, '$.fullConversationHeadersOnly') AS headers
+    json_valid(value) AS ok,
+    CASE WHEN json_valid(value) THEN json_type(value) END AS valueType,
+    CASE WHEN json_valid(value) THEN json_extract(value, '$.workspaceIdentifier.id') END AS workspaceId,
+    CASE WHEN json_valid(value) THEN json_extract(value, '$.workspaceIdentifier.uri.fsPath') END AS fsPath,
+    CASE WHEN json_valid(value) THEN ${jsonTime('$.createdAt')} END AS createdAt,
+    CASE WHEN json_valid(value) THEN ${jsonTime('$.lastUpdatedAt')} END AS lastUpdatedAt,
+    CASE WHEN json_valid(value) THEN json_type(value, '$.fullConversationHeadersOnly') END AS headersType,
+    CASE WHEN json_valid(value) AND json_type(value, '$.fullConversationHeadersOnly') = 'array'
+      THEN json_array_length(value, '$.fullConversationHeadersOnly') END AS headers
   FROM cursorDiskKV
-  WHERE key >= 'composerData:' AND key < 'composerData;' AND json_valid(value)`;
+  WHERE key >= 'composerData:' AND key < 'composerData;'`;
 const DATA_EXISTS =
   "SELECT 1 AS present FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;' LIMIT 1";
-const HEADER_ROWS = 'SELECT composerId, workspaceId, createdAt, lastUpdatedAt FROM composerHeaders';
-const LEGACY_SQL = "SELECT value FROM ItemTable WHERE key = 'composer.composerData'";
+const HEADER_ROWS = `SELECT composerId, workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders`;
 const TABLE_SQL = 'SELECT 1 AS present FROM sqlite_master WHERE type = ? AND name = ?';
+const DATA_HEADERS_SQL =
+  "SELECT CASE WHEN json_valid(value) THEN json_extract(value, '$.fullConversationHeadersOnly') END AS headers FROM cursorDiskKV WHERE key = ?";
+const BUBBLE_KEYS_SQL = 'SELECT key FROM cursorDiskKV WHERE key >= ? AND key < ?';
 const DATA_PREFIX = 'composerData:';
 
 type Bag = Record<string, unknown>;
@@ -298,6 +298,11 @@ const isGone = (err: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((err as
 /** A single path segment. A workspace id or composer id from the database is untrusted and must not climb out. */
 function safeSegment(id: unknown): id is string {
   return typeof id === 'string' && id.length > 0 && id !== '.' && id !== '..' && !/[\\/]/.test(id);
+}
+
+/** A composer id safe to put between `bubbleId:` and the next character of the key range. */
+function chatId(id: unknown): id is string {
+  return safeSegment(id) && !/[:;#]/.test(id);
 }
 
 function markUnreadable(unreadable: string[], dir: string): void {
@@ -328,25 +333,28 @@ interface FileStamp {
   wal: boolean;
 }
 
-async function fileStamp(dbPath: string): Promise<FileStamp> {
-  const info = await stat(dbPath);
-  return { size: info.size, mtimeMs: info.mtimeMs, wal: await walPresent(dbPath) };
+async function fileStamp(dbPath: string, statFn: typeof stat = stat): Promise<FileStamp> {
+  const info = await statFn(dbPath);
+  return { size: info.size, mtimeMs: info.mtimeMs, wal: await hotJournal(dbPath, statFn) };
 }
 
-async function walPresent(dbPath: string): Promise<boolean> {
-  try {
-    await stat(`${dbPath}-wal`);
-    return true;
-  } catch (err) {
-    return !isGone(err);
+async function hotJournal(dbPath: string, statFn: typeof stat = stat): Promise<boolean> {
+  for (const suffix of ['-wal', '-journal']) {
+    try {
+      await statFn(`${dbPath}${suffix}`);
+      return true;
+    } catch (err) {
+      if (!isGone(err)) return true;
+    }
   }
+  return false;
 }
 
-/** True when a writer started during an immutable read: a new `-wal`, or the database file itself moved. */
-async function stampChanged(before: FileStamp, dbPath: string): Promise<boolean> {
+/** True when a writer started during an immutable read: a side file appeared, or the database file itself moved. */
+async function stampChanged(before: FileStamp, dbPath: string, statFn: typeof stat = stat): Promise<boolean> {
   let after: FileStamp;
   try {
-    after = await fileStamp(dbPath);
+    after = await fileStamp(dbPath, statFn);
   } catch {
     return true;
   }
@@ -365,7 +373,7 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
   const chats = new Map<string, Chat>();
   if (headers) {
     for (const row of db.prepare(HEADER_ROWS).all()) {
-      if (!safeSegment(row.composerId)) continue;
+      if (!chatId(row.composerId)) continue;
       chats.set(row.composerId, {
         id: row.composerId,
         table: { workspaceId: row.workspaceId, createdAt: row.createdAt, lastUpdatedAt: row.lastUpdatedAt },
@@ -376,88 +384,407 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
   for (const row of db.prepare(DATA_ROWS).iterate()) {
     if (typeof row.key !== 'string' || !row.key.startsWith(DATA_PREFIX)) continue;
     const id = row.key.slice(DATA_PREFIX.length);
-    if (!safeSegment(id)) continue;
+    if (!chatId(id)) continue;
     const chat = chats.get(id) ?? { id };
-    chat.data = {
-      workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,
-      fsPath: typeof row.fsPath === 'string' ? windowsPath(row.fsPath) : undefined,
-      createdAt: epoch(row.createdAt),
-      lastUpdatedAt: epoch(row.lastUpdatedAt),
-      headers: typeof row.headers === 'number' && Number.isFinite(row.headers) ? row.headers : 0,
-    };
+    const valid = row.ok === 1 && row.valueType === 'object';
+    chat.data = valid
+      ? {
+          valid: true,
+          workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,
+          fsPath: typeof row.fsPath === 'string' ? windowsPath(row.fsPath) : undefined,
+          createdAt: epoch(row.createdAt),
+          lastUpdatedAt: epoch(row.lastUpdatedAt),
+          headersType: typeof row.headersType === 'string' ? row.headersType : undefined,
+          headers: typeof row.headers === 'number' && Number.isFinite(row.headers) ? row.headers : 0,
+        }
+      : { valid: false, headers: 0 };
     chats.set(id, chat);
   }
   return chats;
 }
 
-function jsonOf(value: unknown): Bag | undefined {
-  const text = textOf(value);
-  if (text === undefined) return undefined;
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    return isBag(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function textOf(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
-  if (value instanceof Uint8Array) return Buffer.from(value).toString('utf8');
-  return undefined;
-}
-
-function headerCount(value: unknown): number {
-  return Array.isArray(value) ? value.length : 0;
+function toSessionFile(chat: Chat, folder: string, sessionPath: string, roots: string[]): SessionFile {
+  return {
+    path: sessionPath,
+    sessionId: chat.id,
+    inProjectDir: roots.some((root) => pathKey(root) === pathKey(folder)),
+    folderName: encodeProjectPath(folder),
+    size: chat.data?.headers ?? 0,
+    mtimeMs: mtimeOf(chat),
+  };
 }
 
 /**
- * Read-only. `immutable=1` when no `-wal` file is present, so opening a checkpointed WAL database does not create
- * `-wal`/`-shm` beside Cursor's file. A `-wal` file that is already there is opened with a normal read-only connection,
- * because immutable ignores it. Swap this choice in one place if the journal mode on disk turns out different.
+ * Checks that every referenced header entry has a usable `bubbleId` and a matching `bubbleId:<id>:<bubbleId>` key in
+ * `cursorDiskKV`, using bounded single-chat queries so missing or incomplete chats are held rather than replaced.
  */
-async function openReadOnly(dbPath: string): Promise<DatabaseSync> {
-  if (await walPresent(dbPath)) return new DatabaseSync(dbPath, { readOnly: true });
+function incompleteChatPaths(
+  db: DatabaseSync,
+  candidates: ReadonlyArray<{ chat: Chat; sessionPath: string }>,
+): Set<string> {
+  const need = candidates.filter((c) => c.chat.data!.headers > 0);
+  const incomplete = new Set<string>();
+  if (need.length === 0) return incomplete;
+  if (!tableExists(db, 'cursorDiskKV')) {
+    for (const c of need) incomplete.add(c.sessionPath);
+    return incomplete;
+  }
+  const dataStmt = db.prepare(DATA_HEADERS_SQL);
+  const bubbleStmt = db.prepare(BUBBLE_KEYS_SQL);
+  for (const c of need) {
+    const row = dataStmt.get(`composerData:${c.chat.id}`);
+    const parsed = headerList(c.chat.data?.headersType, row?.headers);
+    if (parsed.malformed || parsed.headers.some((h) => !h.id)) {
+      incomplete.add(c.sessionPath);
+      continue;
+    }
+    const ids = parsed.headers.map((h) => h.id!);
+    if (ids.length === 0) continue;
+    const prefix = `bubbleId:${c.chat.id}:`;
+    const present = new Set<string>();
+    for (const r of bubbleStmt.iterate(prefix, `bubbleId:${c.chat.id};`)) {
+      if (typeof r.key === 'string' && r.key.startsWith(prefix)) present.add(r.key.slice(prefix.length));
+    }
+    if (ids.some((id) => !present.has(id))) incomplete.add(c.sessionPath);
+  }
+  return incomplete;
+}
+
+async function withReadOnlyDb<T>(
+  dbPath: string,
+  statFn: typeof stat,
+  read: (db: DatabaseSync) => Promise<T> | T,
+): Promise<T> {
+  const before = await fileStamp(dbPath, statFn);
+  const readOnce = async (db: DatabaseSync): Promise<T> => {
+    try {
+      return await read(db);
+    } finally {
+      db.close();
+    }
+  };
+  let result: T;
+  try {
+    result = await readOnce(await openReadOnly(dbPath, statFn));
+  } catch (err) {
+    if (before.wal || !(await stampChanged(before, dbPath, statFn))) throw err;
+    return await readOnce(openRetry(dbPath));
+  }
+  if (before.wal || !(await stampChanged(before, dbPath, statFn))) return result;
+  return await readOnce(openRetry(dbPath));
+}
+
+/** Matches the index connection in `store/schema.ts`. A non-immutable open waits out a short lock. */
+const BUSY_MS = 2000;
+
+/**
+ * Read-only. `immutable=1` when no `-wal` or `-journal` file is present, so opening a checkpointed database does not
+ * create side files beside Cursor's file. A side file that is already there is opened with a normal read-only
+ * connection, because immutable ignores it.
+ */
+async function openReadOnly(dbPath: string, statFn: typeof stat = stat): Promise<DatabaseSync> {
+  if (await hotJournal(dbPath, statFn)) return openRetry(dbPath);
   const uri = pathToFileURL(dbPath);
   uri.searchParams.set('mode', 'ro');
   uri.searchParams.set('immutable', '1');
   return new DatabaseSync(uri.href, { readOnly: true });
 }
 
+function openRetry(dbPath: string): DatabaseSync {
+  return new DatabaseSync(dbPath, { readOnly: true, timeout: BUSY_MS });
+}
+
+/** The range `Date` accepts, in milliseconds. A wider finite number throws when formatted. */
+const DATE_RANGE_MS = 8_640_000_000_000_000;
+
 function epoch(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= DATE_RANGE_MS ? value : undefined;
 }
 
 /**
  * `file:///c%3A/...` to a Windows path. Skipped, not reported: a UNC `file://server/...`, `file://localhost/...`,
- * a bare drive (`file:///c%3A` with no slash), a `?query`, and any scheme other than `file://`. A malformed `%`
- * escape is skipped too.
+ * a bare drive (`file:///c%3A` with no slash), a `?query` or `#fragment` in the URI text, a non-empty authority
+ * (`file://c%3A/...`), and any scheme other than `file://`. A `%23` in the path is a hash in the folder name.
+ * A malformed `%` escape is skipped too.
  */
 function folderFromUri(uri: string): string | undefined {
   if (!uri.toLowerCase().startsWith('file://')) return undefined;
+  // Before decoding, so a query or fragment is not part of the path and `%23` can still be a folder name.
+  if (uri.includes('?') || uri.includes('#')) return undefined;
+  const rest = uri.slice('file://'.length);
+  if (!rest.startsWith('/')) return undefined;
   let decoded: string;
   try {
-    decoded = decodeURIComponent(uri);
+    decoded = decodeURIComponent(rest.replace(/^\/+/, ''));
   } catch {
     return undefined;
   }
-  return windowsPath(decoded.slice('file://'.length).replace(/^\/+/, ''));
+  return windowsPath(decoded);
 }
 
 function windowsPath(p: string): string | undefined {
   const s = p.replace(/\//g, '\\');
-  return /^[A-Za-z]:\\/.test(s) || /^[A-Za-z]:$/.test(s) ? s : undefined;
+  return /^[A-Za-z]:\\/.test(s) ? s : undefined;
 }
 
-/** Table `lastUpdatedAt`, then composerData's, then either `createdAt`. A legacy-only chat uses its own stamps. */
+/** The newest finite `lastUpdatedAt`, or else the newest finite `createdAt`. */
 function mtimeOf(chat: Chat): number {
+  const latest = (values: unknown[]): number | undefined => {
+    const nums = values.map(epoch).filter((n): n is number => n !== undefined);
+    return nums.length ? Math.max(...nums) : undefined;
+  };
   return (
-    epoch(chat.table?.lastUpdatedAt) ??
-    chat.data?.lastUpdatedAt ??
-    epoch(chat.legacy?.lastUpdatedAt) ??
-    epoch(chat.table?.createdAt) ??
-    chat.data?.createdAt ??
-    epoch(chat.legacy?.createdAt) ??
+    latest([chat.table?.lastUpdatedAt, chat.data?.lastUpdatedAt]) ??
+    latest([chat.table?.createdAt, chat.data?.createdAt]) ??
     0
   );
+}
+
+// json_extract throws "malformed JSON" unless json_valid gates it. The check has to be in the SQL.
+const COMPOSER_SQL = `SELECT json_valid(value) AS ok,
+  CASE WHEN json_valid(value) THEN json_type(value, '$.name') END AS nameType,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.name') END AS name,
+  CASE WHEN json_valid(value) THEN json_type(value, '$.createdAt') END AS createdType,
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.createdAt')} END AS createdAt,
+  CASE WHEN json_valid(value) THEN json_type(value, '$.fullConversationHeadersOnly') END AS headersType,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.fullConversationHeadersOnly') END AS headers
+  FROM cursorDiskKV WHERE key = ?`;
+const COMPOSER_FIELDS = `SELECT json_valid(value) AS ok,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.workspaceIdentifier.id') END AS workspaceId,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.workspaceIdentifier.uri.fsPath') END AS fsPath,
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.createdAt')} END AS createdAt,
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.lastUpdatedAt')} END AS lastUpdatedAt
+  FROM cursorDiskKV WHERE key = ?`;
+const BUBBLE_SQL = `SELECT key,
+  json_valid(value) AS ok,
+  CASE WHEN json_valid(value) THEN json_type(value) END AS valueType,
+  CASE WHEN json_valid(value) THEN json_type(value, '$.text') END AS textType,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.text') END AS text,
+  CASE WHEN json_valid(value) THEN json_type(value, '$.createdAt') END AS createdType,
+  CASE WHEN json_valid(value) THEN ${jsonTime('$.createdAt')} END AS createdAt
+  FROM cursorDiskKV WHERE key >= ? AND key < ?`;
+const ONE_HEADER = `SELECT workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders WHERE composerId = ?`;
+
+interface ComposerRow {
+  present: boolean;
+  name?: string;
+  createdAt?: number;
+  headers: ChatHeader[];
+  malformed: boolean;
+}
+
+interface ChatHeader {
+  id?: string;
+  type?: number;
+  dropped: boolean;
+}
+
+interface BubbleRow {
+  text?: string;
+  createdAt?: string | number;
+  dropped: boolean;
+}
+
+interface BubbleRows {
+  byId: Map<string, BubbleRow>;
+  /** Bubble ids a header may point to whose row was not a usable object. Orphans are not counted. */
+  bad: Set<string>;
+}
+
+function emptySession(file: SessionFile, unknownTypes: Record<string, number>): ParsedSession {
+  return {
+    sessionId: file.sessionId,
+    docs: [],
+    cwds: [],
+    firstTs: undefined,
+    lastTs: undefined,
+    title: undefined,
+    unknownTypes,
+    malformedLines: 0,
+    exchanges: [],
+    exchangeDrops: noDrops(),
+  };
+}
+
+/** A JSON type that is present and is not null. Missing and JSON null are absent fields, not wrong ones. */
+function wrongType(type: unknown, ...ok: string[]): boolean {
+  return typeof type === 'string' && type !== 'null' && !ok.includes(type);
+}
+
+function readComposer(db: DatabaseSync, id: string): ComposerRow {
+  const row = db.prepare(COMPOSER_SQL).get(`composerData:${id}`);
+  if (!row) return { present: false, headers: [], malformed: false };
+  if (row.ok !== 1) return { present: true, headers: [], malformed: true };
+  let malformed = false;
+  let name: string | undefined;
+  if (row.nameType === 'text' && typeof row.name === 'string') {
+    if (row.name) name = row.name;
+  } else if (wrongType(row.nameType, 'text')) malformed = true;
+  let createdAt: number | undefined;
+  if ((row.createdType === 'integer' || row.createdType === 'real') && typeof row.createdAt === 'number') {
+    createdAt = epoch(row.createdAt);
+  } else if (wrongType(row.createdType, 'integer', 'real')) malformed = true;
+  const headers = headerList(row.headersType, row.headers);
+  if (headers.malformed) malformed = true;
+  return { present: true, name, createdAt, headers: headers.headers, malformed };
+}
+
+function missingBubbleRows(headers: ChatHeader[], bubbles: BubbleRows): boolean {
+  const ids = headers.map((h) => h.id).filter((id): id is string => id !== undefined);
+  return ids.length > 0 && !ids.some((id) => bubbles.byId.has(id) || bubbles.bad.has(id));
+}
+
+function headerList(type: unknown, value: unknown): { headers: ChatHeader[]; malformed: boolean } {
+  if (type == null || type === 'null') return { headers: [], malformed: false };
+  if (type !== 'array') return { headers: [], malformed: true };
+  let raw: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      raw = JSON.parse(value) as unknown;
+    } catch {
+      return { headers: [], malformed: true };
+    }
+  }
+  if (!Array.isArray(raw)) return { headers: [], malformed: true };
+  return { headers: raw.map(narrowHeader), malformed: false };
+}
+
+function narrowHeader(raw: unknown): ChatHeader {
+  if (!isBag(raw)) return { dropped: true };
+  let dropped = false;
+  const id = typeof raw.bubbleId === 'string' && raw.bubbleId ? raw.bubbleId : undefined;
+  if (raw.bubbleId != null && id === undefined) dropped = true;
+  const type = typeof raw.type === 'number' && Number.isFinite(raw.type) ? raw.type : undefined;
+  if (raw.type != null && type === undefined) dropped = true;
+  if (!id) dropped = true;
+  return { id, type, dropped };
+}
+
+function readChatRow(db: DatabaseSync, id: string): Chat {
+  const chat: Chat = { id };
+  if (tableExists(db, 'composerHeaders')) {
+    const row = db.prepare(ONE_HEADER).get(id);
+    if (row) chat.table = { workspaceId: row.workspaceId, createdAt: row.createdAt, lastUpdatedAt: row.lastUpdatedAt };
+  }
+  if (!tableExists(db, 'cursorDiskKV')) return chat;
+  const row = db.prepare(COMPOSER_FIELDS).get(`composerData:${id}`);
+  if (!row || row.ok !== 1) return chat;
+  chat.data = {
+    valid: true,
+    workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,
+    fsPath: typeof row.fsPath === 'string' ? windowsPath(row.fsPath) : undefined,
+    createdAt: epoch(row.createdAt),
+    lastUpdatedAt: epoch(row.lastUpdatedAt),
+    headers: 0,
+  };
+  return chat;
+}
+
+function readBubbles(db: DatabaseSync, id: string): BubbleRows {
+  const prefix = `bubbleId:${id}:`;
+  const byId = new Map<string, BubbleRow>();
+  const bad = new Set<string>();
+  for (const row of db.prepare(BUBBLE_SQL).iterate(prefix, `bubbleId:${id};`)) {
+    if (typeof row.key !== 'string' || !row.key.startsWith(prefix)) continue;
+    const bubbleId = row.key.slice(prefix.length);
+    const bubble = row.ok === 1 && row.valueType === 'object' ? bubbleFromColumns(row) : null;
+    if (!bubbleId || !bubble) {
+      if (bubbleId) bad.add(bubbleId);
+      continue;
+    }
+    byId.set(bubbleId, bubble);
+  }
+  return { byId, bad };
+}
+
+function bubbleFromColumns(row: object): BubbleRow {
+  const rec = row as Record<string, unknown>;
+  let dropped = false;
+  const text = rec.textType === 'text' && typeof rec.text === 'string' ? rec.text : undefined;
+  if (rec.textType != null && rec.textType !== 'null' && text === undefined) dropped = true;
+  let createdAt: string | number | undefined;
+  if (rec.createdType === 'text' && typeof rec.createdAt === 'string') createdAt = rec.createdAt;
+  else if (
+    (rec.createdType === 'integer' || rec.createdType === 'real') &&
+    typeof rec.createdAt === 'number' &&
+    Number.isFinite(rec.createdAt)
+  ) {
+    createdAt = rec.createdAt;
+  } else if (rec.createdType != null && rec.createdType !== 'null') dropped = true;
+  return { text, createdAt, dropped };
+}
+
+/** ISO-8601 via `Date.parse`, or a finite number of epoch milliseconds. Anything else is missing. */
+function bubbleTime(value: string | number | undefined): number | undefined {
+  if (typeof value === 'number') return epoch(value);
+  if (typeof value !== 'string') return undefined;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+/**
+ * Message documents and exchanges in header order. A bubble with no usable time keeps the Claude fallback (the previous
+ * time, or the file time). Composer `createdAt` dates the session only when no bubble time parsed; those documents
+ * already took the file time.
+ */
+function readChat(parsed: ParsedSession, file: SessionFile, composer: ComposerRow, bubbles: BubbleRows): void {
+  const builder = file.subagentOf ? undefined : new ExchangeBuilder();
+  let firstTs: number | undefined;
+  let lastTs: number | undefined;
+  const prefix = file.subagentOf ? `${file.subagentOf}/${file.sessionId}` : file.sessionId;
+  const push = (kind: DocKind, text: string, ts: number, locator: string): void => {
+    for (const part of chunkText(redactPatterns(text)))
+      parsed.docs.push({ kind, source: file.path, locator, ts, text: part });
+  };
+  for (const header of composer.headers) {
+    if (!header.id) {
+      parsed.malformedLines++;
+      continue;
+    }
+    if (bubbles.bad.has(header.id)) {
+      parsed.malformedLines++;
+      continue;
+    }
+    const bubble = bubbles.byId.get(header.id);
+    if (!bubble) {
+      parsed.malformedLines++;
+      continue;
+    }
+    if (header.dropped || bubble.dropped) parsed.malformedLines++;
+    const stamp = bubbleTime(bubble.createdAt);
+    if (stamp !== undefined) {
+      firstTs = Math.min(firstTs ?? stamp, stamp);
+      lastTs = Math.max(lastTs ?? stamp, stamp);
+    }
+    const ts = stamp ?? lastTs ?? file.mtimeMs;
+    const loc = `${prefix}#${header.id}`;
+    if (header.type === 1 && typeof bubble.text === 'string') {
+      const text = unwrapNamedBlocks(bubble.text, CURSOR_UNWRAP);
+      const shown = stripNamedBlocks(text, CURSOR_INJECTED).text;
+      if (shown) push('message', `User: ${shown}`, ts, loc);
+      feedPrompt(builder, [text], loc, ts, true, CURSOR_INJECTED);
+    } else if (header.type === 2 && bubble.text) {
+      push('message', `Assistant: ${bubble.text}`, ts, loc);
+      builder?.assistantText(bubble.text, loc, ts);
+    } else if (header.type !== 1 && header.type !== 2) {
+      const label = header.type === undefined ? '(none)' : String(header.type);
+      parsed.unknownTypes[label] = (parsed.unknownTypes[label] ?? 0) + 1;
+    }
+  }
+  if (firstTs === undefined && composer.createdAt !== undefined) {
+    firstTs = composer.createdAt;
+    lastTs = composer.createdAt;
+  }
+  if (composer.name)
+    parsed.docs.push({
+      kind: 'title',
+      source: file.path,
+      ...sessionTitleDoc(prefix, composer.name),
+      ts: lastTs ?? file.mtimeMs,
+    });
+  parsed.firstTs = firstTs;
+  parsed.lastTs = lastTs;
+  parsed.title = composer.name;
+  parsed.exchanges = builder?.finish() ?? [];
+  parsed.exchangeDrops = builder ? { ...builder.drops } : undefined;
 }

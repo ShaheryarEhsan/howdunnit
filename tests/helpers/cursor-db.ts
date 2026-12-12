@@ -1,6 +1,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { isInside } from '../../src/main/brain/index/paths';
+import { CursorSource } from '../../src/main/brain/index/sources/cursor';
+import type { HistorySource, ParsedSession, SessionFile } from '../../src/main/brain/index/sources/types';
+import { tempDir } from './temp';
 
 /** A row of the global `composerHeaders` table (Cursor 3.33). `value` is stored and must not be selected. */
 export interface CursorHeader {
@@ -27,13 +31,72 @@ export interface CursorWorkspace {
   id: string;
   /** Written as `workspace.json`. Omit the file by leaving this unset. */
   json?: unknown;
-  /** Legacy `ItemTable['composer.composerData'].allComposers` in this workspace's database. */
-  allComposers?: Record<string, unknown>[];
 }
 
 export interface CursorHome {
   userDir: string;
   dbPath: string;
+}
+
+/**
+ * A temp project and a Cursor user folder for a sync test. On a drive-path host the project path is what Cursor
+ * records. Elsewhere Cursor still records `c:\\project-A`, and the caller maps that folder onto `project` so
+ * `resolve()` can name the project.
+ */
+export function cursorProject(prefix: string): {
+  project: string;
+  userDir: string;
+  indexPath: string;
+  cursorFolder: string;
+  folderUri: string;
+  samePath: boolean;
+} {
+  const base = tempDir(prefix);
+  const project = join(base, 'project-A');
+  mkdirSync(project, { recursive: true });
+  const samePath = /^[A-Za-z]:\\/.test(project);
+  const cursorFolder = samePath ? project : 'c:\\project-A';
+  const folderUri = samePath ? `file:///${project.replace(/\\/g, '/').replace(':', '%3A')}` : 'file:///c%3A/project-A';
+  return {
+    project,
+    userDir: join(base, 'cursor-user'),
+    indexPath: join(base, 'index.db'),
+    cursorFolder,
+    folderUri,
+    samePath,
+  };
+}
+
+/**
+ * The real Cursor source, aimed at `cursorProject()`. On a host whose temp folder is not a drive path, discovery
+ * uses the drive-letter folder the fixture records, and a folder inside that root is reported as the temp project.
+ * An empty working-folder list is left empty.
+ */
+export class CursorSyncSource implements HistorySource {
+  readonly id = 'cursor';
+  readonly real: CursorSource;
+  parses = 0;
+  beforeParse?: () => void;
+  constructor(private readonly located: ReturnType<typeof cursorProject>) {
+    this.real = new CursorSource(located.userDir);
+  }
+  discover = (roots: string[]) => this.real.discover(this.located.samePath ? roots : [this.located.cursorFolder]);
+  parse = async (file: SessionFile, roots: string[], opts?: { sharedNames?: string[] }): Promise<ParsedSession> => {
+    this.parses += 1;
+    this.beforeParse?.();
+    const parsed = await this.real.parse(file, this.located.samePath ? roots : [this.located.cursorFolder], opts);
+    if (this.located.samePath || parsed.cwds.length === 0) return parsed;
+    return {
+      ...parsed,
+      cwds: parsed.cwds.map((cwd) => (isInside(cwd, this.located.cursorFolder) ? this.located.project : cwd)),
+    };
+  };
+  memoryDirs = async () => [];
+  readProblem = () => this.real.readProblem();
+  owns = (path: string) => this.real.owns(path);
+  restrictStored = (
+    ...args: Parameters<HistorySource['restrictStored']>
+  ): ReturnType<HistorySource['restrictStored']> => this.real.restrictStored(...args);
 }
 
 /**
@@ -110,16 +173,4 @@ function writeWorkspace(userDir: string, ws: CursorWorkspace): void {
   const dir = join(userDir, 'workspaceStorage', ws.id);
   mkdirSync(dir, { recursive: true });
   if (ws.json !== undefined) writeFileSync(join(dir, 'workspace.json'), JSON.stringify(ws.json));
-  if (!ws.allComposers) return;
-  const db = new DatabaseSync(join(dir, 'state.vscdb'));
-  try {
-    db.exec('BEGIN');
-    db.exec('CREATE TABLE ItemTable (key TEXT, value TEXT)');
-    const insert = db.prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)');
-    insert.run('composer.composerData', Buffer.from(JSON.stringify({ allComposers: ws.allComposers })));
-    insert.run('workbench.panel.aichat', Buffer.from('x'.repeat(1000)));
-    db.exec('COMMIT');
-  } finally {
-    db.close();
-  }
 }
