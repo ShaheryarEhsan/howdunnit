@@ -723,6 +723,51 @@ describe('CursorSource.parse', () => {
     }
   });
 
+  it('drops the raw error and cause without leaking the database path when a retry fails', async () => {
+    for (const firstFails of [true, false]) {
+      const userDir = tempDir('cur-retry-err-');
+      const home = writeCursorHome(userDir, {
+        headers: [{ composerId: ID, workspaceId: 'w' }],
+        data: [composer(ID, { fullConversationHeadersOnly: [{ bubbleId: 'u1', type: 1 }] })],
+        extraKv: [bubble(ID, 'u1', { text: 'kept', createdAt: T1 })],
+        workspaces: [{ id: 'w', json: { folder: FOLDER_URI } }],
+      });
+      let reads = 0;
+      const orig = DatabaseSync.prototype.prepare;
+      const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+        this: DatabaseSync,
+        sql: string,
+      ) {
+        if (String(sql).includes('$.text')) {
+          reads += 1;
+          if (reads === 1) {
+            utimesSync(home.dbPath, new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+            if (firstFails) throw Object.assign(new Error(`bad page in ${home.dbPath}`), { code: 'EIO' });
+          } else {
+            throw Object.assign(new Error(`raw sqlite failure on ${home.dbPath}`), { code: 'EIO' });
+          }
+        }
+        return orig.call(this, sql);
+      });
+      try {
+        let thrown: Error | undefined;
+        try {
+          await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+        } catch (err) {
+          thrown = err as Error;
+        }
+        expect(thrown).toBeInstanceOf(Error);
+        expect(thrown?.message).toContain(userDir);
+        expect(thrown?.message).not.toContain(home.dbPath);
+        expect(thrown?.message).not.toContain('state.vscdb');
+        expect(thrown?.message).not.toContain('raw sqlite failure');
+        expect(thrown?.cause).toBeUndefined();
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
   it('does not reread when a rollback journal is already present', async () => {
     const userDir = tempDir('cur-journal-');
     const home = writeCursorHome(userDir, {
@@ -1238,7 +1283,15 @@ describe('CursorSource.parse', () => {
     holder.exec('PRAGMA locking_mode=EXCLUSIVE');
     holder.exec('BEGIN EXCLUSIVE');
     try {
-      await expect(new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER])).rejects.toThrow();
+      let thrown: Error | undefined;
+      try {
+        await new CursorSource(userDir).parse(session(home.dbPath, ID), [FOLDER]);
+      } catch (err) {
+        thrown = err as Error;
+      }
+      expect(thrown).toBeInstanceOf(Error);
+      expect(thrown?.message).not.toContain('state.vscdb');
+      expect(thrown?.cause).toBeUndefined();
     } finally {
       holder.exec('ROLLBACK');
       holder.close();

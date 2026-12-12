@@ -8,6 +8,7 @@ import {
   WRITTEN_OPEN,
 } from '../../../src/shared/evidence';
 import type { LlmProvider } from '../../../src/main/services/llm/provider';
+import { messagesWithEvidence } from '../../../src/main/services/llm/provider';
 
 // A deterministic stand-in for a model, used only by the Playwright end-to-end tests. It is registered
 // by install.ts, which only the test loader reaches (never in a packaged build).
@@ -133,7 +134,8 @@ export const fakeProvider: LlmProvider = {
 
   async *stream(req: LlmRequest): AsyncIterable<LlmEvent> {
     const content = req.messages.at(-1)?.content ?? '';
-    const ordered = replyOrderedOutsideEvidence(content);
+    const fenced = req.documents?.length ? (messagesWithEvidence(req).at(-1)?.content ?? '') : content;
+    const ordered = replyOrderedOutsideEvidence(fenced);
     if (ordered && req.purpose !== 'question-call') {
       yield { type: 'delta', text: ordered };
       yield { type: 'usage', inputTokens: 0, outputTokens: 0 };

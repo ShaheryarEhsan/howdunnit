@@ -71,6 +71,6 @@ You choose on the **Start a meeting** screen or in **Settings → Meetings**, an
 
 ## Removing local data
 
-There is no switch that turns the project notes off. To remove them, choose **Remove project** in the project card's menu. It deletes the project's index from your PC, and with it the project notes and the agreement. Your project folder and your Claude Code history are not touched.
+There is no switch that turns the project notes off. To remove them, choose **Remove project** in the project card's menu. It deletes the project's index from your PC, and with it the project notes and the agreement. Your project folder and your Claude Code and Cursor history are not touched.
 
 Keys are stored encrypted by Windows. See [data layout](data-layout.md) for the app's files and [the architecture](architecture.md) for the technical data flow.

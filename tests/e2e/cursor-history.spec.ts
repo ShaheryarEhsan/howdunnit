@@ -260,7 +260,7 @@ test.describe('cursor history', () => {
       const main = await mainPage(app);
       await prepare(main);
       const coverage = await openCoverage(main);
-      await expect(coverage).toContainText('not updated');
+      await expect(coverage).toContainText('History not updated: Cursor history could not be read.');
       await expect(coverage).toContainText(`${fx.sessions} sessions`);
       await expect(coverage).toContainText('1 memory note');
       const body = await main.locator('body').innerText();

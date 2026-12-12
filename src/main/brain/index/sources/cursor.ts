@@ -88,7 +88,8 @@ export class CursorSource implements HistorySource {
     try {
       before = await fileStamp(dbPath, this.fs.stat);
     } catch (err) {
-      throw new Error(readFailure(this.userDir, err), { cause: err });
+      // eslint-disable-next-line preserve-caught-error -- cause is dropped so no raw database path travels on the error
+      throw new Error(readFailure(this.userDir, err));
     }
     const readOnce = async (db: DatabaseSync): Promise<ParsedSession> => {
       try {
@@ -101,12 +102,15 @@ export class CursorSource implements HistorySource {
     try {
       parsed = await readOnce(await openReadOnly(dbPath, this.fs.stat));
     } catch (err) {
-      if (before.wal || !(await stampChanged(before, dbPath, this.fs.stat)))
-        throw new Error(readFailure(this.userDir, err), { cause: err });
+      if (before.wal || !(await stampChanged(before, dbPath, this.fs.stat))) {
+        // eslint-disable-next-line preserve-caught-error -- cause is dropped so no raw database path travels on the error
+        throw new Error(readFailure(this.userDir, err));
+      }
       try {
         return await readOnce(openRetry(dbPath));
       } catch (again) {
-        throw new Error(readFailure(this.userDir, again), { cause: again });
+        // eslint-disable-next-line preserve-caught-error -- cause is dropped so no raw database path travels on the error
+        throw new Error(readFailure(this.userDir, again));
       }
     }
     // Same re-check as discovery: an immutable read misses a wal that appears while it runs.
@@ -114,7 +118,8 @@ export class CursorSource implements HistorySource {
     try {
       return await readOnce(openRetry(dbPath));
     } catch (err) {
-      throw new Error(readFailure(this.userDir, err), { cause: err });
+      // eslint-disable-next-line preserve-caught-error -- cause is dropped so no raw database path travels on the error
+      throw new Error(readFailure(this.userDir, err));
     }
   }
 

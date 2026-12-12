@@ -48,7 +48,7 @@ describe('skip examples', () => {
 describe('formatCoverage', () => {
   it('says when no history was found, points at --previous, and counts the files with what was skipped', () => {
     const out = formatCoverage(base);
-    const history = out.split('\n').find((l) => l.includes('Claude Code history'))!;
+    const history = out.split('\n').find((l) => l.includes('Claude Code and Cursor history'))!;
     expect(history).not.toMatch(/\d{4}-\d\d/);
     expect(out).toContain('--previous');
     expect(out).toContain('12 files');
@@ -138,12 +138,12 @@ describe('formatCoverage', () => {
         { file: 'b', sessionId: 'b', reason: 'no-cwd', outsidePaths: [] },
       ],
     });
-    const history = out.split('\n').find((l) => l.includes('Claude Code history'))!;
+    const history = out.split('\n').find((l) => l.includes('Claude Code and Cursor history'))!;
     expect(history).toMatch(/\b2\b/);
     expect(history).not.toBe(
       formatCoverage(base)
         .split('\n')
-        .find((l) => l.includes('Claude Code history')),
+        .find((l) => l.includes('Claude Code and Cursor history')),
     );
     const notUsed = out.split('\n').find((l) => l.includes('Not used'))!;
     expect(notUsed).toMatch(/\b2\b.*\b1\b.*\b1\b/);

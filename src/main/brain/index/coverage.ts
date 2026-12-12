@@ -23,6 +23,14 @@ const HISTORY_UNREAD: Record<string, string> = {
   'claude-code': 'History not updated: the Claude Code history folder could not be read.',
 };
 
+/**
+ * Shown once, after the first sync that adds Cursor chats to a project indexed before they were read. The agreement is
+ * not asked for again: it covers the project's history. The number is the only variable part.
+ */
+export function cursorNoticeLine(n: number): string {
+  return `History now includes ${n} Cursor ${n === 1 ? 'chat' : 'chats'} for this folder. They are handled like Claude Code sessions: secrets removed, kept on this PC, and sent to your AI provider only for the project notes and answers.`;
+}
+
 const REASONS: Record<ExclusionReason, string> = {
   'outside-folder': 'recorded outside this folder',
   'nested-repo': 'recorded in a separate git repository inside this folder',
@@ -65,7 +73,7 @@ export function formatCoverage(c: Coverage): string {
   if (!c.historyAvailable) {
     const found = c.excludedSessions.length;
     lines.push(
-      `  Claude Code history: ${found ? `${plural(found, 'session')} found, none used.` : 'none found for this folder.'} Code questions still work; answers will not include development history.`,
+      `  Claude Code and Cursor history: ${found ? `${plural(found, 'session')} found, none used.` : 'none found for this folder.'} Code questions still work; answers will not include development history.`,
       '    If the project used to live in another folder, run again with --previous "<old folder>".',
     );
   } else {
@@ -73,7 +81,7 @@ export function formatCoverage(c: Coverage): string {
     const kept = s.keptFromDeleted ? `, plus ${s.keptFromDeleted} no longer on disk (kept from earlier runs)` : '';
     const subs = s.subagentRuns ? `, ${plural(s.subagentRuns, 'subagent run')}` : '';
     lines.push(
-      `  Claude Code history: ${plural(s.included, 'session')}${range}${kept}${subs}, ${plural(c.memoryFiles, 'memory note')}`,
+      `  Claude Code and Cursor history: ${plural(s.included, 'session')}${range}${kept}${subs}, ${plural(c.memoryFiles, 'memory note')}`,
     );
     if (c.oldestCommit && s.oldest && c.oldestCommit.slice(0, 10) < s.oldest.slice(0, 10)) {
       lines.push(
@@ -107,6 +115,7 @@ export function formatCoverage(c: Coverage): string {
   }
   if (c.malformedLines) lines.push(`  Skipped ${plural(c.malformedLines, 'unreadable line')} in session files.`);
   if (c.unreadableChats) lines.push(`  ${unreadableChatLine(c.unreadableChats)}`);
+  if (c.cursorNotice) lines.push(`  ${cursorNoticeLine(c.cursorNotice)}`);
   const unknown = Object.entries(c.unknownRecordTypes);
   if (unknown.length)
     lines.push(`  Ignored unrecognised record types: ${unknown.map(([t, n]) => `${t} ×${n}`).join(', ')}`);
@@ -145,6 +154,7 @@ export function coverageSummary(c: Coverage): CoverageSummary {
     historyAvailable: c.historyAvailable,
     sessionsNotUsed: c.excludedSessions.length,
     unreadableChats: c.unreadableChats ?? 0,
+    ...(c.cursorNotice ? { notices: [cursorNoticeLine(c.cursorNotice)] } : {}),
     problems,
     tookMs: c.tookMs,
   };

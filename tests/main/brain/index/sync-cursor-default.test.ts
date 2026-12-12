@@ -5,6 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { historyLabeller } from '../../../../src/main/brain/answer/pipeline';
 import { encodeProjectPath } from '../../../../src/main/brain/index/paths';
+import { coverageSummary } from '../../../../src/main/brain/index/coverage';
+import { readConsent } from '../../../../src/main/services/notes/notes-usable';
 import { CursorSource } from '../../../../src/main/brain/index/sources/cursor';
 import { Store } from '../../../../src/main/brain/index/store';
 import { runIndexJob, type IndexJobMessage } from '../../../../src/main/brain/index-job';
@@ -231,8 +233,10 @@ describe('Cursor history on by default', () => {
     writeFileSync(join(h.user, 'globalStorage', 'state.vscdb'), 'not a database'.repeat(40));
     const cov = await sync(h);
     expect(cov.historyProblem).toEqual(expect.any(String));
+    expect(cov.historyProblemSource).toBe('cursor');
     expect(cov.historyProblem).not.toContain('state.vscdb');
     expect(cov.historyProblem).not.toContain('globalStorage');
+    expect(coverageSummary(cov).problems).toContain('History not updated: Cursor history could not be read.');
     expect(cov.memoryFiles).toBe(1);
     expect(textsOf(h.db).join('\n')).toContain('claude note about queues');
     const store = new Store(h.db);
@@ -495,45 +499,64 @@ describe('Cursor history on by default', () => {
     expect(infoOf(h.db, 'chat-ex')?.info.reason).toBe('excluded-by-user');
   });
 
-  it('saves Cursor on the incomplete list when a parse throws and reads it again next time', async () => {
+  it('keeps the retry list per file so one failing chat does not re-parse the whole source', async () => {
     const h = home();
     claudeSession(h, 'c1', 'claude still here');
-    writeCursorHome(h.user, {
-      headers: [{ composerId: 'chat-retry', workspaceId: 'w', lastUpdatedAt: 10 }],
-      data: [composer('chat-retry', [{ bubbleId: 'u1', type: 1 }])],
-      extraKv: [bubble('chat-retry', 'u1', 'retry this cursor chat', T1)],
+    const built = writeCursorHome(h.user, {
+      headers: [
+        { composerId: 'chat-retry', workspaceId: 'w', lastUpdatedAt: 10 },
+        { composerId: 'chat-ok', workspaceId: 'w', lastUpdatedAt: 10 },
+      ],
+      data: [composer('chat-retry', [{ bubbleId: 'u1', type: 1 }]), composer('chat-ok', [{ bubbleId: 'u1', type: 1 }])],
+      extraKv: [
+        bubble('chat-retry', 'u1', 'retry this cursor chat', T1),
+        bubble('chat-ok', 'u1', 'healthy cursor chat', T1),
+      ],
       workspaces: [{ id: 'w', json: { folder: folderUri(h.project) } }],
     });
     await sync(h);
     const previous = join(h.scratch, 'old-place');
     mkdirSync(previous);
-    const spy = vi.spyOn(CursorSource.prototype, 'parse').mockRejectedValue(
-      Object.assign(new Error('C:\\Users\\someone\\AppData\\Roaming\\Cursor\\User\\globalStorage\\state.vscdb'), {
-        code: 'SQLITE_CORRUPT',
-      }),
-    );
+    const orig = CursorSource.prototype.parse;
+    const spy = vi.spyOn(CursorSource.prototype, 'parse').mockImplementation(async function (
+      this: CursorSource,
+      ...args: Parameters<CursorSource['parse']>
+    ) {
+      if (args[0].sessionId === 'chat-retry') {
+        throw Object.assign(
+          new Error('C:\\Users\\someone\\AppData\\Roaming\\Cursor\\User\\globalStorage\\state.vscdb'),
+          {
+            code: 'SQLITE_CORRUPT',
+          },
+        );
+      }
+      return orig.apply(this, args);
+    });
     try {
       await sync(h, { previousLocations: [previous] });
     } finally {
       spy.mockRestore();
     }
     expect(textsOf(h.db).join('\n')).toContain('retry this cursor chat');
-    const pending = (() => {
+    const meta = (() => {
       const store = new Store(h.db);
       try {
-        return store.meta.get('history-incomplete') ?? '';
+        return {
+          incomplete: JSON.parse(store.meta.get('history-incomplete') ?? 'null') as unknown,
+          retryFiles: JSON.parse(store.meta.get('history-retry-files') ?? '[]') as string[],
+        };
       } finally {
         store.close();
       }
     })();
-    expect(JSON.parse(pending)).toContain('cursor');
-    let calls = 0;
-    const orig = CursorSource.prototype.parse;
+    expect(meta.incomplete).toEqual([]);
+    expect(meta.retryFiles).toEqual([join(built.dbPath, 'chat-retry')]);
+    const retried: string[] = [];
     const again = vi.spyOn(CursorSource.prototype, 'parse').mockImplementation(async function (
       this: CursorSource,
       ...args: Parameters<CursorSource['parse']>
     ) {
-      calls += 1;
+      retried.push(args[0].sessionId);
       return orig.apply(this, args);
     });
     try {
@@ -541,7 +564,7 @@ describe('Cursor history on by default', () => {
     } finally {
       again.mockRestore();
     }
-    expect(calls).toBeGreaterThan(0);
+    expect(retried).toEqual(['chat-retry']);
   });
 
   it('keeps a deleted chat by default and drops it when keepDeletedHistory is false', async () => {
@@ -737,5 +760,79 @@ describe('Cursor history on by default', () => {
     );
     expect(ran.status).not.toBe(0);
     expect(`${ran.stdout}\n${ran.stderr}`).not.toContain('cursorDir');
+  });
+});
+
+describe('the one-time Cursor notice', () => {
+  function ledgerChat(h: Home): void {
+    writeCursorHome(h.user, {
+      headers: [{ composerId: 'chat-ledger', workspaceId: 'w', lastUpdatedAt: 10 }],
+      data: [
+        composer(
+          'chat-ledger',
+          [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'a1', type: 2 },
+          ],
+          'Ledger choice',
+        ),
+      ],
+      extraKv: [
+        bubble('chat-ledger', 'u1', 'Why did the ledger need a local audit?', T1, 1),
+        bubble('chat-ledger', 'a1', 'So the trail stays on this machine.', T2, 2),
+      ],
+      workspaces: [{ id: 'w', json: { folder: folderUri(h.project) } }],
+    });
+  }
+
+  it('says once that Cursor chats are now read when an index made before them first includes one', async () => {
+    const h = home();
+    claudeSession(h, 'claude-1', 'claude note about the queue');
+    const first = await sync(h);
+    expect(first.cursorNotice).toBeUndefined();
+    // An index made before Cursor chats were read has no notice marker: take it off to stand for one.
+    const store = new Store(h.db);
+    store.meta.delete('cursor-notice');
+    store.close();
+    ledgerChat(h);
+    const second = await sync(h);
+    expect(second.cursorNotice).toBe(1);
+    const summary = coverageSummary(second);
+    expect(summary.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
+    expect(summary.notices?.join('\n')).not.toContain(h.user);
+    expect(summary.problems.join('\n')).not.toContain('Cursor chat');
+    // The next sync does not repeat it.
+    const third = await sync(h);
+    expect(third.cursorNotice).toBeUndefined();
+    expect(coverageSummary(third).notices).toBeUndefined();
+  });
+
+  it('shows no notice on a new index, whose prepare sheet already names Cursor', async () => {
+    const h = home();
+    ledgerChat(h);
+    const cov = await sync(h);
+    expect(cov.sessions.included).toBe(1);
+    expect(cov.cursorNotice).toBeUndefined();
+    expect(coverageSummary(cov).notices).toBeUndefined();
+  });
+
+  it('leaves an agreement on record as it was: reading Cursor chats asks for no new consent', async () => {
+    const h = home();
+    claudeSession(h, 'claude-1', 'claude note about the queue');
+    await sync(h);
+    const before = new Store(h.db);
+    before.meta.delete('cursor-notice');
+    before.meta.set('notes-consent', JSON.stringify({ on: true, history: true }));
+    before.close();
+    ledgerChat(h);
+    const cov = await sync(h);
+    expect(cov.cursorNotice).toBe(1);
+    const after = new Store(h.db);
+    try {
+      expect(after.meta.get('notes-consent')).toBe(JSON.stringify({ on: true, history: true }));
+      expect(readConsent(after)).toEqual({ on: true });
+    } finally {
+      after.close();
+    }
   });
 });

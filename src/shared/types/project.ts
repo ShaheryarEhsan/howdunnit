@@ -51,6 +51,8 @@ export interface CoverageSummary {
   sessionsNotUsed: number;
   /** Chats whose text could not be read this time. Absent on a summary stored before this was counted. */
   unreadableChats?: number;
+  /** Fixed sentences to show once, such as Cursor chats being read for the first time. Absent on an older summary. */
+  notices?: string[];
   problems: string[];
   tookMs: number;
 }

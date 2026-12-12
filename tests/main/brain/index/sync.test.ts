@@ -1104,6 +1104,33 @@ the memory key is ${key}`,
     expect(find(t.db, 'newmemo')).toHaveLength(1);
   });
 
+  it('keeps memory notes in a retired-worktree folder when one subfolder cannot be listed', async () => {
+    const t = setup();
+    t.session('s1', [t.line(t.project, 'some session text')]);
+    mkdirSync(join(t.dir, 's1', 'subagents'), { recursive: true });
+    const wt = join(t.base, 'wt', 'feature');
+    mkdirSync(wt, { recursive: true });
+    const wtMemory = join(t.claude, 'projects', encodeProjectPath(wt), 'memory');
+    mkdirSync(wtMemory, { recursive: true });
+    writeFileSync(join(wtMemory, 'wt.md'), 'retiredwtmemo about deploys\n');
+    let listed = `worktree ${t.project}${nl}${nl}worktree ${wt}${nl}`;
+    const git = fakeGit({ files: () => filesUnder(t.project), worktrees: () => listed });
+    const fails: Record<string, string> = {};
+    const o = {
+      git,
+      projectDir: t.project,
+      dbPath: t.db,
+      sources: [new ClaudeCodeSource(t.claude, failingFs(fails))],
+    };
+    expect((await syncProject(o)).memoryFiles).toBe(1);
+    expect(find(t.db, 'retiredwtmemo')).toHaveLength(1);
+    listed = `worktree ${t.project}${nl}`;
+    fails[join(t.dir, 's1', 'subagents')] = 'EPERM';
+    const c = await syncProject(o);
+    expect(c.memoryFiles).toBe(1);
+    expect(find(t.db, 'retiredwtmemo')).toHaveLength(1);
+  });
+
   it('drops a session the user excludes while parsing it throws', async () => {
     const t = setup();
     t.session('s1', [t.line(t.project, 'excludeonthrow note')]);
@@ -1130,40 +1157,48 @@ the memory key is ${key}`,
     }
   });
 
-  it('records the source when a parse throws and parses it again once the read works', async () => {
+  it('records the failing file when a parse throws and parses only that file again on the next sync', async () => {
     const t = setup();
     t.session('s1', [t.line(t.project, 'retryme note')]);
+    t.session('s2', [t.line(t.project, 'healthy note')]);
     const cursor = join(t.base, 'cursor-empty');
     mkdirSync(cursor, { recursive: true });
     const sources = [new ClaudeCodeSource(t.claude), new CursorSource(cursor)];
     await syncProject({ projectDir: t.project, dbPath: t.db, sources });
     const previous = join(t.base, 'old-place');
     mkdirSync(previous);
-    class ThrowParse extends ClaudeCodeSource {
-      override async parse(): Promise<never> {
-        throw Object.assign(new Error('database disk image is malformed'), { code: 'EIO' });
+    class ThrowOneParse extends ClaudeCodeSource {
+      override async parse(...args: Parameters<ClaudeCodeSource['parse']>): ReturnType<ClaudeCodeSource['parse']> {
+        if (args[0].sessionId === 's1') {
+          throw Object.assign(new Error('database disk image is malformed'), { code: 'EIO' });
+        }
+        return super.parse(...args);
       }
     }
     await syncProject({
       projectDir: t.project,
       dbPath: t.db,
       previousLocations: [previous],
-      sources: [new ThrowParse(t.claude), new CursorSource(cursor)],
+      sources: [new ThrowOneParse(t.claude), new CursorSource(cursor)],
     });
     expect(find(t.db, 'retryme')).toHaveLength(1);
-    const pending = (() => {
+    const meta = (() => {
       const store = new Store(t.db);
       try {
-        return store.meta.get('history-incomplete') ?? '';
+        return {
+          incomplete: JSON.parse(store.meta.get('history-incomplete') ?? 'null') as unknown,
+          retryFiles: JSON.parse(store.meta.get('history-retry-files') ?? '[]') as string[],
+        };
       } finally {
         store.close();
       }
     })();
-    expect(JSON.parse(pending)).toContain('claude-code');
-    let calls = 0;
+    expect(meta.incomplete).toEqual([]);
+    expect(meta.retryFiles).toEqual([join(t.dir, 's1.jsonl')]);
+    const retried: string[] = [];
     class CountParse extends ClaudeCodeSource {
       override async parse(...args: Parameters<ClaudeCodeSource['parse']>): ReturnType<ClaudeCodeSource['parse']> {
-        calls += 1;
+        retried.push(args[0].sessionId);
         return super.parse(...args);
       }
     }
@@ -1173,10 +1208,11 @@ the memory key is ${key}`,
       previousLocations: [previous],
       sources: [new CountParse(t.claude), new CursorSource(cursor)],
     });
-    expect(calls).toBeGreaterThan(0);
+    expect(retried).toEqual(['s1']);
     const after = new Store(t.db);
     try {
       expect(JSON.parse(after.meta.get('history-incomplete') ?? 'null')).toEqual([]);
+      expect(JSON.parse(after.meta.get('history-retry-files') ?? 'null')).toEqual([]);
     } finally {
       after.close();
     }
