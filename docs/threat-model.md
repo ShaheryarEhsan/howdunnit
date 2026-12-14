@@ -123,9 +123,9 @@ Enforced in `src/main/brain/index/git.ts` and `src/main/brain/index/repo.ts`.
 
 ### T14. The index reaches beyond the project
 
-Sessions are matched by project path, tool calls outside the project are reduced to a name and description, nested repositories are excluded, and symbolic links that leave the root are skipped. A worktree's Claude Code session folder is read only while git lists that worktree; once it is removed, what was indexed from it is frozen and nothing new is taken in, because its path may now belong to another repository.
+Sessions are matched by project path, tool calls outside the project are reduced to a name and description, nested repositories are excluded, and symbolic links that leave the root are skipped. A worktree's Claude Code session folder is read only while git lists that worktree; once it is removed, what was indexed from it is frozen and nothing new is taken in, because its path may now belong to another repository. A Cursor chat is matched by the workspace folder Cursor recorded for it, which must lie inside the project; a multi-root or remote workspace is not matched.
 
-Enforced in `src/main/brain/index/scope.ts`, `src/main/brain/index/sources/claude-code.ts`, `src/main/brain/index/sources/exchanges.ts` (which reduces stored text to what lies inside the project), `src/main/brain/index/sync.ts` and the walk in `src/main/brain/index/repo.ts`; tested in `tests/main/brain/index/isolation.test.ts`.
+Enforced in `src/main/brain/index/scope.ts`, `src/main/brain/index/sources/claude-code.ts`, `src/main/brain/index/sources/cursor.ts`, `src/main/brain/index/sources/exchanges.ts` (which reduces stored text to what lies inside the project), `src/main/brain/index/sync.ts` and the walk in `src/main/brain/index/repo.ts`; tested in `tests/main/brain/index/isolation.test.ts`.
 
 ### T15. Spending runs away
 
@@ -251,9 +251,9 @@ Enforced in `src/shared/bar-settings.ts`, `src/main/ipc/settings.ts` and `src/ma
 
 ### T32. An end-to-end run reads a different Cursor folder
 
-`HOWDUNNIT_E2E_CURSOR_DIR` names the Cursor user folder only in the unpackaged test build (`tests/e2e/app/install.ts`), which `loadTestBuild` loads only when `HOWDUNNIT_E2E=1` and the app is not packaged. The packaged app never reads the variable. Vitest points `CursorSource` at an empty temp folder through `HOWDUNNIT_CURSOR_DIR`, and only while `VITEST` is set. Neither variable is a setting.
+`HOWDUNNIT_E2E_CURSOR_DIR` names the Cursor user folder only in the unpackaged test build (`tests/e2e/app/install.ts`), which `loadTestBuild` loads only when `HOWDUNNIT_E2E=1` and the app is not packaged. The packaged app never reads the variable, and it is not a setting. The unit tests' setup file points `APPDATA` at an empty temp folder, so no unit test reads the real Cursor folder.
 
-The global database is opened read-only (`openReadOnly` in `src/main/brain/index/sources/cursor.ts`): `immutable=1` when no `-wal` file is present, and `readOnly: true` otherwise. Chat text, titles and workspace folder links are not written back.
+The global database is opened read-only (`openReadOnly` in `src/main/brain/index/sources/cursor.ts`): `immutable=1` only when neither a `-wal` nor a `-journal` file is present, and `readOnly: true` otherwise. An immutable read is checked again afterwards, and repeated with a plain read-only open if a writer started during it. Chat text, titles and workspace folder links are not written back.
 
 Enforced in `src/main/test-loader.ts`, `src/main/brain/index/sources/cursor.ts` and `src/main/ipc/project.ts`.
 

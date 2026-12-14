@@ -8,7 +8,7 @@ Howdunnit is a Windows desktop app built with Electron and TypeScript. You conne
 
 ## How an answer is made
 
-Connecting a folder indexes it on this PC, with no model and no network. A worker thread walks the project's files (git's own list in a git repository), skips secret files and prose documentation, redacts secrets, parses code with tree-sitter and stores symbols, imports, calls and text chunks in one SQLite file per project, with full-text search. It also stores the history: commit messages with the names of the files they touched (never a diff), and the Claude Code and Cursor sessions and memory notes recorded for the folder.
+Connecting a folder indexes it on this PC, with no model and no network. A worker thread walks the project's files (git's own list in a git repository), skips secret files and prose documentation, redacts secrets, parses code with tree-sitter and stores symbols, imports, calls and text chunks in one SQLite file per project, with full-text search. It also stores the history: commit messages with the names of the files they touched (never a diff), and the Claude Code sessions and memory notes and the Cursor chats recorded for the folder.
 
 Preparing the project writes the project notes once, after the user agrees on the prepare sheet. A model on the user's own provider reads the index through read-only tools and writes a map of the project's functionalities, one page per functionality, a settings page and a system page that explains the whole. Decision records are mined from code comments, commit messages and conversations, and each is kept only when a quote found in its source backs it.
 
