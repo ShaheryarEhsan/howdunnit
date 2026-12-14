@@ -350,6 +350,16 @@ describe('exchange locators and edge cases', () => {
     expect(cleanPrompt('  <pasted_content a="1\n2">  \nkept line\n  </pasted_content>  ').text).toBe('kept line');
   });
 
+  it('removes mismatched command wrappers without going quadratic when one closer is absent', () => {
+    const raw = '<command-message></command-args>x'.repeat(20_000);
+    expect(raw.length).toBeGreaterThan(600_000);
+    const start = performance.now();
+    const cleaned = cleanPrompt(raw);
+    const elapsedMs = performance.now() - start;
+    expect(cleaned.text).toBe('x'.repeat(20_000));
+    expect(elapsedMs).toBeLessThan(3000);
+  });
+
   it('cleans a large prompt of unclosed opening tags without going quadratic', () => {
     const unclosed = '  <timestamp tz="utc">\n'.repeat(20_000);
     const raw = `<timestamp>noon</timestamp>\n<user_query>Why SKIP LOCKED?</user_query>\n${unclosed}`;

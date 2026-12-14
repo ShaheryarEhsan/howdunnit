@@ -67,7 +67,7 @@ export class CursorSource implements HistorySource {
       const folder = await this.folderOf(chat, folderUnreadable, cache);
       if (!folder || !roots.some((root) => isInside(folder, root))) continue;
       const sessionPath = join(dbPath, chat.id);
-      if (!chat.data || !chat.data.valid || wrongType(chat.data.headersType, 'array')) {
+      if (!chat.data || !chat.data.valid || wrongType(chat.data.headersType, 'array') || chat.data.badHeaders) {
         markUnreadable(chatUnreadable, sessionPath);
         continue;
       }
@@ -77,7 +77,7 @@ export class CursorSource implements HistorySource {
     // Session paths are `<state.vscdb>\<id>`. A workspace directory is not a parent of those paths, so sync's
     // isInside check only holds them when the database path itself is listed.
     if (folderUnreadable.length > 0) markUnreadable(unreadable, dbPath);
-    if (candidates.some((c) => c.chat.data!.headers > 0)) {
+    if (candidates.some((c) => (c.chat.data!.bubbleIds?.length ?? 0) > 0)) {
       let incomplete: Set<string>;
       try {
         incomplete = await withReadOnlyDb(dbPath, this.fs.stat, (db) => incompleteChatPaths(db, candidates));
@@ -110,8 +110,9 @@ export class CursorSource implements HistorySource {
   }
 
   /**
-   * One chat: message documents and exchanges, in header order, with the same prompt rules as Claude Code.
-   * Tool calls are not read. Missing chat rows throw so sync keeps what it stored.
+   * One chat: message documents and exchanges, in header order, with the same prompt rules as Claude Code. Tool calls
+   * are not read. Discovery skips missing or incomplete chats; throwing here only covers rows or the database vanishing
+   * between discovery and parse so sync keeps what it stored.
    */
   async parse(file: SessionFile, _roots: string[], _opts: { sharedNames?: string[] } = {}): Promise<ParsedSession> {
     // A colon or semicolon in an untrusted id would make the key range include another chat.
@@ -127,7 +128,10 @@ export class CursorSource implements HistorySource {
     }
   }
 
-  /** One chat from an already-open database. Missing rows or an unreadable workspace throw so stored history stays. */
+  /**
+   * One chat from an already-open database. Missing rows or an unreadable workspace (such as data vanishing after
+   * discovery) throw so stored history stays.
+   */
   private async readSession(db: DatabaseSync, file: SessionFile): Promise<ParsedSession> {
     const parsed = emptySession(file, Object.create(null) as Record<string, number>);
     const folder = await this.folderForChat(db, file.sessionId);
@@ -254,6 +258,8 @@ interface DataFields {
   lastUpdatedAt?: number;
   headersType?: string;
   headers: number;
+  bubbleIds?: string[];
+  badHeaders?: boolean;
 }
 
 interface FolderCache {
@@ -279,15 +285,13 @@ const DATA_ROWS = `SELECT key,
     CASE WHEN json_valid(value) THEN ${jsonTime('$.lastUpdatedAt')} END AS lastUpdatedAt,
     CASE WHEN json_valid(value) THEN json_type(value, '$.fullConversationHeadersOnly') END AS headersType,
     CASE WHEN json_valid(value) AND json_type(value, '$.fullConversationHeadersOnly') = 'array'
-      THEN json_array_length(value, '$.fullConversationHeadersOnly') END AS headers
+      THEN json_extract(value, '$.fullConversationHeadersOnly') END AS headers
   FROM cursorDiskKV
   WHERE key >= 'composerData:' AND key < 'composerData;'`;
 const DATA_EXISTS =
   "SELECT 1 AS present FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;' LIMIT 1";
 const HEADER_ROWS = `SELECT composerId, workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders`;
 const TABLE_SQL = 'SELECT 1 AS present FROM sqlite_master WHERE type = ? AND name = ?';
-const DATA_HEADERS_SQL =
-  "SELECT CASE WHEN json_valid(value) THEN json_extract(value, '$.fullConversationHeadersOnly') END AS headers FROM cursorDiskKV WHERE key = ?";
 const BUBBLE_KEYS_SQL = 'SELECT key FROM cursorDiskKV WHERE key >= ? AND key < ?';
 const DATA_PREFIX = 'composerData:';
 
@@ -387,17 +391,25 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
     if (!chatId(id)) continue;
     const chat = chats.get(id) ?? { id };
     const valid = row.ok === 1 && row.valueType === 'object';
-    chat.data = valid
-      ? {
-          valid: true,
-          workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,
-          fsPath: typeof row.fsPath === 'string' ? windowsPath(row.fsPath) : undefined,
-          createdAt: epoch(row.createdAt),
-          lastUpdatedAt: epoch(row.lastUpdatedAt),
-          headersType: typeof row.headersType === 'string' ? row.headersType : undefined,
-          headers: typeof row.headers === 'number' && Number.isFinite(row.headers) ? row.headers : 0,
-        }
-      : { valid: false, headers: 0 };
+    if (valid) {
+      const headersType = typeof row.headersType === 'string' ? row.headersType : undefined;
+      const parsed = headerList(headersType, row.headers);
+      const badHeaders = parsed.malformed || parsed.headers.some((h) => !h.id);
+      const bubbleIds = !badHeaders && parsed.headers.length > 0 ? parsed.headers.map((h) => h.id!) : undefined;
+      chat.data = {
+        valid: true,
+        workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,
+        fsPath: typeof row.fsPath === 'string' ? windowsPath(row.fsPath) : undefined,
+        createdAt: epoch(row.createdAt),
+        lastUpdatedAt: epoch(row.lastUpdatedAt),
+        headersType,
+        headers: parsed.headers.length,
+        bubbleIds,
+        badHeaders,
+      };
+    } else {
+      chat.data = { valid: false, headers: 0 };
+    }
     chats.set(id, chat);
   }
   return chats;
@@ -415,31 +427,23 @@ function toSessionFile(chat: Chat, folder: string, sessionPath: string, roots: s
 }
 
 /**
- * Checks that every referenced header entry has a usable `bubbleId` and a matching `bubbleId:<id>:<bubbleId>` key in
- * `cursorDiskKV`, using bounded single-chat queries so missing or incomplete chats are held rather than replaced.
+ * Checks that every referenced header `bubbleId` has a matching `bubbleId:<id>:<bubbleId>` key in `cursorDiskKV`,
+ * using bounded single-chat queries so missing or incomplete chats are held rather than replaced.
  */
 function incompleteChatPaths(
   db: DatabaseSync,
   candidates: ReadonlyArray<{ chat: Chat; sessionPath: string }>,
 ): Set<string> {
-  const need = candidates.filter((c) => c.chat.data!.headers > 0);
+  const need = candidates.filter((c) => (c.chat.data?.bubbleIds?.length ?? 0) > 0);
   const incomplete = new Set<string>();
   if (need.length === 0) return incomplete;
   if (!tableExists(db, 'cursorDiskKV')) {
     for (const c of need) incomplete.add(c.sessionPath);
     return incomplete;
   }
-  const dataStmt = db.prepare(DATA_HEADERS_SQL);
   const bubbleStmt = db.prepare(BUBBLE_KEYS_SQL);
   for (const c of need) {
-    const row = dataStmt.get(`composerData:${c.chat.id}`);
-    const parsed = headerList(c.chat.data?.headersType, row?.headers);
-    if (parsed.malformed || parsed.headers.some((h) => !h.id)) {
-      incomplete.add(c.sessionPath);
-      continue;
-    }
-    const ids = parsed.headers.map((h) => h.id!);
-    if (ids.length === 0) continue;
+    const ids = c.chat.data!.bubbleIds!;
     const prefix = `bubbleId:${c.chat.id}:`;
     const present = new Set<string>();
     for (const r of bubbleStmt.iterate(prefix, `bubbleId:${c.chat.id};`)) {

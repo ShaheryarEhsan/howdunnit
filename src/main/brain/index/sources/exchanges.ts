@@ -121,12 +121,11 @@ const isLineBreak = (ch: string): boolean => ch === '\n' || ch === '\r' || ch ==
 export function editNamedBlocks(
   raw: string,
   name: string,
-  opts: { lineStart: boolean; unwrap?: boolean; attrs?: boolean },
+  opts: { lineStart: boolean; unwrap?: boolean },
 ): { text: string; changed: boolean } {
   const closeTag = `</${name}>`;
   if (!raw.includes(closeTag)) return { text: raw, changed: false };
   const openPrefix = `<${name}`;
-  const allowAttrs = opts.attrs !== false;
   let out = '';
   let cursor = 0;
   let search = 0;
@@ -136,7 +135,7 @@ export function editNamedBlocks(
     if (openAt < 0) break;
     const afterName = openAt + openPrefix.length;
     const nextCh = raw[afterName];
-    if (nextCh !== '>' && !(allowAttrs && nextCh !== undefined && /\s/.test(nextCh))) {
+    if (nextCh !== '>' && !(nextCh !== undefined && /\s/.test(nextCh))) {
       search = afterName;
       continue;
     }
@@ -192,19 +191,20 @@ function stripCommandWrappers(raw: string): string {
   const openArgs = '<command-args>';
   const closeMsg = '</command-message>';
   const closeArgs = '</command-args>';
-  if (!raw.includes(closeMsg) && !raw.includes(closeArgs)) return raw;
+  let cmAt = raw.indexOf(closeMsg);
+  let caAt = raw.indexOf(closeArgs);
+  if (cmAt < 0 && caAt < 0) return raw;
+  let mAt = raw.indexOf(openMsg);
+  let aAt = raw.indexOf(openArgs);
   let out = '';
   let cursor = 0;
-  let search = 0;
   let changed = false;
-  while (search < raw.length) {
-    const mAt = raw.indexOf(openMsg, search);
-    const aAt = raw.indexOf(openArgs, search);
-    const openAt = mAt < 0 ? aAt : aAt < 0 ? mAt : Math.min(mAt, aAt);
-    if (openAt < 0) break;
-    const afterOpen = openAt + (openAt === mAt ? openMsg.length : openArgs.length);
-    const cmAt = raw.indexOf(closeMsg, afterOpen);
-    const caAt = raw.indexOf(closeArgs, afterOpen);
+  while (mAt >= 0 || aAt >= 0) {
+    const useMsg = mAt >= 0 && (aAt < 0 || mAt <= aAt);
+    const openAt = useMsg ? mAt : aAt;
+    const afterOpen = openAt + (useMsg ? openMsg.length : openArgs.length);
+    if (cmAt >= 0 && cmAt < afterOpen) cmAt = raw.indexOf(closeMsg, afterOpen);
+    if (caAt >= 0 && caAt < afterOpen) caAt = raw.indexOf(closeArgs, afterOpen);
     const closeEnd =
       cmAt < 0
         ? caAt < 0
@@ -216,8 +216,9 @@ function stripCommandWrappers(raw: string): string {
     if (closeEnd < 0) break;
     out += raw.slice(cursor, openAt);
     cursor = closeEnd;
-    search = closeEnd;
     changed = true;
+    if (mAt >= 0 && mAt < closeEnd) mAt = raw.indexOf(openMsg, closeEnd);
+    if (aAt >= 0 && aAt < closeEnd) aAt = raw.indexOf(openArgs, closeEnd);
   }
   return changed ? out + raw.slice(cursor) : raw;
 }
