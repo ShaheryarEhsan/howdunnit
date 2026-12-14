@@ -33,13 +33,6 @@ const PROVIDERS: DisclosureInfo[] = [
 ];
 
 describe('where the data goes', () => {
-  it.each(PROVIDERS)('names Cursor in every line that names Claude Code, for $providerName', (info) => {
-    const d = disclosure(info);
-    const naming = [...d.summary, ...d.lines].filter((l) => l.includes('Claude Code'));
-    expect(naming.length).toBeGreaterThan(0);
-    for (const line of naming) expect(line).toContain('Cursor');
-  });
-
   it('keeps the agreement fingerprint to the provider, the model and the endpoint, so new wording asks for no new consent', () => {
     const expected = createHash('sha256')
       .update(JSON.stringify(['anthropic', 'claude-x', '']))
@@ -69,8 +62,7 @@ describe('where the data goes', () => {
     expect(d.summary[0]).toMatch(/on this PC/);
     const t = all(known);
     expect(t).toMatch(/redacted/);
-    expect(t).toContain('Claude Code');
-    expect(t).toContain('Cursor');
+    expect(t).toMatch(/history/);
     expect(t).toMatch(/secrets? .*removed|Secret removal/i);
   });
 

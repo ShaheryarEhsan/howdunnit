@@ -168,23 +168,39 @@ export function markCursorNoticeDelivered(store: Store): void {
 }
 
 /**
+ * Best-effort mark of a pending Cursor notice outside the read path. Write errors (e.g. a concurrent write lock)
+ * are ignored so a failed mark never hides a project's stored summary.
+ */
+export function markCursorNoticeDeliveredAtPath(dbPath: string): void {
+  if (!existsSync(dbPath)) return;
+  let store: Store | undefined;
+  try {
+    store = new Store(dbPath);
+    markCursorNoticeDelivered(store);
+  } catch {
+    // Keep pending; a future delivery after the lock clears will mark it.
+  } finally {
+    try {
+      store?.close();
+    } catch {
+      // Ignore close failure.
+    }
+  }
+}
+
+/**
  * The summary of the last sync stored in an index file. Null when the file is missing, was never synced, or cannot be
  * read (locked, corrupt): one bad index must not break listing the other projects.
  */
-export function storedCoverageSummary(
-  dbPath: string,
-  opts: { markNoticeDelivered?: boolean } = {},
-): CoverageSummary | null {
+export function storedCoverageSummary(dbPath: string): CoverageSummary | null {
   if (!existsSync(dbPath)) return null;
   let store: Store | undefined;
   try {
     store = new Store(dbPath);
     const raw = store.meta.get('coverage');
     if (!raw) return null;
-    const cov = JSON.parse(raw) as Coverage;
-    if (opts.markNoticeDelivered && cov.cursorNotice) markCursorNoticeDelivered(store);
     return {
-      ...coverageSummary(cov),
+      ...coverageSummary(JSON.parse(raw) as Coverage),
       codeRoleFiles: store.fileTable.countFilesWithRole('code'),
     };
   } catch {

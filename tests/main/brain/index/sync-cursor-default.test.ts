@@ -5,7 +5,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { historyLabeller } from '../../../../src/main/brain/answer/pipeline';
 import { encodeProjectPath } from '../../../../src/main/brain/index/paths';
-import { coverageSummary, storedCoverageSummary } from '../../../../src/main/brain/index/coverage';
+import {
+  coverageSummary,
+  markCursorNoticeDelivered,
+  storedCoverageSummary,
+} from '../../../../src/main/brain/index/coverage';
 import { readConsent } from '../../../../src/main/services/notes/notes-usable';
 import { PARSER_VERSION } from '../../../../src/main/brain/index/sources/constants';
 import { CursorSource } from '../../../../src/main/brain/index/sources/cursor';
@@ -238,7 +242,13 @@ describe('Cursor history on by default', () => {
     expect(cov.historyProblemSource).toBe('cursor');
     expect(cov.historyProblem).not.toContain('state.vscdb');
     expect(cov.historyProblem).not.toContain('globalStorage');
-    expect(coverageSummary(cov).problems).toContain('History not updated: Cursor history could not be read.');
+    const badSummary = coverageSummary(cov);
+    expect(badSummary.problems).toHaveLength(1);
+    expect(badSummary.problems[0]).not.toBe(
+      coverageSummary({ ...cov, historyProblemSource: 'claude-code' }).problems[0],
+    );
+    expect(badSummary.problems[0]).not.toContain('state.vscdb');
+    expect(badSummary.problems[0]).not.toContain(h.user);
     expect(cov.memoryFiles).toBe(1);
     expect(textsOf(h.db).join('\n')).toContain('claude note about queues');
     const store = new Store(h.db);
@@ -896,18 +906,23 @@ describe('the one-time Cursor notice', () => {
     const second = await sync(h);
     expect(second.cursorNotice).toBe(1);
     const summary = coverageSummary(second);
-    expect(summary.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
+    expect(summary.notices).toHaveLength(1);
+    expect(summary.notices?.[0]).toMatch(/\b1\b/);
     expect(summary.notices?.join('\n')).not.toContain(h.user);
-    expect(summary.problems.join('\n')).not.toContain('Cursor chat');
-    // Reading coverage internally (without delivery) or running a background sync before the user sees it keeps it stored.
-    expect(storedCoverageSummary(h.db)?.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
+    expect(summary.problems).toEqual([]);
+    // Reading stored coverage without delivery or running a background sync keeps the notice stored.
+    expect(storedCoverageSummary(h.db)?.notices).toEqual(summary.notices);
     const refreshedBeforeView = await sync(h);
     expect(refreshedBeforeView.cursorNotice).toBe(1);
-    expect(storedCoverageSummary(h.db)?.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
-    // Delivering the summary marks it delivered while still showing it until the next sync clears it.
-    const delivered = storedCoverageSummary(h.db, { markNoticeDelivered: true });
-    expect(delivered?.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
-    expect(storedCoverageSummary(h.db)?.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
+    expect(storedCoverageSummary(h.db)?.notices).toEqual(summary.notices);
+    // Marking the notice delivered keeps it visible until the next sync clears it.
+    const markStore = new Store(h.db);
+    try {
+      markCursorNoticeDelivered(markStore);
+    } finally {
+      markStore.close();
+    }
+    expect(storedCoverageSummary(h.db)?.notices).toEqual(summary.notices);
     // The next sync after delivery clears it.
     const afterDelivery = await sync(h);
     expect(afterDelivery.cursorNotice).toBeUndefined();

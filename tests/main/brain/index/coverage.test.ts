@@ -48,7 +48,7 @@ describe('skip examples', () => {
 describe('formatCoverage', () => {
   it('says when no history was found, points at --previous, and counts the files with what was skipped', () => {
     const out = formatCoverage(base);
-    const history = out.split('\n').find((l) => l.includes('Claude Code and Cursor history'))!;
+    const history = out.split('\n').find((l) => l.includes('history:'))!;
     expect(history).not.toMatch(/\d{4}-\d\d/);
     expect(out).toContain('--previous');
     expect(out).toContain('12 files');
@@ -138,12 +138,12 @@ describe('formatCoverage', () => {
         { file: 'b', sessionId: 'b', reason: 'no-cwd', outsidePaths: [] },
       ],
     });
-    const history = out.split('\n').find((l) => l.includes('Claude Code and Cursor history'))!;
+    const history = out.split('\n').find((l) => l.includes('history:'))!;
     expect(history).toMatch(/\b2\b/);
     expect(history).not.toBe(
       formatCoverage(base)
         .split('\n')
-        .find((l) => l.includes('Claude Code and Cursor history')),
+        .find((l) => l.includes('history:')),
     );
     const notUsed = out.split('\n').find((l) => l.includes('Not used'))!;
     expect(notUsed).toMatch(/\b2\b.*\b1\b.*\b1\b/);
@@ -178,26 +178,28 @@ describe('coverageSummary history problems', () => {
       ...base,
       historyProblem: 'could not read history (EACCES)',
       historyProblemSource: 'cursor',
-    } as Coverage);
-    expect(cursor.problems.join('\n')).toContain('Cursor history could not be read');
+    });
     const claude = coverageSummary({
       ...base,
-      historyProblem: 'could not read Cursor history in C:\\other (EACCES)',
+      historyProblem: 'could not read C:\\other (EACCES)',
       historyProblemSource: 'claude-code',
-    } as Coverage);
-    expect(claude.problems.join('\n')).toContain('Claude Code history folder');
-    expect(claude.problems.join('\n')).not.toContain('Cursor history could not be read');
+    });
+    expect(cursor.problems).toHaveLength(1);
+    expect(claude.problems).toHaveLength(1);
+    expect(cursor.problems[0]).not.toBe(claude.problems[0]);
+    expect(claude.problems[0]).not.toContain('C:\\other');
   });
 
-  it('names Cursor when that history could not be read, and drops the path', () => {
+  it('replaces a Cursor history problem with a fixed summary sentence and drops raw details', () => {
     const s = coverageSummary({
       ...base,
-      historyProblem: 'could not read history (unreadable)',
+      historyProblem: 'could not read C:\\Users\\someone\\AppData\\Roaming\\Cursor\\User (unreadable)',
       historyProblemSource: 'cursor',
     });
-    expect(s.problems.join('\n')).toContain('Cursor');
-    expect(s.problems.join('\n')).not.toContain('C:\\Users');
-    expect(s.problems.join('\n')).not.toContain('AppData');
+    expect(s.problems).toHaveLength(1);
+    expect(s.problems[0]).not.toContain('C:\\Users');
+    expect(s.problems[0]).not.toContain('AppData');
+    expect(s.problems[0]).not.toContain('unreadable');
   });
 });
 

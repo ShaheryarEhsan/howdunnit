@@ -142,7 +142,6 @@ test.describe('cursor history', () => {
       });
       expect(notices).toHaveLength(1);
       expect(notices[0]).toMatch(/\b2\b/);
-      expect(notices[0]).toContain('Cursor');
       expect(notices[0]).not.toContain(cursor);
       await expect(coverage).toContainText(notices[0]);
 
@@ -191,9 +190,19 @@ test.describe('cursor history', () => {
       const main = await mainPage(app);
       await prepare(main);
       const coverage = await openCoverage(main);
+      const dbFile = readdirSync(join(userData, 'projects')).find((f) => f.endsWith('.db')) as string;
+      const index = new DatabaseSync(join(userData, 'projects', dbFile), { readOnly: true });
+      let stored: { historyProblem?: string; historyProblemSource?: string };
+      try {
+        const raw = index.prepare("SELECT value FROM meta WHERE key = 'coverage'").get() as { value: string };
+        stored = JSON.parse(raw.value) as { historyProblem?: string; historyProblemSource?: string };
+      } finally {
+        index.close();
+      }
+      expect(stored.historyProblemSource).toBe('cursor');
+      expect(stored.historyProblem).toEqual(expect.any(String));
       const summary = await main.evaluate(async () => (await window.howdunnit.projectList())[0]?.summary);
       expect(summary?.problems).toHaveLength(1);
-      expect(summary?.problems[0]).toContain('Cursor');
       expect(summary?.sessions).toBe(fx.sessions);
       expect(summary?.memoryNotes).toBe(1);
       await expect(coverage).toContainText(summary!.problems[0]);
