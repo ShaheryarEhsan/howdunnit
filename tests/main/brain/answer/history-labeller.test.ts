@@ -38,9 +38,17 @@ describe('historyLabeller', () => {
     s.close();
   });
 
-  it('names an untitled Cursor chat Cursor session, not Claude Code session', () => {
+  it('names an untitled Cursor chat Cursor session from its stored source id, not its path', () => {
     const s = new Store(':memory:');
-    const source = join('C:\\Users\\someone\\AppData\\Roaming\\Cursor\\User\\globalStorage', 'state.vscdb', 'chat-1');
+    const source = join('C:\\custom-history', 'chat-1');
+    s.files.putFile({
+      path: source,
+      kind: 'session',
+      size: 1,
+      mtimeMs: 1,
+      present: true,
+      info: JSON.stringify({ source: 'cursor', sessionId: 'chat-1', inProjectDir: true, cwds: [] }),
+    });
     s.docs.replaceSource(source, [
       { kind: 'message', source, locator: 'chat-1#u1', ts: Date.UTC(2026, 8, 15), text: 'User: why five retries?' },
     ]);

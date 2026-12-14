@@ -39,14 +39,23 @@ export class CursorSource implements HistorySource {
   readonly id = 'cursor';
   readonly userDir: string;
   private readonly fs: CursorFs;
+  private syncIndex?: { cached?: Promise<{ chats?: Map<string, Chat>; problem?: string }> };
 
   constructor(cursorUserDir?: string, fileSystem: CursorFs = { stat }) {
     this.fs = fileSystem;
     const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
-    // Vitest sets HOWDUNNIT_CURSOR_DIR to an empty temp folder. A packaged app never reads it: the variable
-    // is consulted only while Vitest is running, so it is not a user option.
-    const isolated = process.env.VITEST ? process.env.HOWDUNNIT_CURSOR_DIR : undefined;
-    this.userDir = cursorUserDir ?? isolated ?? join(base, 'Cursor', 'User');
+    this.userDir = cursorUserDir ?? join(base, 'Cursor', 'User');
+  }
+
+  /** Reuse the first index scan across `readProblem` and `discover` calls within a single sync. */
+  async withinSync<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.syncIndex;
+    this.syncIndex = {};
+    try {
+      return await fn();
+    } finally {
+      this.syncIndex = prev;
+    }
   }
 
   /**
@@ -88,20 +97,19 @@ export class CursorSource implements HistorySource {
         incomplete = await withReadOnlyDb(dbPath, this.fs.stat, (db) => incompleteChatPaths(db, candidates));
       } catch {
         markUnreadable(unreadable, dbPath);
-        return { files: [], unreadable };
+        return chatUnreadable.length > 0
+          ? { files: [], unreadable, unreadableFiles: chatUnreadable }
+          : { files: [], unreadable };
       }
       for (const path of incomplete) markUnreadable(unreadable, path);
-      return {
-        files: candidates
-          .filter((c) => !incomplete.has(c.sessionPath))
-          .map((c) => toSessionFile(c.chat, c.folder, c.sessionPath, roots)),
-        unreadable,
-      };
+      const unreadableFiles = [...new Set([...chatUnreadable, ...incomplete])];
+      const files = candidates
+        .filter((c) => !incomplete.has(c.sessionPath))
+        .map((c) => toSessionFile(c.chat, c.folder, c.sessionPath, roots));
+      return unreadableFiles.length > 0 ? { files, unreadable, unreadableFiles } : { files, unreadable };
     }
-    return {
-      files: candidates.map((c) => toSessionFile(c.chat, c.folder, c.sessionPath, roots)),
-      unreadable,
-    };
+    const files = candidates.map((c) => toSessionFile(c.chat, c.folder, c.sessionPath, roots));
+    return chatUnreadable.length > 0 ? { files, unreadable, unreadableFiles: chatUnreadable } : { files, unreadable };
   }
 
   /** A stored session file belongs to this source when it sits under the Cursor user folder. */
@@ -175,11 +183,19 @@ export class CursorSource implements HistorySource {
   }
 
   /**
+   * Reads the global index, sharing one scan across calls while inside `withinSync`.
+   */
+  private loadIndex(): Promise<{ chats?: Map<string, Chat>; problem?: string }> {
+    if (this.syncIndex) return (this.syncIndex.cached ??= this.scanIndexOnce());
+    return this.scanIndexOnce();
+  }
+
+  /**
    * Reads the global index. An immutable open is checked again afterwards: if a `-wal` file appeared, or the database
    * file's size or mtime changed, the read is repeated once with a normal read-only open. A failed repeat is a problem,
    * same as a database that cannot be opened.
    */
-  private async loadIndex(): Promise<{ chats?: Map<string, Chat>; problem?: string }> {
+  private async scanIndexOnce(): Promise<{ chats?: Map<string, Chat>; problem?: string }> {
     try {
       const info = await this.fs.stat(this.userDir);
       if (!info.isDirectory()) return {};

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { syncProject as syncWithGit, type SyncOptions } from '../../../../src/main/brain/sync-project';
+import { syncIndex } from '../../../../src/main/brain/index/sync';
 import { runGit, type GitRunner } from '../../../../src/main/brain/index/git';
 import { failingFs } from '../../../helpers/failing-fs';
 import { coverageSummary, formatCoverage } from '../../../../src/main/brain/index/coverage';
@@ -1276,6 +1277,82 @@ the memory key is ${key}`,
     expect(summary.unreadableChats).toBe(1);
     expect(summary.problems.join('\n')).toMatch(/\b1\b/);
     expect(formatCoverage(c)).toMatch(/chat/i);
+  });
+
+  it('completes sync without failing when a Claude Code parse throws, holds stored docs and retries only that file', async () => {
+    const t = setup();
+    t.session('s1', [t.line(t.project, 'claude stored first')]);
+    t.session('s2', [t.line(t.project, 'claude healthy sibling')]);
+    const git = fakeGit({ files: () => filesUnder(t.project) });
+    await syncWithGit({ git, projectDir: t.project, dbPath: t.db, claudeDir: t.claude });
+    t.session('s1', [t.line(t.project, 'claude stored second')]);
+    class ThrowOneParse extends ClaudeCodeSource {
+      override async parse(...args: Parameters<ClaudeCodeSource['parse']>): ReturnType<ClaudeCodeSource['parse']> {
+        if (args[0].sessionId === 's1') throw Object.assign(new Error('disk error'), { code: 'EIO' });
+        return super.parse(...args);
+      }
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let pruned: boolean | undefined;
+    let c: Coverage;
+    try {
+      c = await syncIndex({
+        git,
+        projectDir: t.project,
+        dbPath: t.db,
+        sources: [new ThrowOneParse(t.claude)],
+        afterHistory: async (_store, opts) => {
+          pruned = opts.prune;
+        },
+      });
+    } finally {
+      warn.mockRestore();
+    }
+    expect(c.unreadableChats).toBe(1);
+    expect(pruned).toBe(true);
+    expect(find(t.db, 'stored')).toHaveLength(1);
+    expect(find(t.db, 'healthy sibling')).toHaveLength(1);
+    const store = new Store(t.db);
+    try {
+      expect(JSON.parse(store.meta.get('history-retry-files') ?? '[]')).toEqual([join(t.dir, 's1.jsonl')]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('prunes when a Claude Code subfolder cannot be listed, and blocks pruning only on a source-level readProblem', async () => {
+    const t = setup();
+    t.session('s1', [t.line(t.project, 'claude subfolder prune')]);
+    mkdirSync(join(t.dir, 's1', 'subagents'), { recursive: true });
+    const git = fakeGit({ files: () => filesUnder(t.project) });
+    const fails: Record<string, string> = {};
+    let pruneOnSubfolder: boolean | undefined;
+    let pruneOnSourceReadProblem: boolean | undefined;
+    const src = new ClaudeCodeSource(t.claude, failingFs(fails));
+    await syncIndex({ git, projectDir: t.project, dbPath: t.db, sources: [src] });
+    fails[join(t.dir, 's1', 'subagents')] = 'EPERM';
+    await syncIndex({
+      git,
+      projectDir: t.project,
+      dbPath: t.db,
+      sources: [src],
+      afterHistory: async (_store, opts) => {
+        pruneOnSubfolder = opts.prune;
+      },
+    });
+    expect(pruneOnSubfolder).toBe(true);
+    delete fails[join(t.dir, 's1', 'subagents')];
+    fails[join(t.claude, 'projects')] = 'EACCES';
+    await syncIndex({
+      git,
+      projectDir: t.project,
+      dbPath: t.db,
+      sources: [src],
+      afterHistory: async (_store, opts) => {
+        pruneOnSourceReadProblem = opts.prune;
+      },
+    });
+    expect(pruneOnSourceReadProblem).toBe(false);
   });
 
   it('keeps and counts memory notes when the whole history source cannot be read', async () => {

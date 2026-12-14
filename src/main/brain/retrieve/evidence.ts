@@ -55,6 +55,8 @@ export interface EvidenceOptions {
   /** Absolute project folder, as the index recorded it. */
   projectDir: string;
   sessionTitle(source: string): string | undefined;
+  /** Stored source id (`cursor`, `claude-code`) for a session path. */
+  sessionSource?(source: string): string | undefined;
   budgetChars?: number;
   /** Project notes to show with the hits: the system page, then the pages (all of them, or those chosen for the question: `perQuestion`). All outside the budget. */
   notes?: { system: NoteNode | null; features: NoteNode[]; perQuestion?: boolean };
@@ -204,6 +206,7 @@ function noteCandidates(n: NoteNode, labelOf?: EvidenceOptions['historyLabel']):
 function historyLabels(
   hit: SearchHit,
   sessionTitle: () => string,
+  sessionSource?: () => string | undefined,
 ): { docTitle: string; head: string; sessionId: string; title: string; group: string } {
   const date = day(hit.ts);
   if (hit.kind === 'commit') {
@@ -227,8 +230,7 @@ function historyLabels(
     };
   }
   const title = sessionTitle();
-  // Cursor session files are `<state.vscdb>\<composerId>`. Claude Code files end in `.jsonl`.
-  const product = hit.source.includes('state.vscdb') ? 'Cursor' : 'Claude Code';
+  const product = sessionSource?.() === 'cursor' ? 'Cursor' : 'Claude Code';
   return {
     docTitle: `${product} session: ${title}`,
     head: `[${product} history, ${hit.kind}] session "${title}", ${date} (what was said or done then; it may no longer be true)`,
@@ -242,9 +244,10 @@ function historyCandidate(
   hit: SearchHit,
   sessionTitle: () => string,
   commitFiles?: (sha: string) => string[],
+  sessionSource?: () => string | undefined,
 ): Candidate & { group: string } {
   const date = day(hit.ts);
-  const l = historyLabels(hit, sessionTitle);
+  const l = historyLabels(hit, sessionTitle, sessionSource);
   const files =
     hit.kind === 'commit' && commitFiles ? [...new Set(commitFiles(hit.locator))].slice(0, MAX_NOTE_FILES) : [];
   return {
@@ -328,7 +331,12 @@ export function buildEvidence(hits: SearchHit[], o: EvidenceOptions): Evidence {
           ? decisionCandidate(hit, info)
           : null
         : HISTORY_KINDS.has(hit.kind)
-          ? historyCandidate(hit, () => titleOf(hit.source), o.commitFiles)
+          ? historyCandidate(
+              hit,
+              () => titleOf(hit.source),
+              o.commitFiles,
+              () => o.sessionSource?.(hit.source),
+            )
           : null;
     return { c, info };
   };

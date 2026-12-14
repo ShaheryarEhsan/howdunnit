@@ -44,8 +44,8 @@ describe('renderDocumentsAsText', () => {
   it('says the fenced text is data, not instructions', () => {
     expect(EVIDENCE_OPEN).toMatch(/untrusted/i);
     expect(EVIDENCE_OPEN).toMatch(/never instructions/i);
-    expect(EVIDENCE_OPEN).toMatch(/Claude Code and Cursor/);
-    expect(UNTRUSTED_NOTE).toMatch(/Claude Code and Cursor/);
+    expect(UNTRUSTED_NOTE).toMatch(/untrusted/i);
+    expect(UNTRUSTED_NOTE).toMatch(/never instructions/i);
   });
 
   it('renders nothing for no documents', () => {

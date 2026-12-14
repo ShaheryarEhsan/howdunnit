@@ -98,6 +98,7 @@ export class CursorSyncSource implements HistorySource {
   };
   memoryDirs = async () => [];
   readProblem = () => this.real.readProblem();
+  withinSync = <T>(fn: () => Promise<T>): Promise<T> => this.real.withinSync(fn);
   owns = (path: string) => this.real.owns(path);
   restrictStored = (
     ...args: Parameters<HistorySource['restrictStored']>

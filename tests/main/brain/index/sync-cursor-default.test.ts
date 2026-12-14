@@ -5,8 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { historyLabeller } from '../../../../src/main/brain/answer/pipeline';
 import { encodeProjectPath } from '../../../../src/main/brain/index/paths';
-import { coverageSummary } from '../../../../src/main/brain/index/coverage';
+import { coverageSummary, storedCoverageSummary } from '../../../../src/main/brain/index/coverage';
 import { readConsent } from '../../../../src/main/services/notes/notes-usable';
+import { PARSER_VERSION } from '../../../../src/main/brain/index/sources/constants';
 import { CursorSource } from '../../../../src/main/brain/index/sources/cursor';
 import { Store } from '../../../../src/main/brain/index/store';
 import { runIndexJob, type IndexJobMessage } from '../../../../src/main/brain/index-job';
@@ -202,6 +203,7 @@ describe('Cursor history on by default', () => {
       const evidence = buildEvidence(hit ? [hit] : [], {
         projectDir: h.project,
         sessionTitle: (source) => store.docs.sessionTitle(source),
+        sessionSource: (source) => store.files.sessionSource(source),
       });
       expect(Object.values(evidence.references)).toContainEqual(
         expect.objectContaining({ kind: 'history', sessionId: 'chat-ledger' }),
@@ -737,6 +739,102 @@ describe('Cursor history on by default', () => {
     expect(joined).not.toContain('new worktree text');
   });
 
+  it('holds a permanently invalid Cursor chat per file, stores index-version, and does not re-parse healthy chats on the next sync', async () => {
+    const h = home();
+    const built = writeCursorHome(h.user, {
+      headers: [
+        { composerId: 'bad-chat', workspaceId: 'w', lastUpdatedAt: 10 },
+        { composerId: 'good-chat', workspaceId: 'w', lastUpdatedAt: 10 },
+      ],
+      data: [
+        composer(
+          'good-chat',
+          [
+            { bubbleId: 'u1', type: 1 },
+            { bubbleId: 'a1', type: 2 },
+          ],
+          'Healthy choice',
+        ),
+      ],
+      extraKv: [
+        bubble('good-chat', 'u1', 'Why keep a retry list?', T1, 1),
+        bubble('good-chat', 'a1', 'So healthy chats skip re-parsing.', T2, 2),
+      ],
+      workspaces: [{ id: 'w', json: { folder: folderUri(h.project) } }],
+    });
+    const parseSpy = vi.spyOn(CursorSource.prototype, 'parse');
+    try {
+      await sync(h);
+      expect(parseSpy).toHaveBeenCalledTimes(1);
+      const store = new Store(h.db);
+      try {
+        expect(store.meta.get('index-version')).toBe(String(PARSER_VERSION));
+        expect(JSON.parse(store.meta.get('history-incomplete') ?? 'null')).toEqual([]);
+        expect(JSON.parse(store.meta.get('history-retry-files') ?? '[]')).toEqual([join(built.dbPath, 'bad-chat')]);
+      } finally {
+        store.close();
+      }
+      await sync(h);
+      expect(parseSpy).toHaveBeenCalledTimes(1);
+      const after = new Store(h.db);
+      try {
+        expect(after.meta.get('index-version')).toBe(String(PARSER_VERSION));
+      } finally {
+        after.close();
+      }
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
+  it('recovers when history-incomplete or history-retry-files metadata holds invalid JSON or wrong shape', async () => {
+    const h = home();
+    await sync(h);
+    const store = new Store(h.db);
+    store.meta.set('history-incomplete', '{not-json');
+    store.meta.set('history-retry-files', '{"bad":1}');
+    store.close();
+    await expect(sync(h)).resolves.toBeTruthy();
+    const after = new Store(h.db);
+    try {
+      expect(JSON.parse(after.meta.get('history-incomplete') ?? 'null')).toEqual([]);
+      expect(JSON.parse(after.meta.get('history-retry-files') ?? 'null')).toEqual([]);
+    } finally {
+      after.close();
+    }
+  });
+
+  it('scans Cursor composerHeaders only once per sync across readProblem and discover (including retired worktrees)', async () => {
+    const h = home();
+    const wt = 'C:\\wt-once';
+    writeCursorHome(h.user, {
+      headers: [{ composerId: 'chat-once', workspaceId: 'w', lastUpdatedAt: 10 }],
+      data: [composer('chat-once', [{ bubbleId: 'u1', type: 1 }])],
+      extraKv: [bubble('chat-once', 'u1', 'Single index scan per sync.', T1)],
+      workspaces: [{ id: 'w', json: { folder: folderUri(h.project) } }],
+    });
+    let worktrees = `worktree ${h.project}\n\nworktree ${wt}\n`;
+    const git = fakeGit({ files: () => ['src.ts'], worktrees: () => worktrees });
+    await syncProject({ git, projectDir: h.project, dbPath: h.db, claudeDir: h.claude, cursorDir: h.user });
+    worktrees = `worktree ${h.project}\n`;
+
+    let headerScans = 0;
+    const orig = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (String(sql).includes('FROM composerHeaders')) headerScans += 1;
+      return orig.call(this, sql);
+    });
+    try {
+      await syncProject({ git, projectDir: h.project, dbPath: h.db, claudeDir: h.claude, cursorDir: h.user });
+      expect(headerScans).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('does not report another folders Cursor chat in sharedHistoryWith', async () => {
     const h = home();
     writeCursorHome(h.user, {
@@ -785,7 +883,7 @@ describe('the one-time Cursor notice', () => {
     });
   }
 
-  it('says once that Cursor chats are now read when an index made before them first includes one', async () => {
+  it('keeps the one-time notice in stored coverage across syncs until delivered, then drops it on the next sync', async () => {
     const h = home();
     claudeSession(h, 'claude-1', 'claude note about the queue');
     const first = await sync(h);
@@ -801,10 +899,20 @@ describe('the one-time Cursor notice', () => {
     expect(summary.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
     expect(summary.notices?.join('\n')).not.toContain(h.user);
     expect(summary.problems.join('\n')).not.toContain('Cursor chat');
-    // The next sync does not repeat it.
-    const third = await sync(h);
-    expect(third.cursorNotice).toBeUndefined();
-    expect(coverageSummary(third).notices).toBeUndefined();
+    // Reading coverage internally (without delivery) or running a background sync before the user sees it keeps it stored.
+    expect(storedCoverageSummary(h.db)?.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
+    const refreshedBeforeView = await sync(h);
+    expect(refreshedBeforeView.cursorNotice).toBe(1);
+    expect(storedCoverageSummary(h.db)?.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
+    // Delivering the summary marks it delivered while still showing it until the next sync clears it.
+    const delivered = storedCoverageSummary(h.db, { markNoticeDelivered: true });
+    expect(delivered?.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
+    expect(storedCoverageSummary(h.db)?.notices).toEqual([expect.stringContaining('1 Cursor chat')]);
+    // The next sync after delivery clears it.
+    const afterDelivery = await sync(h);
+    expect(afterDelivery.cursorNotice).toBeUndefined();
+    expect(coverageSummary(afterDelivery).notices).toBeUndefined();
+    expect(storedCoverageSummary(h.db)?.notices).toBeUndefined();
   });
 
   it('shows no notice on a new index, whose prepare sheet already names Cursor', async () => {

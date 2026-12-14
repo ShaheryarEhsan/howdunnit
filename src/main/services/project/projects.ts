@@ -63,7 +63,7 @@ export function listProjects(): ProjectInfo[] {
   const s = settings().get();
   return s.projects.map((p) => {
     const db = indexPathFor(p.id);
-    const summary = storedCoverageSummary(db);
+    const summary = storedCoverageSummary(db, { markNoticeDelivered: true });
     return {
       ...p,
       indexed: summary !== null,

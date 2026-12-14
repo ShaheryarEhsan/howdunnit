@@ -4,48 +4,35 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CursorSource } from '../../../../src/main/brain/index/sources/cursor';
 
-const realCursorUser = join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'Cursor', 'User');
+const realCursorUser = join(homedir(), 'AppData', 'Roaming', 'Cursor', 'User');
 
 describe('Cursor history stays off the real user folder during tests', () => {
-  it('points the default Cursor folder at an empty folder under vitest', () => {
+  it('points the default Cursor folder under the Vitest APPDATA temp folder', () => {
     const src = new CursorSource();
-    expect(src.userDir).toBe(process.env.HOWDUNNIT_CURSOR_DIR);
+    expect(src.userDir).toBe(join(process.env.APPDATA!, 'Cursor', 'User'));
     expect(src.userDir.startsWith(tmpdir())).toBe(true);
     expect(src.userDir).not.toBe(realCursorUser);
     expect(existsSync(join(src.userDir, 'globalStorage', 'state.vscdb'))).toBe(false);
   });
 
-  it('ignores HOWDUNNIT_E2E_CURSOR_DIR, which only the unpackaged test build reads', () => {
-    const previous = process.env.HOWDUNNIT_E2E_CURSOR_DIR;
-    process.env.HOWDUNNIT_E2E_CURSOR_DIR = join(tmpdir(), 'not-a-cursor-home');
+  it('does not read test or E2E Cursor env overrides inside CursorSource', () => {
+    const prevE2e = process.env.HOWDUNNIT_E2E_CURSOR_DIR;
+    const prevTest = process.env.HOWDUNNIT_CURSOR_DIR;
+    process.env.HOWDUNNIT_E2E_CURSOR_DIR = join(tmpdir(), 'not-a-cursor-home-e2e');
+    process.env.HOWDUNNIT_CURSOR_DIR = join(tmpdir(), 'not-a-cursor-home-vitest');
     try {
       const src = new CursorSource();
       expect(src.userDir).not.toContain('not-a-cursor-home');
-      expect(src.userDir).toBe(process.env.HOWDUNNIT_CURSOR_DIR);
+      expect(src.userDir).toBe(join(process.env.APPDATA!, 'Cursor', 'User'));
     } finally {
-      if (previous === undefined) delete process.env.HOWDUNNIT_E2E_CURSOR_DIR;
-      else process.env.HOWDUNNIT_E2E_CURSOR_DIR = previous;
+      if (prevE2e === undefined) delete process.env.HOWDUNNIT_E2E_CURSOR_DIR;
+      else process.env.HOWDUNNIT_E2E_CURSOR_DIR = prevE2e;
+      if (prevTest === undefined) delete process.env.HOWDUNNIT_CURSOR_DIR;
+      else process.env.HOWDUNNIT_CURSOR_DIR = prevTest;
     }
   });
 
-  it('ignores HOWDUNNIT_CURSOR_DIR when Vitest is not running', () => {
-    const previousVitest = process.env.VITEST;
-    const previousCursor = process.env.HOWDUNNIT_CURSOR_DIR;
-    delete process.env.VITEST;
-    process.env.HOWDUNNIT_CURSOR_DIR = join(tmpdir(), 'cursor-gate-probe');
-    try {
-      const src = new CursorSource();
-      expect(src.userDir).not.toContain('cursor-gate-probe');
-      expect(src.userDir.replace(/\\/g, '/')).toMatch(/Cursor\/User$/);
-    } finally {
-      if (previousVitest === undefined) delete process.env.VITEST;
-      else process.env.VITEST = previousVitest;
-      if (previousCursor === undefined) delete process.env.HOWDUNNIT_CURSOR_DIR;
-      else process.env.HOWDUNNIT_CURSOR_DIR = previousCursor;
-    }
-  });
-
-  it('does not open a database when a sync is given no sources and no Cursor folder', async () => {
+  it('does not open a database when constructed with no folder', async () => {
     const src = new CursorSource();
     await expect(src.readProblem()).resolves.toBeUndefined();
     expect(src.userDir).not.toBe(realCursorUser);

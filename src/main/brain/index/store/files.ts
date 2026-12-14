@@ -1,6 +1,7 @@
 import type { StoreCore } from './core';
 import type { FileTableRepo } from './file-table';
 import type { FileChange, FileKind, FileRow } from './types';
+import { isRecord, readJsonOr } from '../../model/json';
 
 const skippedInfo = (info: string): boolean => info.includes('"skipped"');
 
@@ -35,6 +36,14 @@ export class FileRepo {
         unknown
       >[]
     ).map(toFileRow);
+  }
+
+  /** History source id stored for `path` (`claude-code`, `cursor`, ...), defaulting to `claude-code` on older rows. */
+  sessionSource(path: string): string | undefined {
+    const row = this.get(path);
+    if (!row || row.kind !== 'session') return undefined;
+    const info = readJsonOr<Record<string, unknown> | null>(row.info, isRecord, null);
+    return typeof info?.source === 'string' ? info.source : 'claude-code';
   }
 
   putFile(f: FileRow): void {

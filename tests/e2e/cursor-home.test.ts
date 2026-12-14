@@ -19,12 +19,16 @@ describe('launchApp Cursor folder', () => {
     for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('gives each launch a Cursor folder under that launch user-data directory', async () => {
-    const userData = join(tmpdir(), 'e2e-user-someone');
-    const started = (await launchApp(userData, {})) as unknown as { env: Record<string, string> };
-    const dir = started.env.HOWDUNNIT_E2E_CURSOR_DIR;
-    created.push(dir);
-    expect(dir.startsWith(userData)).toBe(true);
-    expect(dir).not.toContain('hdn-e2e-cursor');
+  it('gives each launch a separate Cursor folder under that launch user-data directory', async () => {
+    const userDataA = join(tmpdir(), 'e2e-user-a');
+    const userDataB = join(tmpdir(), 'e2e-user-b');
+    const first = (await launchApp(userDataA, {})) as unknown as { env: Record<string, string> };
+    const second = (await launchApp(userDataB, {})) as unknown as { env: Record<string, string> };
+    const dirA = first.env.HOWDUNNIT_E2E_CURSOR_DIR;
+    const dirB = second.env.HOWDUNNIT_E2E_CURSOR_DIR;
+    created.push(dirA, dirB);
+    expect(dirA.startsWith(userDataA)).toBe(true);
+    expect(dirB.startsWith(userDataB)).toBe(true);
+    expect(dirA).not.toBe(dirB);
   });
 });

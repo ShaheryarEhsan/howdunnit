@@ -53,6 +53,7 @@ describe('a stored Cursor chat on the answer path', () => {
       const evidence = buildEvidence(hits, {
         projectDir: project.project,
         sessionTitle: (source) => store.docs.sessionTitle(source),
+        sessionSource: (source) => store.files.sessionSource(source),
       });
       const cited = Object.values(evidence.references).find((ref) => ref.kind === 'history');
       expect(cited).toMatchObject({ sessionId: id, title: 'Queue design', date: '2026-03-01' });

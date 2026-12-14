@@ -160,19 +160,31 @@ export function coverageSummary(c: Coverage): CoverageSummary {
   };
 }
 
+export const CURSOR_NOTICE_KEY = 'cursor-notice';
+
+/** Marks a pending Cursor notice as delivered so the next sync drops it while keeping it visible until then. */
+export function markCursorNoticeDelivered(store: Store): void {
+  if (store.meta.get(CURSOR_NOTICE_KEY) === 'pending') store.meta.set(CURSOR_NOTICE_KEY, 'delivered');
+}
+
 /**
  * The summary of the last sync stored in an index file. Null when the file is missing, was never synced, or cannot be
  * read (locked, corrupt): one bad index must not break listing the other projects.
  */
-export function storedCoverageSummary(dbPath: string): CoverageSummary | null {
+export function storedCoverageSummary(
+  dbPath: string,
+  opts: { markNoticeDelivered?: boolean } = {},
+): CoverageSummary | null {
   if (!existsSync(dbPath)) return null;
   let store: Store | undefined;
   try {
     store = new Store(dbPath);
     const raw = store.meta.get('coverage');
     if (!raw) return null;
+    const cov = JSON.parse(raw) as Coverage;
+    if (opts.markNoticeDelivered && cov.cursorNotice) markCursorNoticeDelivered(store);
     return {
-      ...coverageSummary(JSON.parse(raw) as Coverage),
+      ...coverageSummary(cov),
       codeRoleFiles: store.fileTable.countFilesWithRole('code'),
     };
   } catch {

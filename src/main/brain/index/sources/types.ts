@@ -16,8 +16,10 @@ export interface SessionFile {
 
 export interface DiscoverResult {
   files: SessionFile[];
-  /** Folders that exist but could not be listed now. Sessions stored from them are neither deleted nor changed. */
+  /** Folders (or `<dbPath>\<id>` held chats) that could not be listed now. Sessions stored under them are neither deleted nor changed. */
   unreadable: string[];
+  /** Single session paths held at discovery so only those chats retry on the next sync rather than the whole source. */
+  unreadableFiles?: string[];
 }
 
 export interface ParsedSession {
@@ -47,6 +49,8 @@ export interface HistorySource {
   memoryDirs(roots: string[]): Promise<string[]>;
   /** Why this agent's history cannot be read now (its folder missing or unreadable); undefined when it can. A problem leaves the stored history as it is. */
   readProblem(): Promise<string | undefined>;
+  /** Run `fn` sharing one loaded index across `readProblem` and `discover` calls for a single sync. */
+  withinSync?<T>(fn: () => Promise<T>): Promise<T>;
   /** Whether a stored session file came from this source. */
   owns(path: string): boolean;
   /** A stored document of a session the agent has deleted, cut to what the rules allow now; undefined drops it. */

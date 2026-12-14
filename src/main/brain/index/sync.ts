@@ -19,12 +19,13 @@ import { ClaudeCodeSource } from './sources/claude-code';
 import { CursorSource } from './sources/cursor';
 import { PARSER_VERSION } from './sources/constants';
 import { capExchange, type Exchange, type ExchangeDrops } from './sources/exchanges';
-import type { HistorySource, SessionFile } from './sources/types';
+import type { DiscoverResult, HistorySource, SessionFile } from './sources/types';
+import { CURSOR_NOTICE_KEY } from './coverage';
 import { lineHasher, REPO_SCHEMA, Store } from './store';
 import { memoryNoteText } from './doc-text';
 import { chunkText } from './text';
 import type { SyncProgress } from '../../../shared/types';
-import { isSessionInfo, isStringArray, readJson } from '../model/json';
+import { isRecord, isSessionInfo, isStringArray, readJson, readJsonOr } from '../model/json';
 import type { Coverage, ExcludedSession, ExclusionReason, NewDoc } from '../types';
 
 export interface SyncOptions {
@@ -51,6 +52,8 @@ export interface SyncOptions {
 }
 
 interface SessionInfo {
+  /** History source id that indexed this session (`claude-code`, `cursor`, ...). */
+  source?: string;
   sessionId: string;
   subagentOf?: string;
   inProjectDir: boolean;
@@ -174,36 +177,44 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
     // An unreadable history folder leaves that source's history as it was, instead of reading as "all deleted".
     o.progress?.({ phase: 'history' });
     const sources = o.sources ?? [new ClaudeCodeSource(o.claudeDir), new CursorSource(o.cursorDir)];
-    const reads = await Promise.all(sources.map(async (source) => ({ source, problem: await source.readProblem() })));
-    const failedRead = reads.find((r) => r.problem);
-    const historyProblem = failedRead?.problem;
-    const historyProblemSource = failedRead?.source.id;
-    const readable = reads.filter((r) => !r.problem).map((r) => r.source);
-    // A source or chat that could not be read last time is parsed again even when the shared stamp matches, so a
-    // Cursor problem does not make the next good read skip it, and one failing chat only retries itself.
     const pendingKey = 'history-incomplete';
     const pendingFilesKey = 'history-retry-files';
-    const pendingSources = new Set(
-      readJson(store.meta.get(pendingKey) ?? '[]', isStringArray, 'meta.history-incomplete'),
-    );
-    const pendingFiles = new Set(
-      readJson(store.meta.get(pendingFilesKey) ?? '[]', isStringArray, 'meta.history-retry-files'),
-    );
-    const reclassifyFor = (source: HistorySource, path?: string): boolean =>
-      store.meta.get('classification') !== signature ||
-      pendingSources.has(source.id) ||
-      (path !== undefined && pendingFiles.has(path));
-    // Stored sessions of a source or folder that could not be read are held as they are, but still obey the user's exclusions and today's rules.
-    const { unreadable, unfinished, unfinishedFiles, unreadableChats } = await syncSessions(
-      store,
+    const {
+      reads,
       readable,
-      sources,
-      { all: roots, live, retired },
-      o,
-      reclassifyFor,
-      sharedTemp,
-    );
-    for (const read of reads) if (read.problem) unfinished.add(read.source.id);
+      historyProblem,
+      historyProblemSource,
+      unreadable,
+      unfinished,
+      unfinishedFiles,
+      unreadableChats,
+    } = await withSyncSources(sources, async () => {
+      const reads = await Promise.all(sources.map(async (source) => ({ source, problem: await source.readProblem() })));
+      const failedRead = reads.find((r) => r.problem);
+      const historyProblem = failedRead?.problem;
+      const historyProblemSource = failedRead?.source.id;
+      const readable = reads.filter((r) => !r.problem).map((r) => r.source);
+      // A source or chat that could not be read last time is parsed again even when the shared stamp matches, so a
+      // Cursor problem does not make the next good read skip it, and one failing chat only retries itself.
+      const pendingSources = new Set(readJsonOr(store.meta.get(pendingKey), isStringArray, []));
+      const pendingFiles = new Set(readJsonOr(store.meta.get(pendingFilesKey), isStringArray, []));
+      const reclassifyFor = (source: HistorySource, path?: string): boolean =>
+        store.meta.get('classification') !== signature ||
+        pendingSources.has(source.id) ||
+        (path !== undefined && pendingFiles.has(path));
+      // Stored sessions of a source or folder that could not be read are held as they are, but still obey the user's exclusions and today's rules.
+      const synced = await syncSessions(
+        store,
+        readable,
+        sources,
+        { all: roots, live, retired },
+        o,
+        reclassifyFor,
+        sharedTemp,
+      );
+      for (const read of reads) if (read.problem) synced.unfinished.add(read.source.id);
+      return { reads, readable, historyProblem, historyProblemSource, ...synced };
+    });
     // Held sessions are not yet under today's rules or parser. A source that finished still gets the stamp, so one
     // broken source does not make every other source re-parse. When every source is held, the stamp stays as it was.
     if (unfinished.size === 0) {
@@ -235,19 +246,11 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
       heldSources,
     );
 
-    // Whatever follows the history gets the same prune rule: only when git and the history folder were both read this
-    // time may a record lose its place, so an unreadable source never reads as "all deleted". A held session keeps its
-    // documents in the index, so the evidence a record cites is still found and an unreadable folder does not stop pruning.
-    // A Cursor problem does not skip pruning: its stored chats are held, so a decision that cites them still resolves.
-    // A problem in any other source still means "not read", and pruning would treat that as deleted.
-    const nonCursorFileFailed = [...unfinishedFiles].some((path) => {
-      const owner = sources.find((source) => source.owns(path)) ?? sources[0];
-      return owner !== undefined && owner.id !== 'cursor';
-    });
-    const blocksPrune =
-      reads.some((r) => r.problem && r.source.id !== 'cursor') ||
-      [...unfinished].some((id) => id !== 'cursor') ||
-      nonCursorFileFailed;
+    // Whatever follows the history gets the same prune rule: only when git and a non-Cursor source folder were both read
+    // this time may a record lose its place, so an unreadable source never reads as "all deleted". A Cursor problem keeps
+    // its stored chats held (so decision evidence stays in the index), and an unreadable subfolder or single held/failing
+    // file likewise leaves stored documents intact.
+    const blocksPrune = reads.some((r) => r.problem && r.source.id !== 'cursor');
     if (o.afterHistory) await o.afterHistory(store, { prune: !!commits && !blocksPrune });
 
     const cursorNotice = cursorFirstSeen(store, sources, indexedBefore);
@@ -493,6 +496,12 @@ async function syncSessions(
   // of that name, not to `app`. What a retired root owns may belong to another repository now: it is frozen, or not taken in.
   const keepStored = (f: SessionFile): void =>
     void (storedAsIncluded(store.files.get(f.path)) ? frozen.add(f.path) : left.add(f.path));
+  const recordUnreadable = (res: DiscoverResult, sourceId: string): void => {
+    const singleFiles = new Set(res.unreadableFiles ?? []);
+    unreadable.push(...res.unreadable);
+    for (const p of singleFiles) unfinishedFiles.add(p);
+    if (res.unreadable.some((p) => !singleFiles.has(p))) unfinished.add(sourceId);
+  };
   for (const source of readable) {
     const d = await source.discover(scope.live);
     const seen = new Set(d.files.map((f) => f.path));
@@ -500,15 +509,13 @@ async function syncSessions(
       if (folderOwner(f.folderName, scope) === 'retired') keepStored(f);
       else found.push({ source, f });
     }
-    unreadable.push(...d.unreadable);
-    if (d.unreadable.length > 0) unfinished.add(source.id);
+    recordUnreadable(d, source.id);
     if (!scope.retired.length) continue;
     const old = await source.discover(scope.retired);
     for (const f of old.files) {
       if (!seen.has(f.path)) keepStored(f);
     }
-    unreadable.push(...old.unreadable);
-    if (old.unreadable.length > 0) unfinished.add(source.id);
+    recordUnreadable(old, source.id);
   }
   const onDisk = new Set([...found.map((x) => x.f.path), ...left]);
   for (const path of frozen) {
@@ -552,6 +559,7 @@ async function syncSessions(
     }
     const cls = classifySession(parsed.cwds, roots, isRepo, f.inProjectDir ? ownRoots(f.folderName, roots) : []);
     const info: SessionInfo = {
+      source: source.id,
       sessionId: parsed.sessionId,
       subagentOf: f.subagentOf,
       inProjectDir: f.inProjectDir,
@@ -632,16 +640,28 @@ async function syncSessions(
   return { unreadable, unfinished, unfinishedFiles, unreadableChats };
 }
 
-const CURSOR_NOTICE_KEY = 'cursor-notice';
+function withSyncSources<T>(sources: readonly HistorySource[], fn: () => Promise<T>): Promise<T> {
+  const run = sources.reduceRight<() => Promise<T>>(
+    (next, source) => (source.withinSync ? () => source.withinSync!(next) : next),
+    fn,
+  );
+  return run();
+}
 
 /**
  * The number of Cursor chats to name in a one-time notice, or 0. The notice is for an index that was synced before
  * Cursor chats were read, the first time one of its Cursor chats is included: an agreement given then named only
- * Claude Code. It is not asked for again (the agreement covers the project's history); the window says it once.
- * A new index never shows it: its prepare sheet already names Cursor.
+ * Claude Code. It is not asked for again (the agreement covers the project's history); it stays in stored coverage
+ * until a later sync after delivery so background refreshes never hide an unseen notice. A new index never shows it:
+ * its prepare sheet already names Cursor.
  */
 function cursorFirstSeen(store: Store, sources: readonly HistorySource[], indexedBefore: boolean): number {
-  if (store.meta.get(CURSOR_NOTICE_KEY) !== undefined) return 0;
+  const state = store.meta.get(CURSOR_NOTICE_KEY);
+  if (state === 'not-needed' || state === 'shown') return 0;
+  if (state === 'delivered') {
+    store.meta.set(CURSOR_NOTICE_KEY, 'shown');
+    return 0;
+  }
   if (!indexedBefore) {
     store.meta.set(CURSOR_NOTICE_KEY, 'not-needed');
     return 0;
@@ -651,8 +671,15 @@ function cursorFirstSeen(store: Store, sources: readonly HistorySource[], indexe
   const chats = store.files
     .all('session')
     .filter((row) => row.present && cursor.owns(row.path) && storedAsIncluded(row)).length;
-  if (chats > 0) store.meta.set(CURSOR_NOTICE_KEY, 'shown');
-  return chats;
+  if (chats > 0) {
+    store.meta.set(CURSOR_NOTICE_KEY, 'pending');
+    return chats;
+  }
+  if (state === 'pending') {
+    const prev = readJsonOr<Record<string, unknown> | null>(store.meta.get('coverage'), isRecord, null);
+    return typeof prev?.cursorNotice === 'number' && prev.cursorNotice > 0 ? prev.cursorNotice : 0;
+  }
+  return 0;
 }
 
 /** The row written when the user has excluded the chat. Nothing from the file is read. */
