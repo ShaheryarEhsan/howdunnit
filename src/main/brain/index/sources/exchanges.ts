@@ -1,3 +1,6 @@
+import type { NewDoc } from '../../types';
+import { commandPaths, outsidePath, type ScopeOptions } from '../scope';
+
 /**
  * Clean "exchanges": what the developer typed and what the assistant visibly replied. Thinking, ordinary tool calls
  * and tool results never enter one. All text is untrusted data: it is only stored, never executed or followed.
@@ -118,12 +121,11 @@ const isLineBreak = (ch: string): boolean => ch === '\n' || ch === '\r' || ch ==
 export function editNamedBlocks(
   raw: string,
   name: string,
-  opts: { lineStart: boolean; unwrap?: boolean; attrs?: boolean },
+  opts: { lineStart: boolean; unwrap?: boolean },
 ): { text: string; changed: boolean } {
   const closeTag = `</${name}>`;
   if (!raw.includes(closeTag)) return { text: raw, changed: false };
   const openPrefix = `<${name}`;
-  const allowAttrs = opts.attrs !== false;
   let out = '';
   let cursor = 0;
   let search = 0;
@@ -133,7 +135,7 @@ export function editNamedBlocks(
     if (openAt < 0) break;
     const afterName = openAt + openPrefix.length;
     const nextCh = raw[afterName];
-    if (nextCh !== '>' && !(allowAttrs && nextCh !== undefined && /\s/.test(nextCh))) {
+    if (nextCh !== '>' && !(nextCh !== undefined && /\s/.test(nextCh))) {
       search = afterName;
       continue;
     }
@@ -184,6 +186,43 @@ export function unwrapNamedBlocks(raw: string, names: readonly string[]): string
   return s;
 }
 
+function stripCommandWrappers(raw: string): string {
+  const openMsg = '<command-message>';
+  const openArgs = '<command-args>';
+  const closeMsg = '</command-message>';
+  const closeArgs = '</command-args>';
+  let cmAt = raw.indexOf(closeMsg);
+  let caAt = raw.indexOf(closeArgs);
+  if (cmAt < 0 && caAt < 0) return raw;
+  let mAt = raw.indexOf(openMsg);
+  let aAt = raw.indexOf(openArgs);
+  let out = '';
+  let cursor = 0;
+  let changed = false;
+  while (mAt >= 0 || aAt >= 0) {
+    const useMsg = mAt >= 0 && (aAt < 0 || mAt <= aAt);
+    const openAt = useMsg ? mAt : aAt;
+    const afterOpen = openAt + (useMsg ? openMsg.length : openArgs.length);
+    if (cmAt >= 0 && cmAt < afterOpen) cmAt = raw.indexOf(closeMsg, afterOpen);
+    if (caAt >= 0 && caAt < afterOpen) caAt = raw.indexOf(closeArgs, afterOpen);
+    const closeEnd =
+      cmAt < 0
+        ? caAt < 0
+          ? -1
+          : caAt + closeArgs.length
+        : caAt < 0
+          ? cmAt + closeMsg.length
+          : Math.min(cmAt + closeMsg.length, caAt + closeArgs.length);
+    if (closeEnd < 0) break;
+    out += raw.slice(cursor, openAt);
+    cursor = closeEnd;
+    changed = true;
+    if (mAt >= 0 && mAt < closeEnd) mAt = raw.indexOf(openMsg, closeEnd);
+    if (aAt >= 0 && aAt < closeEnd) aAt = raw.indexOf(openArgs, closeEnd);
+  }
+  return changed ? out + raw.slice(cursor) : raw;
+}
+
 /**
  * The text of a typed prompt without what the harness injected. `removed` names the kinds of block taken out (a
  * continuation notice counts as one), `interrupted` is true for Claude Code's interruption marker. A slash command
@@ -210,9 +249,7 @@ export function cleanPrompt(
   const name = tag(s, 'command-name');
   if (name) return { text: `${name} ${tag(s, 'command-args') ?? ''}`.trim(), interrupted: false, removed };
   // Command wrappers without a name carry nothing typed; the paste wrapper's tags go, its content stays (it is marked as pasted).
-  s = editNamedBlocks(s, 'command-message', { lineStart: false, attrs: false }).text;
-  s = editNamedBlocks(s, 'command-args', { lineStart: false, attrs: false }).text;
-  s = s.replace(/^[ \t]*<\/?pasted_content(?:\s[^>\r\n]*)?>[ \t]*$/gm, '');
+  s = stripCommandWrappers(s).replace(/^[ \t]*<\/?pasted_content(?:\s[^>]*)?>[ \t]*$/gm, '');
   return { text: s.trim(), interrupted: false, removed };
 }
 
@@ -479,4 +516,70 @@ export class ExchangeBuilder {
     this.done.push(d.ex);
     this.open = undefined;
   }
+}
+
+export const OUTSIDE_MARK = '[outside this project: not indexed]';
+
+// Input keys that name files or folders, in tools and MCP servers (filePath, paths, uri, ...).
+const PATH_KEY = /path|file|dir|folder|cwd|uri|root/i;
+
+/**
+ * True when a tool call names a file or folder outside the project: any path-like input, Glob's pattern, or a path
+ * a shell command reaches. Temp folders for the project or for a folder the session started in (see ScopeOptions)
+ * count as inside. ExitPlanMode only names where the harness saved this session's plan.
+ */
+export function touchesOutside(
+  name: string,
+  input: Record<string, unknown>,
+  cwd: string,
+  roots: string[],
+  scope: ScopeOptions,
+): boolean {
+  const outside = (p: string): boolean => outsidePath(p.replace(/^file:\/\/\/?/i, ''), cwd, roots, scope);
+  if (name !== 'ExitPlanMode') {
+    for (const [k, v] of Object.entries(input)) {
+      if (!PATH_KEY.test(k) && !(name === 'Glob' && k === 'pattern')) continue;
+      for (const p of Array.isArray(v) ? v : [v])
+        if (typeof p === 'string' && p && p.length < 1000 && !p.includes('\n') && outside(p)) return true;
+    }
+  }
+  return typeof input.command === 'string' && commandPaths(input.command, cwd).some(outside);
+}
+
+/** A stored action's input as far as its text shows it: a clipped JSON summary still yields its complete string fields. */
+function shownInput(shown: string): Record<string, unknown> {
+  if (shown.startsWith('$ ')) return { command: shown.slice(2) };
+  if (shown.startsWith('file: ')) return { file_path: shown.slice(6).split('\n')[0] };
+  try {
+    return JSON.parse(shown) as Record<string, unknown>;
+  } catch {
+    const out: Record<string, unknown> = {};
+    for (const m of shown.matchAll(/"(\w+)":("(?:[^"\\]|\\.)*")/g)) {
+      try {
+        out[m[1]] = JSON.parse(m[2]);
+      } catch {
+        // not a complete string
+      }
+    }
+    return out;
+  }
+}
+
+/**
+ * Today's rules for a snippet kept from a deleted session, which can't be parsed again:
+ * thinking blocks go, and an action on something outside the project keeps only its first line.
+ */
+export function restrictStoredDoc(
+  doc: NewDoc,
+  cwd: string,
+  roots: string[],
+  scope: ScopeOptions = {},
+): NewDoc | undefined {
+  if ((doc.kind as string) === 'thinking') return undefined;
+  const nl = doc.text.indexOf('\n');
+  const arrow = doc.text.indexOf('\n→ ', nl);
+  if (doc.kind !== 'action' || nl < 0 || arrow < 0) return doc; // not an action, or already reduced to a mark
+  const head = doc.text.slice(0, nl);
+  const outside = touchesOutside(head.split(':')[0], shownInput(doc.text.slice(nl + 1, arrow)), cwd, roots, scope);
+  return outside ? { ...doc, text: `${head}\n${OUTSIDE_MARK}` } : doc;
 }

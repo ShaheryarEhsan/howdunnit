@@ -6,13 +6,12 @@ import readline from 'node:readline';
 import { encodeProjectPath, isInside, pathKey } from '../paths';
 import { redactPatterns } from '../redact';
 import { isSecretFile } from '../path-policy';
-import { commandPaths, outsidePath } from '../scope';
 import type { ScopeOptions } from '../scope';
 import { sessionTitleDoc } from '../doc-text';
 import { chunkText } from '../text';
 import type { DocKind, NewDoc } from '../../types';
 import { SECRET_MARK } from './constants';
-import { editNamedBlocks, ExchangeBuilder, feedPrompt } from './exchanges';
+import { ExchangeBuilder, OUTSIDE_MARK, feedPrompt, restrictStoredDoc, touchesOutside } from './exchanges';
 import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from './types';
 
 interface Block {
@@ -163,9 +162,7 @@ const RESULT_TAIL = 500;
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}…` : s);
 const headTail = (s: string): string =>
   s.length <= RESULT_HEAD + RESULT_TAIL ? s : `${s.slice(0, RESULT_HEAD)}\n…\n${s.slice(-RESULT_TAIL)}`;
-/** User text with harness reminder blocks removed. The exchange cleaner is separate: it also drops other injected blocks. */
-export const stripNoise = (s: string): string =>
-  editNamedBlocks(s, 'system-reminder', { lineStart: false, attrs: false }).text.trim();
+const stripNoise = (s: string): string => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
 
 function resultText(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -227,34 +224,6 @@ function quotesSecretFile(line: string): boolean {
 const dropSecretOutput = (s: string): string =>
   s.split('\n').some(quotesSecretFile) ? '[output not indexed: it quotes a secret file]' : s;
 
-const OUTSIDE_MARK = '[outside this project: not indexed]';
-
-// Input keys that name files or folders, in Claude Code's tools and in MCP servers (filePath, paths, uri, ...).
-const PATH_KEY = /path|file|dir|folder|cwd|uri|root/i;
-
-/**
- * True when a tool call names a file or folder outside the project: any path-like input, Glob's pattern, or a path
- * a shell command reaches. Claude Code's temp folder for the project, or for a folder the session started in
- * (see ScopeOptions), counts as inside. ExitPlanMode only names where Claude Code saved this session's plan.
- */
-function touchesOutside(
-  name: string,
-  input: Record<string, unknown>,
-  cwd: string,
-  roots: string[],
-  scope: ScopeOptions,
-): boolean {
-  const outside = (p: string): boolean => outsidePath(p.replace(/^file:\/\/\/?/i, ''), cwd, roots, scope);
-  if (name !== 'ExitPlanMode') {
-    for (const [k, v] of Object.entries(input)) {
-      if (!PATH_KEY.test(k) && !(name === 'Glob' && k === 'pattern')) continue;
-      for (const p of Array.isArray(v) ? v : [v])
-        if (typeof p === 'string' && p && p.length < 1000 && !p.includes('\n') && outside(p)) return true;
-    }
-  }
-  return typeof input.command === 'string' && commandPaths(input.command, cwd).some(outside);
-}
-
 /**
  * A tool call and its result. A call on something outside the project keeps only its tool name and description:
  * another folder's content, and output derived from it, never enter this project's index. What a tool read from or
@@ -268,44 +237,6 @@ function actionText(name: string, input: Record<string, unknown>, result: string
   // A command can carry the file's content itself (echo ... > .env), so it is not shown either.
   const what = typeof input.command === 'string' ? `$ [command touching secret file ${secret}]` : `file: ${secret}`;
   return `${name}${desc}\n${what}\n${SECRET_MARK}`;
-}
-
-/** A stored action's input as far as its text shows it: a clipped JSON summary still yields its complete string fields. */
-function shownInput(shown: string): Record<string, unknown> {
-  if (shown.startsWith('$ ')) return { command: shown.slice(2) };
-  if (shown.startsWith('file: ')) return { file_path: shown.slice(6).split('\n')[0] };
-  try {
-    return JSON.parse(shown) as Record<string, unknown>;
-  } catch {
-    const out: Record<string, unknown> = {};
-    for (const m of shown.matchAll(/"(\w+)":("(?:[^"\\]|\\.)*")/g)) {
-      try {
-        out[m[1]] = JSON.parse(m[2]);
-      } catch {
-        // not a complete string
-      }
-    }
-    return out;
-  }
-}
-
-/**
- * Today's rules for a snippet kept from a session file Claude Code has deleted, which can't be parsed again:
- * thinking blocks go, and an action on something outside the project keeps only its first line.
- */
-export function restrictStoredDoc(
-  doc: NewDoc,
-  cwd: string,
-  roots: string[],
-  scope: ScopeOptions = {},
-): NewDoc | undefined {
-  if ((doc.kind as string) === 'thinking') return undefined;
-  const nl = doc.text.indexOf('\n');
-  const arrow = doc.text.indexOf('\n→ ', nl);
-  if (doc.kind !== 'action' || nl < 0 || arrow < 0) return doc; // not an action, or already reduced to a mark
-  const head = doc.text.slice(0, nl);
-  const outside = touchesOutside(head.split(':')[0], shownInput(doc.text.slice(nl + 1, arrow)), cwd, roots, scope);
-  return outside ? { ...doc, text: `${head}\n${OUTSIDE_MARK}` } : doc;
 }
 
 function readSubagentMeta(jsonlPath: string): { agentType?: string; description?: string } | undefined {
