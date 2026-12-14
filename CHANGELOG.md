@@ -2,6 +2,12 @@
 
 All notable changes to Howdunnit are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **Cursor chats.** Howdunnit now reads the Cursor chats for a project's folder as well as its Claude Code sessions, with the same redaction and the same limits on what lies outside the project. Cursor's own files are opened read-only and never changed. A project prepared before this version takes in its Cursor chats the next time you catch up on changes, under the agreement it already has, and its card says how many were added.
+
 ## [0.2.0] - 2026-12-07 · Windows on Arm
 
 ### Added

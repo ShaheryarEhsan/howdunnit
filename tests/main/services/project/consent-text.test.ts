@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   cleanProjectName,
@@ -32,6 +33,22 @@ const PROVIDERS: DisclosureInfo[] = [
 ];
 
 describe('where the data goes', () => {
+  it('keeps the agreement fingerprint to the provider, the model and the endpoint, so new wording asks for no new consent', () => {
+    const expected = createHash('sha256')
+      .update(JSON.stringify(['anthropic', 'claude-x', '']))
+      .digest('hex')
+      .slice(0, 16);
+    expect(providerFingerprint({ providerId: 'anthropic', model: 'claude-x' })).toBe(expected);
+    // An agreement on record before Cursor was named still counts: the sheet does not ask again.
+    const sheet = prepareDisclosure({
+      ...known,
+      projectName: 'p',
+      fingerprint: expected,
+      notes: { consent: { on: true }, blocked: null },
+    });
+    expect(sheet.hasConsent).toBe(true);
+    expect(sheet.fingerprint).toBe(expected);
+  });
   it.each(PROVIDERS)('names the provider $providerName as the destination of the code and the history', (info) => {
     const d = disclosure(info);
     expect(d.summary[1]).toContain(info.providerName);
@@ -45,7 +62,7 @@ describe('where the data goes', () => {
     expect(d.summary[0]).toMatch(/on this PC/);
     const t = all(known);
     expect(t).toMatch(/redacted/);
-    expect(t).toMatch(/Claude Code history/);
+    expect(t).toMatch(/history/);
     expect(t).toMatch(/secrets? .*removed|Secret removal/i);
   });
 

@@ -9,6 +9,7 @@ Check this page whenever a data flow, window, IPC channel, network destination o
 | Provider keys (AI providers, Deepgram) | Main process memory; encrypted on disk with `safeStorage` (Windows DPAPI) |
 | The user's source code, configuration and any secrets in them | The user's repository; redacted copies in the project index |
 | Claude Code history: prompts, commands, command output | `~/.claude/projects`; redacted excerpts in the project index |
+| Cursor history: chat text, titles and dates, and the workspace folder links | The Cursor user folder's global database and `workspaceStorage`, opened read-only; redacted excerpts in the project index |
 | Project notes: model-written pages about the user's code, with links and hashes | Each project's index (redacted text only); sent with questions and in the prompt-cache request at meeting start |
 | Meeting audio and transcript, including other people's speech | Streamed to Deepgram; transcript in the memory of main and the bar only |
 | Answers on screen | The answer card under the meeting bar, and the Ask view in the main window |
@@ -26,7 +27,7 @@ Check this page whenever a data flow, window, IPC channel, network destination o
 
 ## Threats and controls
 
-The ids T1 to T31 are stable: code comments and tests cite them. Each entry gives the threat, its controls and where they are enforced.
+The ids T1 to T32 are stable: code comments and tests cite them. Each entry gives the threat, its controls and where they are enforced.
 
 ### T1. A key reaches a page, a log or plain text on disk
 
@@ -122,9 +123,9 @@ Enforced in `src/main/brain/index/git.ts` and `src/main/brain/index/repo.ts`.
 
 ### T14. The index reaches beyond the project
 
-Sessions are matched by project path, tool calls outside the project are reduced to a name and description, nested repositories are excluded, and symbolic links that leave the root are skipped. A worktree's Claude Code session folder is read only while git lists that worktree; once it is removed, what was indexed from it is frozen and nothing new is taken in, because its path may now belong to another repository.
+Sessions are matched by project path, tool calls outside the project are reduced to a name and description, nested repositories are excluded, and symbolic links that leave the root are skipped. A worktree's Claude Code session folder is read only while git lists that worktree; once it is removed, what was indexed from it is frozen and nothing new is taken in, because its path may now belong to another repository. A Cursor chat is matched by the workspace folder Cursor recorded for it, which must lie inside the project; a multi-root or remote workspace is not matched.
 
-Enforced in `src/main/brain/index/scope.ts`, `src/main/brain/index/sources/claude-code.ts`, `src/main/brain/index/sources/exchanges.ts` (which reduces stored text to what lies inside the project), `src/main/brain/index/sync.ts` and the walk in `src/main/brain/index/repo.ts`; tested in `tests/main/brain/index/isolation.test.ts`.
+Enforced in `src/main/brain/index/scope.ts`, `src/main/brain/index/sources/claude-code.ts`, `src/main/brain/index/sources/cursor.ts`, `src/main/brain/index/sources/exchanges.ts` (which reduces stored text to what lies inside the project), `src/main/brain/index/sync.ts` and the walk in `src/main/brain/index/repo.ts`; tested in `tests/main/brain/index/isolation.test.ts`.
 
 ### T15. Spending runs away
 
@@ -247,6 +248,14 @@ Enforced in `installPermissionPolicy` (`src/main/windows/permissions.ts`, set up
 The bar can send text to the answers provider (`ask:start`, `meeting:ask`), so it could send out anything it reads. It is told only the settings it reads (`barSettingsView`): the active project's id, the hotkeys, automatic answers, the chosen microphone, opacity and text size; never the project list, a folder, a provider, a model or an address. The view copies fields by name, so a new setting does not reach the bar by accident. The bar cannot change where its text or audio goes (T2).
 
 Enforced in `src/shared/bar-settings.ts`, `src/main/ipc/settings.ts` and `src/main/ipc/settings-broadcast.ts`; an ESLint rule keeps the bar's page from importing the main window's code.
+
+### T32. An end-to-end run reads a different Cursor folder
+
+`HOWDUNNIT_E2E_CURSOR_DIR` names the Cursor user folder only in the unpackaged test build (`tests/e2e/app/install.ts`), which `loadTestBuild` loads only when `HOWDUNNIT_E2E=1` and the app is not packaged. The packaged app never reads the variable, and it is not a setting. The unit tests' setup file points `APPDATA` at an empty temp folder, so no unit test reads the real Cursor folder.
+
+The global database is opened read-only (`openReadOnly` in `src/main/brain/index/sources/cursor.ts`): `immutable=1` only when neither a `-wal` nor a `-journal` file is present, and `readOnly: true` otherwise. An immutable read is checked again afterwards, and repeated with a plain read-only open if a writer started during it. Chat text, titles and workspace folder links are not written back.
+
+Enforced in `src/main/test-loader.ts`, `src/main/brain/index/sources/cursor.ts` and `src/main/ipc/project.ts`.
 
 ## Out of scope
 

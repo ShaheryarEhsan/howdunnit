@@ -39,11 +39,23 @@ export class CursorSource implements HistorySource {
   readonly id = 'cursor';
   readonly userDir: string;
   private readonly fs: CursorFs;
+  private syncIndex?: { cached?: Promise<{ chats?: Map<string, Chat>; problem?: string }> };
 
   constructor(cursorUserDir?: string, fileSystem: CursorFs = { stat }) {
     this.fs = fileSystem;
     const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
     this.userDir = cursorUserDir ?? join(base, 'Cursor', 'User');
+  }
+
+  /** Reuse the first index scan across `readProblem` and `discover` calls within a single sync. */
+  async withinSync<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.syncIndex;
+    this.syncIndex = {};
+    try {
+      return await fn();
+    } finally {
+      this.syncIndex = prev;
+    }
   }
 
   /**
@@ -64,7 +76,9 @@ export class CursorSource implements HistorySource {
     const cache: FolderCache = { found: new Map(), bad: new Set() };
     const candidates: Array<{ chat: Chat; folder: string; sessionPath: string }> = [];
     for (const chat of loaded.chats.values()) {
+      if (chat.skip) continue;
       const folder = await this.folderOf(chat, folderUnreadable, cache);
+      // Another folder is dropped here, before sync classifies. Its messages are never read.
       if (!folder || !roots.some((root) => isInside(folder, root))) continue;
       const sessionPath = join(dbPath, chat.id);
       if (!chat.data || !chat.data.valid || wrongType(chat.data.headersType, 'array') || chat.data.badHeaders) {
@@ -83,20 +97,19 @@ export class CursorSource implements HistorySource {
         incomplete = await withReadOnlyDb(dbPath, this.fs.stat, (db) => incompleteChatPaths(db, candidates));
       } catch {
         markUnreadable(unreadable, dbPath);
-        return { files: [], unreadable };
+        return chatUnreadable.length > 0
+          ? { files: [], unreadable, unreadableFiles: chatUnreadable }
+          : { files: [], unreadable };
       }
       for (const path of incomplete) markUnreadable(unreadable, path);
-      return {
-        files: candidates
-          .filter((c) => !incomplete.has(c.sessionPath))
-          .map((c) => toSessionFile(c.chat, c.folder, c.sessionPath, roots)),
-        unreadable,
-      };
+      const unreadableFiles = [...new Set([...chatUnreadable, ...incomplete])];
+      const files = candidates
+        .filter((c) => !incomplete.has(c.sessionPath))
+        .map((c) => toSessionFile(c.chat, c.folder, c.sessionPath, roots));
+      return unreadableFiles.length > 0 ? { files, unreadable, unreadableFiles } : { files, unreadable };
     }
-    return {
-      files: candidates.map((c) => toSessionFile(c.chat, c.folder, c.sessionPath, roots)),
-      unreadable,
-    };
+    const files = candidates.map((c) => toSessionFile(c.chat, c.folder, c.sessionPath, roots));
+    return chatUnreadable.length > 0 ? { files, unreadable, unreadableFiles: chatUnreadable } : { files, unreadable };
   }
 
   /** A stored session file belongs to this source when it sits under the Cursor user folder. */
@@ -170,11 +183,19 @@ export class CursorSource implements HistorySource {
   }
 
   /**
+   * Reads the global index, sharing one scan across calls while inside `withinSync`.
+   */
+  private loadIndex(): Promise<{ chats?: Map<string, Chat>; problem?: string }> {
+    if (this.syncIndex) return (this.syncIndex.cached ??= this.scanIndexOnce());
+    return this.scanIndexOnce();
+  }
+
+  /**
    * Reads the global index. An immutable open is checked again afterwards: if a `-wal` file appeared, or the database
    * file's size or mtime changed, the read is repeated once with a normal read-only open. A failed repeat is a problem,
    * same as a database that cannot be opened.
    */
-  private async loadIndex(): Promise<{ chats?: Map<string, Chat>; problem?: string }> {
+  private async scanIndexOnce(): Promise<{ chats?: Map<string, Chat>; problem?: string }> {
     try {
       const info = await this.fs.stat(this.userDir);
       if (!info.isDirectory()) return {};
@@ -246,6 +267,8 @@ export class CursorSource implements HistorySource {
 
 interface Chat {
   id: string;
+  /** Header said this row is a subagent. The parent id is not in the database, so the chat is left out. */
+  skip?: boolean;
   table?: { workspaceId: unknown; createdAt: unknown; lastUpdatedAt: unknown };
   data?: DataFields;
 }
@@ -291,6 +314,7 @@ const DATA_ROWS = `SELECT key,
 const DATA_EXISTS =
   "SELECT 1 AS present FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;' LIMIT 1";
 const HEADER_ROWS = `SELECT composerId, workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')} FROM composerHeaders`;
+const HEADER_ROWS_SUB = `SELECT composerId, workspaceId, ${columnTime('createdAt')}, ${columnTime('lastUpdatedAt')}, isSubagent FROM composerHeaders`;
 const TABLE_SQL = 'SELECT 1 AS present FROM sqlite_master WHERE type = ? AND name = ?';
 const BUBBLE_KEYS_SQL = 'SELECT key FROM cursorDiskKV WHERE key >= ? AND key < ?';
 const DATA_PREFIX = 'composerData:';
@@ -373,11 +397,29 @@ function hasComposerData(db: DatabaseSync): boolean {
   return db.prepare(DATA_EXISTS).get() !== undefined;
 }
 
+/** True when the header table has the subagent flag. Older fixtures and databases do not. */
+function hasSubagentColumn(db: DatabaseSync): boolean {
+  return (
+    db.prepare("SELECT 1 AS present FROM pragma_table_info('composerHeaders') WHERE name = 'isSubagent'").get() !==
+    undefined
+  );
+}
+
+/** 1 or true. Anything else, including a missing column, is a normal chat. The parent id is not known. */
+function markedSubagent(value: unknown): boolean {
+  return value === 1 || value === true;
+}
+
 function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string, Chat> {
   const chats = new Map<string, Chat>();
   if (headers) {
-    for (const row of db.prepare(HEADER_ROWS).all()) {
+    const sql = hasSubagentColumn(db) ? HEADER_ROWS_SUB : HEADER_ROWS;
+    for (const row of db.prepare(sql).all()) {
       if (!chatId(row.composerId)) continue;
+      if (markedSubagent(row.isSubagent)) {
+        chats.set(row.composerId, { id: row.composerId, skip: true });
+        continue;
+      }
       chats.set(row.composerId, {
         id: row.composerId,
         table: { workspaceId: row.workspaceId, createdAt: row.createdAt, lastUpdatedAt: row.lastUpdatedAt },
@@ -388,7 +430,7 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
   for (const row of db.prepare(DATA_ROWS).iterate()) {
     if (typeof row.key !== 'string' || !row.key.startsWith(DATA_PREFIX)) continue;
     const id = row.key.slice(DATA_PREFIX.length);
-    if (!chatId(id)) continue;
+    if (!chatId(id) || chats.get(id)?.skip) continue;
     const chat = chats.get(id) ?? { id };
     const valid = row.ok === 1 && row.valueType === 'object';
     if (valid) {

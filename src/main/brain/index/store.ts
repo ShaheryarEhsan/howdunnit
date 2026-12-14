@@ -1,4 +1,4 @@
-import { StoreCore } from './store/core';
+import { StoreCore, type StoreOptions } from './store/core';
 import { MetaRepo } from './store/meta';
 import { DocRepo } from './store/docs';
 import { FileTableRepo } from './store/file-table';
@@ -52,8 +52,8 @@ export class Store {
   readonly decisions: DecisionRepo;
   readonly topics: TopicRepo;
 
-  constructor(dbPath: string) {
-    this.core = new StoreCore(dbPath);
+  constructor(dbPath: string, opts?: StoreOptions) {
+    this.core = new StoreCore(dbPath, opts);
     this.meta = new MetaRepo(this.core);
     this.docs = new DocRepo(this.core);
     this.symbols = new SymbolRepo(this.core);

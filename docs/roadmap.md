@@ -8,7 +8,7 @@ These come first, right after the launch, in this order.
 
 1. **32-bit Windows.** An installer for 32-bit (x86) Windows.
 2. **A signed installer.** A downloadable, signed `.exe` on the releases page, so installing no longer means building from source.
-3. **History from other coding assistants.** Read the conversations of coding assistants besides Claude Code.
+3. **History from other coding assistants.** Read the conversations of coding assistants besides Claude Code and Cursor.
 4. **Use your coding tool's subscription.** Answer and prepare through the subscription of an AI coding tool you already pay for, instead of an API key.
 5. **Other operating systems.** macOS and Linux.
 
@@ -24,7 +24,7 @@ Feedback will set the order of everything below.
 ### Privacy and data
 
 - **Project exclusions (`.ignorit`).** Leave files and folders out of indexing, preparation and answers without changing `.gitignore`, and decide how exclusions apply to history and to data already indexed.
-- **Leave out Claude Code history.** Let you prepare and answer from a project without its Claude Code sessions.
+- **Leave out coding-assistant history.** Let you prepare and answer from a project without its Claude Code sessions or Cursor chats.
 - **Allowed providers per project.** Let a sensitive project use only providers or endpoints you approve.
 - **Transcript redaction.** Redact sensitive text before meeting speech goes to the answer provider. Audio would still reach the transcription provider.
 - **Local Q&A.** Simpler Ollama setup, and a clear list of features that still need an outside service.

@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron';
 import { join } from 'node:path';
+import { markCursorNoticeDeliveredAtPath } from '../brain/index/coverage';
 import { INVOKE_ARGS, IPC } from '../../shared/ipc-contract';
 import { cancelIndex, startIndex } from '../services/project/indexer';
 import {
@@ -12,7 +13,7 @@ import {
   STOP_WORK_FIRST,
 } from '../services/project/projects';
 import { notesModelFor } from '../../shared/models';
-import type { IndexProgress, PrepareDisclosure, Settings } from '../../shared/types';
+import type { IndexProgress, PrepareDisclosure, ProjectInfo, Settings } from '../../shared/types';
 import { pricingOf, type Pricing } from '../services/llm/prices';
 import { getLlmProvider } from '../services/llm/registry';
 import {
@@ -45,15 +46,50 @@ const runIndex = (id: string, onProgress: (p: IndexProgress) => void) => {
     project,
     dbPath: indexPathFor(id),
     workerFile: join(__dirname, 'brain-worker.js'), // built next to out/main/index.js
+    cursorDir: serviceOverrides().cursorDir,
     onProgress,
   });
 };
 
-const projectInfo = (id: string) => {
+export const projectInfo = (id: string) => {
   const info = listProjects().find((p) => p.id === id);
   if (!info) throw new UserFacingError('Unknown project.');
   return info;
 };
+
+/** Dependencies of the `project:list` handler, separated so tests can swap them cleanly. */
+export interface ProjectListDeps {
+  listProjects(): ProjectInfo[];
+  indexPathFor(id: string): string;
+  /** True when the notice of this index is settled (no longer pending); false or a throw leaves it to be tried again. */
+  markNoticeDelivered(dbPath: string): boolean;
+}
+
+const realProjectList = (): ProjectListDeps => ({
+  listProjects,
+  indexPathFor,
+  markNoticeDelivered: markCursorNoticeDeliveredAtPath,
+});
+
+/** Lists projects for the main window and marks any delivered Cursor notices outside the read path. */
+export function registerProjectListIpc(deps: ProjectListDeps = realProjectList()): void {
+  // A notice never turns pending again for the same index file, so a settled one is not looked at again.
+  const settled = new Set<string>();
+  handle(IPC.projectList, INVOKE_ARGS[IPC.projectList], () => {
+    const projects = deps.listProjects();
+    for (const p of projects) {
+      if (!p.summary?.notices?.length) continue;
+      try {
+        const dbPath = deps.indexPathFor(p.id);
+        if (settled.has(dbPath)) continue;
+        if (deps.markNoticeDelivered(dbPath)) settled.add(dbPath);
+      } catch {
+        // A write lock or failed mark must never drop or fail the project listing.
+      }
+    }
+    return projects;
+  });
+}
 
 /** The configured provider, its model and its endpoint (local and compatible providers only). No key. */
 const currentLlm = (): { provider: string; model: string; baseURL?: string } => {
@@ -257,7 +293,7 @@ export function registerProjectIpc(barExists: () => boolean): void {
   registerProjectCatchUpIpc();
   registerProjectRemoveIpc(realRemove(barExists));
   registerProjectPickIpc();
-  handle(IPC.projectList, INVOKE_ARGS[IPC.projectList], () => listProjects());
+  registerProjectListIpc();
   handle(IPC.projectIndexCancel, INVOKE_ARGS[IPC.projectIndexCancel], (_e, id) => cancelIndex(id));
   handle(IPC.projectSetActive, INVOKE_ARGS[IPC.projectSetActive], (_e, id) => setActiveProject(id));
 }
