@@ -162,23 +162,29 @@ export function coverageSummary(c: Coverage): CoverageSummary {
 
 export const CURSOR_NOTICE_KEY = 'cursor-notice';
 
-/** Marks a pending Cursor notice as delivered so the next sync drops it while keeping it visible until then. */
-export function markCursorNoticeDelivered(store: Store): void {
+/**
+ * Marks a pending Cursor notice as delivered so the next sync drops it while keeping it visible until then.
+ * Returns true when the notice is settled (no longer pending).
+ */
+export function markCursorNoticeDelivered(store: Store): boolean {
   if (store.meta.get(CURSOR_NOTICE_KEY) === 'pending') store.meta.set(CURSOR_NOTICE_KEY, 'delivered');
+  return true;
 }
 
 /**
- * Best-effort mark of a pending Cursor notice outside the read path. Write errors (e.g. a concurrent write lock)
- * are ignored so a failed mark never hides a project's stored summary.
+ * Best-effort mark of a pending Cursor notice outside the read path, on the main thread: it never waits for a write
+ * lock. Write errors (a lock held by an index job) are ignored and leave the notice pending for the next list, so a
+ * failed mark never hides a project's stored summary. Returns true when the notice is settled, false when not.
  */
-export function markCursorNoticeDeliveredAtPath(dbPath: string): void {
-  if (!existsSync(dbPath)) return;
+export function markCursorNoticeDeliveredAtPath(dbPath: string): boolean {
+  if (!existsSync(dbPath)) return false;
   let store: Store | undefined;
   try {
-    store = new Store(dbPath);
-    markCursorNoticeDelivered(store);
+    store = new Store(dbPath, { waitForLockMs: 0 });
+    return markCursorNoticeDelivered(store);
   } catch {
     // Keep pending; a future delivery after the lock clears will mark it.
+    return false;
   } finally {
     try {
       store?.close();

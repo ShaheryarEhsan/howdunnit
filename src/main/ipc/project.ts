@@ -61,7 +61,8 @@ export const projectInfo = (id: string) => {
 export interface ProjectListDeps {
   listProjects(): ProjectInfo[];
   indexPathFor(id: string): string;
-  markNoticeDelivered(dbPath: string): void;
+  /** True when the notice of this index is settled (no longer pending); false or a throw leaves it to be tried again. */
+  markNoticeDelivered(dbPath: string): boolean;
 }
 
 const realProjectList = (): ProjectListDeps => ({
@@ -72,12 +73,16 @@ const realProjectList = (): ProjectListDeps => ({
 
 /** Lists projects for the main window and marks any delivered Cursor notices outside the read path. */
 export function registerProjectListIpc(deps: ProjectListDeps = realProjectList()): void {
+  // A notice never turns pending again for the same index file, so a settled one is not looked at again.
+  const settled = new Set<string>();
   handle(IPC.projectList, INVOKE_ARGS[IPC.projectList], () => {
     const projects = deps.listProjects();
     for (const p of projects) {
       if (!p.summary?.notices?.length) continue;
       try {
-        deps.markNoticeDelivered(deps.indexPathFor(p.id));
+        const dbPath = deps.indexPathFor(p.id);
+        if (settled.has(dbPath)) continue;
+        if (deps.markNoticeDelivered(dbPath)) settled.add(dbPath);
       } catch {
         // A write lock or failed mark must never drop or fail the project listing.
       }

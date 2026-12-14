@@ -149,7 +149,7 @@ describe('project:list handler and pending notice delivery', () => {
     projectMod.registerProjectListIpc({
       listProjects: svc.listProjects,
       indexPathFor: svc.indexPathFor,
-      markNoticeDelivered: () => {
+      markNoticeDelivered: (): boolean => {
         throw Object.assign(new Error('SQLITE_BUSY: database is locked'), { code: 'ERR_SQLITE_ERROR' });
       },
     });
@@ -168,11 +168,14 @@ describe('project:list handler and pending notice delivery', () => {
     const holder = new DatabaseSync(dbPath);
     holder.exec('PRAGMA journal_mode = WAL; BEGIN IMMEDIATE');
     try {
+      const started = Date.now();
       const lockedListed = (await invoke(event(MAIN))) as Array<{
         id: string;
         indexed: boolean;
         summary: { notices?: string[] };
       }>;
+      // The mark must not wait out the 2000 ms busy timeout on the main thread.
+      expect(Date.now() - started).toBeLessThan(1000);
       expect(lockedListed[0].indexed).toBe(true);
       expect(lockedListed[0].summary.notices).toHaveLength(1);
     } finally {
@@ -185,5 +188,48 @@ describe('project:list handler and pending notice delivery', () => {
     } finally {
       stillPending.close();
     }
+    await invoke(event(MAIN));
+    const delivered = new Store(dbPath);
+    try {
+      expect(delivered.meta.get(CURSOR_NOTICE_KEY)).toBe('delivered');
+    } finally {
+      delivered.close();
+    }
+  });
+
+  it('marks an index once after the mark succeeds, and tries again after a failed mark', async () => {
+    let succeed = false;
+    const mark = vi.fn(() => succeed);
+    projectMod.registerProjectListIpc({
+      listProjects: svc.listProjects,
+      indexPathFor: svc.indexPathFor,
+      markNoticeDelivered: mark,
+    });
+    await invoke(event(MAIN));
+    await invoke(event(MAIN));
+    expect(mark).toHaveBeenCalledTimes(2);
+    succeed = true;
+    await invoke(event(MAIN));
+    await invoke(event(MAIN));
+    await invoke(event(MAIN));
+    expect(mark).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not remember an index whose mark threw', async () => {
+    let fail = true;
+    const mark = vi.fn(() => {
+      if (fail) throw new Error('locked');
+      return true;
+    });
+    projectMod.registerProjectListIpc({
+      listProjects: svc.listProjects,
+      indexPathFor: svc.indexPathFor,
+      markNoticeDelivered: mark,
+    });
+    await invoke(event(MAIN));
+    fail = false;
+    await invoke(event(MAIN));
+    await invoke(event(MAIN));
+    expect(mark).toHaveBeenCalledTimes(2);
   });
 });
