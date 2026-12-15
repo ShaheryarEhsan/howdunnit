@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { rmSync as RmSync } from 'fs';
+import { keepProjectsForPlatform, openSettings } from '../../../../src/main/services/config/settings';
 
 const h = vi.hoisted(() => ({ dir: '', rmFails: false }));
 vi.mock('electron', () => ({ app: { getPath: () => h.dir } }));
@@ -47,16 +48,7 @@ describe('settings store', () => {
     expect(settings().get().activeProjectId).toBeNull();
   });
 
-  it('keeps a drive path under win32 rules and a slash path under posix rules', async () => {
-    const { keepProjectsForPlatform } = (await import('../../../../src/main/services/config/settings')) as {
-      keepProjectsForPlatform?: (
-        stored: {
-          projects: { id: string; name: string; path: string }[];
-          activeProjectId: string;
-        },
-        rules: 'win32' | 'posix',
-      ) => { projects?: { path: string }[]; activeProjectId?: string | null };
-    };
+  it('keeps a drive path under win32 rules and a slash path under posix rules', () => {
     const stored = {
       projects: [
         { id: 'drive1', name: 'A', path: 'C:\\work\\example' },
@@ -64,12 +56,75 @@ describe('settings store', () => {
       ],
       activeProjectId: 'posix1',
     };
-    const win = keepProjectsForPlatform ? keepProjectsForPlatform(stored, 'win32') : stored;
+    const win = keepProjectsForPlatform(stored, 'win32');
     expect(win.projects?.map((p) => p.path)).toEqual(['C:\\work\\example']);
     expect(win.activeProjectId).toBeNull();
-    const posix = keepProjectsForPlatform ? keepProjectsForPlatform(stored, 'posix') : stored;
+    const posix = keepProjectsForPlatform(stored, 'posix');
     expect(posix.projects?.map((p) => p.path)).toEqual(['/work/app']);
     expect(posix.activeProjectId).toBe('posix1');
+  });
+
+  it('keeps UNC, either case, a trailing slash, and refuses a device path, under win32 rules', () => {
+    const stored = {
+      projects: [
+        { id: 'unc1', name: 'U', path: '\\\\srv\\share\\p' },
+        { id: 'upper1', name: 'U', path: 'C:\\Work\\Example' },
+        { id: 'lower1', name: 'L', path: 'c:\\WORK\\EXAMPLE\\' },
+        { id: 'slash1', name: 'S', path: 'd:/work/x/' },
+        { id: 'dev1', name: 'D', path: '\\\\?\\C:\\x' },
+      ],
+      activeProjectId: 'unc1',
+    };
+    const win = keepProjectsForPlatform(stored, 'win32');
+    expect(win.projects?.map((p) => p.id)).toEqual(['unc1', 'upper1', 'lower1', 'slash1']);
+    expect(win.activeProjectId).toBe('unc1');
+  });
+
+  it('writes both systems back after an unrelated change, and warns once with a count and no path', () => {
+    const projects = [
+      { id: 'd1', name: 'A', path: 'C:\\work\\one' },
+      { id: 'd2', name: 'B', path: 'D:\\work\\two' },
+      { id: 'p1', name: 'C', path: '/home/someone/project-A' },
+      { id: 'p2', name: 'D', path: '/home/someone/project-B' },
+    ];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (const rules of ['win32', 'posix'] as const) {
+      warn.mockClear();
+      writeFileSync(
+        join(h.dir, 'settings.json'),
+        JSON.stringify({ projects, activeProjectId: rules === 'win32' ? 'p1' : 'd1' }),
+      );
+      const store = openSettings(rules);
+      expect(store.get().projects).toHaveLength(2);
+      expect(store.get().activeProjectId).toBeNull();
+      store.set({ setupDone: true });
+      const onDisk = JSON.parse(readFileSync(join(h.dir, 'settings.json'), 'utf8')) as {
+        projects: { id: string; path: string }[];
+      };
+      expect(onDisk.projects.map((p) => p.id).sort()).toEqual(['d1', 'd2', 'p1', 'p2']);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const message = String(warn.mock.calls[0]?.[0]);
+      expect(message).toContain('2');
+      expect(message).not.toContain('C:\\');
+      expect(message).not.toContain('/home/someone');
+    }
+    warn.mockRestore();
+  });
+
+  it('caps the file at 50 projects, keeping the ones this system can open first', () => {
+    const drive = Array.from({ length: 48 }, (_, i) => ({ id: `u${i}`, name: 'U', path: `C:\\work\\u${i}` }));
+    const posix = Array.from({ length: 4 }, (_, i) => ({
+      id: `f${i}`,
+      name: 'F',
+      path: `/home/someone/extra-${i}`,
+    }));
+    writeFileSync(join(h.dir, 'settings.json'), JSON.stringify({ projects: [...drive, ...posix] }));
+    const store = openSettings('win32');
+    expect(store.get().projects).toHaveLength(48);
+    store.set({ setupDone: true });
+    const onDisk = JSON.parse(readFileSync(join(h.dir, 'settings.json'), 'utf8')) as { projects: { id: string }[] };
+    expect(onDisk.projects).toHaveLength(50);
+    expect(onDisk.projects.map((p) => p.id)).toEqual([...drive.map((p) => p.id), 'f0', 'f1']);
   });
 
   it('keeps a model id its provider has since shut down, and loads without error', async () => {

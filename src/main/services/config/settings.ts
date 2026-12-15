@@ -34,14 +34,11 @@ class SettingsStore {
   private cache: Settings;
   private listeners: ((s: Settings) => void)[] = [];
 
-  constructor() {
+  constructor(rules: PathRuleName = rulesFor(process.platform).name) {
     let stored: DeepPartial<Settings> = {};
     try {
       if (existsSync(this.path)) {
-        stored = keepProjectsForPlatform(
-          sanitizeStoredSettings(JSON.parse(readFileSync(this.path, 'utf8'))),
-          rulesFor(process.platform).name,
-        );
+        stored = keepProjectsForPlatform(sanitizeStoredSettings(JSON.parse(readFileSync(this.path, 'utf8'))), rules);
       }
     } catch (err) {
       console.error('[settings] corrupt settings.json, using defaults:', err);
@@ -93,4 +90,9 @@ let store: SettingsStore | null = null;
 export function settings(): SettingsStore {
   if (!store) store = new SettingsStore();
   return store;
+}
+
+/** A store that uses `rules` instead of this process. Tests use it; the app uses `settings()`. */
+export function openSettings(rules: PathRuleName): SettingsStore {
+  return new SettingsStore(rules);
 }

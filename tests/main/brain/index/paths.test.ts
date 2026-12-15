@@ -195,6 +195,13 @@ describe('win32 path rules', () => {
     expect(inside('C:\\work\\example', 'c:/work/example', 'win32')).toBe(true);
     expect(inside('C:\\work\\example2', 'C:\\work\\example', 'win32')).toBe(false);
     expect(inside('C:\\Windows\\System', 'C:\\', 'win32')).toBe(true);
+    expect(
+      inside(
+        '\\\\?\\C:\\Users\\Dev\\OneDrive - Example Inc\\App\\src',
+        'C:/Users/dev/OneDrive - Example Inc/App',
+        'win32',
+      ),
+    ).toBe(true);
   });
 
   it('walks to the drive root and lower-cases the leaf', () => {
@@ -206,6 +213,8 @@ describe('win32 path rules', () => {
   it('hashes the lower-case comparable path, including the id Windows projects already have', () => {
     expect(idFor('C:\\Work\\Example', 'win32')).toBe(sha16('c:\\work\\example'));
     expect(idFor('C:\\Work\\Example\\', 'win32')).toBe(idFor('c:/work/example', 'win32'));
+    expect(idFor('E:\\work\\app', 'win32')).toBe(sha16('e:\\work\\app'));
+    expect(idFor('\\\\server\\share\\app', 'win32')).toBe(idFor('//server/share/app', 'win32'));
   });
 
   it('rewrites a path only when it is the same folder under another Windows profile', () => {
