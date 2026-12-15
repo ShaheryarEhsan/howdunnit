@@ -103,6 +103,7 @@ describe('chunkText', () => {
 
 type RuleName = 'win32' | 'posix';
 interface RuleSet {
+  readonly name: 'win32' | 'posix';
   key(p: string): string;
   isInside(p: string, root: string): boolean;
   selfAndAncestors(p: string): string[];
@@ -115,14 +116,18 @@ function ruleSet(name: RuleName): RuleSet | undefined {
   const api = pathApi as typeof pathApi & { rulesFor?: (platform: NodeJS.Platform) => RuleSet };
   return api.rulesFor?.(name === 'win32' ? 'win32' : 'linux');
 }
-function call<T>(fn: unknown, rules: RuleSet | undefined, ...args: unknown[]): T {
-  return (fn as (...a: unknown[]) => T)(...(rules ? [...args, rules] : args));
-}
-const keyFor = (p: string, name: RuleName): string => call(pathApi.pathKey, ruleSet(name), p);
-const inside = (p: string, root: string, name: RuleName): boolean => call(pathApi.isInside, ruleSet(name), p, root);
-const ancestors = (p: string, name: RuleName): string[] => call(pathApi.selfAndAncestors, ruleSet(name), p);
-const leaf = (p: string, name: RuleName): string => call(pathApi.leafName, ruleSet(name), p);
-const idFor = (dir: string, name: RuleName): string => call(pathApi.projectId, ruleSet(name), dir);
+// The exports follow process.platform and keep their one-path signatures (`map(pathKey)` passes an index).
+// The tables call the rule set itself, so win32 and posix both run on every OS.
+const keyFor = (p: string, name: RuleName): string => ruleSet(name)?.key(p) ?? pathApi.pathKey(p);
+const inside = (p: string, root: string, name: RuleName): boolean =>
+  ruleSet(name)?.isInside(p, root) ?? pathApi.isInside(p, root);
+const ancestors = (p: string, name: RuleName): string[] =>
+  ruleSet(name)?.selfAndAncestors(p) ?? pathApi.selfAndAncestors(p);
+const leaf = (p: string, name: RuleName): string => ruleSet(name)?.leafName(p) ?? pathApi.leafName(p);
+const idFor = (dir: string, name: RuleName): string => {
+  const rules = ruleSet(name);
+  return rules ? pathApi.projectId(dir, rules) : pathApi.projectId(dir);
+};
 function absolute(p: string, name: RuleName): boolean | typeof MISSING {
   const rules = ruleSet(name);
   return rules ? rules.isAbsoluteProjectPath(p) : MISSING;
@@ -130,7 +135,7 @@ function absolute(p: string, name: RuleName): boolean | typeof MISSING {
 function rebase(cwd: string, root: string, name: RuleName): string | undefined | typeof MISSING {
   const rules = ruleSet(name);
   if (!rules) return name === 'posix' ? MISSING : pathApi.rebaseProfile(cwd, root);
-  return call(pathApi.rebaseProfile, rules, cwd, root);
+  return rules.rebaseProfile(cwd, root);
 }
 const sha16 = (text: string): string => createHash('sha1').update(text).digest('hex').slice(0, 16);
 const NUL = String.fromCharCode(0);
