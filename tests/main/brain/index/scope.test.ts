@@ -300,4 +300,59 @@ describe('POSIX absolute paths', () => {
     const otherCase = async (dir: string): Promise<string[]> => (dir === '/a' ? ['Example_App'] : []);
     expect(await sharedNames(['/a/example_app'], otherCase)).toEqual([]);
   });
+
+  it('keeps the case of a POSIX encoded name', async () => {
+    const list = async (dir: string): Promise<string[]> => (dir === '/a' ? ['Example-App'] : []);
+    expect(await sharedNames(['/a/Example_App'], list)).toEqual([encodeProjectPath('/a/Example_App')]);
+  });
+
+  it('counts a nested twin only when that child folder exists', async () => {
+    const work = join(tempDir('twin-'), 'work');
+    mkdirSync(join(work, 'example_app', 'sub'), { recursive: true });
+    mkdirSync(join(work, 'example-app'));
+    const root = join(work, 'example_app', 'sub');
+    expect(await sharedNames([root])).toEqual([]);
+    mkdirSync(join(work, 'example-app', 'sub'));
+    expect(await sharedNames([root])).toEqual([encodeProjectPath(root)]);
+  });
+
+  it('keeps program folders under /usr/local and /opt/homebrew, and leaves their data folders outside', () => {
+    expect(outsidePath('/usr/local/bin/node', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
+    expect(outsidePath('/usr/local/src/other-project/x', POSIX_ROOT, [POSIX_ROOT])).toBe(true);
+    expect(outsidePath('/opt/homebrew/lib/node', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
+    expect(outsidePath('/opt/homebrew/var/x', POSIX_ROOT, [POSIX_ROOT])).toBe(true);
+  });
+
+  it('reports a two-character root path and not a one-letter switch', () => {
+    expect(commandPaths('cat /ab', POSIX_ROOT)).toEqual(['/ab']);
+    expect(commandPaths('cat /a', POSIX_ROOT)).toEqual([]);
+  });
+
+  it('resolves a variable that expands to a drive path with the Windows rules', () => {
+    const prev = process.env.DRIVE_ROOT;
+    process.env.DRIVE_ROOT = 'C:/other';
+    try {
+      expect(commandPaths('cat $DRIVE_ROOT/x.txt', POSIX_ROOT)).toEqual(['C:\\other\\x.txt']);
+      expect(outsidePath('$DRIVE_ROOT/x.txt', POSIX_ROOT, [POSIX_ROOT])).toBe(true);
+      process.env.DRIVE_ROOT = 'C:\\Program Files';
+      expect(outsidePath('$DRIVE_ROOT/Git/etc/gitconfig', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.DRIVE_ROOT;
+      else process.env.DRIVE_ROOT = prev;
+    }
+  });
+
+  it('uses POSIX rules for a slash root when the host is Windows', () => {
+    const previous = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(outsidePath('/a/app/src/x.ts', '/a/app', ['/a/app'])).toBe(false);
+      expect(outsidePath('/a/App/x', '/a/app', ['/a/app'])).toBe(true);
+      expect(commandPaths('cat /home/someone/other/x.txt', '/home/someone/project-A')).toEqual([
+        '/home/someone/other/x.txt',
+      ]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: previous });
+    }
+  });
 });
