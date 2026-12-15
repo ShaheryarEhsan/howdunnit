@@ -214,7 +214,6 @@ describe('project paths and stored project lists', () => {
       B + B + '?' + B + 'C:' + B + 'x',
       B + B + '.' + B + 'pipe' + B + 'x',
       'C:relative',
-      '/unix/abs',
       '',
     ];
     for (const p of bad) expect(kept(p), JSON.stringify(p)).toBeUndefined();
@@ -226,6 +225,38 @@ describe('project paths and stored project lists', () => {
       projects: [entry('rel', 'bad1'), good, entry('D:/dup', 'one'), entry('E:/b', 'two'), 42],
     });
     expect(out.projects).toEqual([good, entry('E:/b', 'two')]);
+  });
+
+  it('keeps a posix absolute path beside a drive path', () => {
+    const win = 'C:' + B + 'work' + B + 'example';
+    const posixPaths = ['/home/me/app', '/unix/abs', '/Users/someone/project-A', '/home/someone/my app', '/a/\u00e9'];
+    for (const p of posixPaths) expect(kept(p), p).toEqual([entry(p)]);
+    const fit = '/' + 'p'.repeat(1023);
+    const winFit = 'C:' + B + 'w'.repeat(1021);
+    expect(fit).toHaveLength(1024);
+    expect(winFit).toHaveLength(1024);
+    expect(kept(fit)).toEqual([entry(fit)]);
+    expect(kept(winFit)).toEqual([entry(winFit)]);
+    expect(sanitizeStoredSettings({ projects: [entry(win, 'one'), entry('/home/me/app', 'two')] }).projects).toEqual([
+      entry(win, 'one'),
+      entry('/home/me/app', 'two'),
+    ]);
+  });
+
+  it('drops a parent segment, a NUL and a path over 1024 characters on either shape', () => {
+    const nul = String.fromCharCode(0);
+    const bad = [
+      'C:' + B + 'work' + B + '..' + B + 'other',
+      '/home/me/../other',
+      'C:' + B + 'work' + nul + 'x',
+      '/home/me/' + nul + 'app',
+      'C:' + B + 'a'.repeat(1022),
+      '/' + 'p'.repeat(1024),
+    ];
+    for (const p of bad) {
+      expect(p.length > 1024 || p.includes(nul) || p.split(/[\\/]/).includes('..'), JSON.stringify(p)).toBe(true);
+      expect(kept(p), JSON.stringify(p)).toBeUndefined();
+    }
   });
 
   it('nulls an active project id that is not in the list', () => {
