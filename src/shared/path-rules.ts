@@ -6,6 +6,8 @@ const NUL = String.fromCharCode(0);
 // Drive-absolute or UNC. A device namespace (`\\?\`, `\\.`) and a rooted path with no drive are not.
 const WIN32_ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\[^\\?.])/;
 
+// A backslash is not a separator on POSIX. Splitting on it anyway is deliberate: `/a/b\..\c` is refused
+// rather than accepted. That fails safe.
 function hasParentSegment(path: string): boolean {
   return path.split(/[\\/]/).includes('..');
 }
@@ -21,7 +23,8 @@ export function isAbsoluteProjectPath(path: string, rules: PathRuleName): boolea
   if (path.length === 0 || path.length > MAX_PROJECT_PATH || path.includes(NUL)) return false;
   if (hasParentSegment(path)) return false;
   if (rules === 'win32') return WIN32_ABSOLUTE.test(path);
-  return path.startsWith('/');
+  // A leading "//" is left to the implementation on POSIX, and it is how a device path is written with slashes.
+  return path.startsWith('/') && !path.startsWith('//');
 }
 
 /**

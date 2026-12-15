@@ -5,7 +5,23 @@ import type { DeepPartial, Settings } from '../../../shared/types';
 import { DEFAULT_SETTINGS } from '../../../shared/constants';
 import { deepMerge } from '../../../shared/merge';
 import { storedModel } from '../../../shared/models';
+import { isAbsoluteProjectPath, type PathRuleName } from '../../../shared/path-rules';
 import { sanitizeStoredSettings } from '../../../shared/settings-schema';
+import { rulesFor } from '../../brain/index/path-rules';
+
+/**
+ * Drops project entries the given rules refuse. The shared schema accepts either absolute shape, so a file
+ * can hold a path from the other system; this is what removes it on load. An active id that was dropped becomes null.
+ */
+export function keepProjectsForPlatform(stored: DeepPartial<Settings>, rules: PathRuleName): DeepPartial<Settings> {
+  if (!stored.projects) return stored;
+  const projects = stored.projects.filter(
+    (p): p is NonNullable<typeof p> & { path: string } => p?.path !== undefined && isAbsoluteProjectPath(p.path, rules),
+  );
+  const active = stored.activeProjectId;
+  const activeProjectId = typeof active === 'string' && !projects.some((p) => p.id === active) ? null : active;
+  return { ...stored, projects, activeProjectId };
+}
 
 /** An empty model becomes the provider's default answer model when it has one; only a provider with none keeps it empty. */
 function withStoredModel(s: Settings): Settings {
@@ -22,7 +38,10 @@ class SettingsStore {
     let stored: DeepPartial<Settings> = {};
     try {
       if (existsSync(this.path)) {
-        stored = sanitizeStoredSettings(JSON.parse(readFileSync(this.path, 'utf8')));
+        stored = keepProjectsForPlatform(
+          sanitizeStoredSettings(JSON.parse(readFileSync(this.path, 'utf8'))),
+          rulesFor(process.platform).name,
+        );
       }
     } catch (err) {
       console.error('[settings] corrupt settings.json, using defaults:', err);

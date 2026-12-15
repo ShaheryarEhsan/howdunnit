@@ -107,9 +107,9 @@ export type BarSettingsPatch = z.infer<typeof barSettingsPatchSchema>;
 export const projectEntry = z.strictObject({
   id,
   name: z.string().min(1).max(200),
-  // Either a Windows drive or UNC path, or a POSIX absolute path. Device namespaces stay refused.
-  // addProject, in main, is what refuses a shape this operating system cannot open. This schema is also
-  // loaded where process.platform may not exist, so it does not choose one.
+  // A Windows drive or UNC path, or a POSIX absolute path that does not start with "//".
+  // Either shape can be stored. Main drops the shape this system cannot open when it loads the file.
+  // This schema is also loaded where process.platform may not exist, so it does not choose one.
   path: z.string().max(1024).refine(isStoredProjectPath, 'must be an absolute path'),
 });
 

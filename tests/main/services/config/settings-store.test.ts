@@ -199,14 +199,15 @@ describe('settings store', () => {
   });
 
   it('keeps the project list across a restart', async () => {
+    const path = process.platform === 'win32' ? 'C:\\work\\example' : '/work/app';
     const first = (await import('../../../../src/main/services/config/settings')).settings();
     first.set({
-      projects: [{ id: 'abc123', name: 'example', path: 'C:\\work\\example' }],
+      projects: [{ id: 'abc123', name: 'example', path }],
       activeProjectId: 'abc123',
     });
     vi.resetModules();
     const again = (await import('../../../../src/main/services/config/settings')).settings().get();
-    expect(again.projects).toEqual([{ id: 'abc123', name: 'example', path: 'C:\\work\\example' }]);
+    expect(again.projects).toEqual([{ id: 'abc123', name: 'example', path }]);
     expect(again.activeProjectId).toBe('abc123');
   });
 
