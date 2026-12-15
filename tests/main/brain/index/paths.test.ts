@@ -31,10 +31,13 @@ describe('projectId', () => {
   it('tells two folders apart', () => {
     expect(projectId('C:\\Work\\Example')).not.toBe(projectId('C:\\Work\\Example2'));
   });
-  it('a rooted path with no drive gets the current drive, as resolve gives it', () => {
-    expect(projectId('\\work\\app')).toBe(projectId(resolve('\\work\\app')));
-    expect(projectId('\\work\\app')).not.toBe(createHash('sha1').update('\\work\\app').digest('hex').slice(0, 16));
-  });
+  it.skipIf(process.platform !== 'win32')(
+    'a rooted path with no drive gets the current drive, as resolve gives it',
+    () => {
+      expect(projectId('\\work\\app')).toBe(projectId(resolve('\\work\\app')));
+      expect(projectId('\\work\\app')).not.toBe(createHash('sha1').update('\\work\\app').digest('hex').slice(0, 16));
+    },
+  );
   it.skipIf(process.platform !== 'win32')('a drive path and a UNC path are taken as typed', () => {
     expect(projectId('E:\\work\\app')).toBe(createHash('sha1').update('e:\\work\\app').digest('hex').slice(0, 16));
     expect(projectId('\\\\server\\share\\app')).toBe(projectId('//server/share/app'));

@@ -84,7 +84,9 @@ export function addProject(path: string): ProjectEntry {
   const id = projectId(full);
   const known = settings().get().projects;
   const existing = known.find((p) => p.id === id);
-  if (!existing && known.length >= MAX_PROJECTS) throw new UserFacingError('Too many projects.');
+  if (!existing && known.length + settings().foreignCount() >= MAX_PROJECTS) {
+    throw new UserFacingError('Too many projects.');
+  }
   const entry = existing ?? { id, name: (basename(full) || full).slice(0, 200), path: full };
   if (!projectEntry.safeParse(entry).success) throw new UserFacingError('That folder cannot be used.');
   settings().set({ projects: [...known.filter((p) => p.id !== id), entry], activeProjectId: id });

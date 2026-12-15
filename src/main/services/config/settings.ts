@@ -81,6 +81,11 @@ class SettingsStore {
     return this.cache;
   }
 
+  /** Stored projects this system does not show. They count toward the 50 the file can hold. */
+  foreignCount(): number {
+    return this.foreign.length;
+  }
+
   set(patch: DeepPartial<Settings>): Settings {
     const next = withStoredModel(deepMerge(this.cache, patch));
     const room = Math.max(0, MAX_STORED_PROJECTS - next.projects.length);
