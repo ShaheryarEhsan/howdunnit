@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveTarget } from '../../../src/main/brain/cli-target';
 import { defaultIndexPath, projectId } from '../../../src/main/brain/index/paths';
@@ -13,7 +13,7 @@ describe('the CLI target', () => {
   });
 
   it('a trailing separator does not make another project', () => {
-    expect(resolveTarget(`${resolve('.')}\\`).dbPath).toBe(resolveTarget('.').dbPath);
+    expect(resolveTarget(`${resolve('.')}${sep}`).dbPath).toBe(resolveTarget('.').dbPath);
   });
 
   it('--db wins over the default file', () => {

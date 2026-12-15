@@ -13,12 +13,15 @@ import {
 import { chunkText } from '../../../../src/main/brain/index/text';
 
 describe('projectId', () => {
-  it('keeps the ids of existing projects: the SHA-1 of the comparable absolute path, 16 hex characters', () => {
-    expect(projectId('C:\\Work\\Example')).toBe(
-      createHash('sha1').update('c:\\work\\example').digest('hex').slice(0, 16),
-    );
-  });
-  it('the CLI and the app agree on . and on a trailing slash', () => {
+  it.skipIf(process.platform !== 'win32')(
+    'keeps the ids of existing projects: the SHA-1 of the comparable absolute path, 16 hex characters',
+    () => {
+      expect(projectId('C:\\Work\\Example')).toBe(
+        createHash('sha1').update('c:\\work\\example').digest('hex').slice(0, 16),
+      );
+    },
+  );
+  it.skipIf(process.platform !== 'win32')('the CLI and the app agree on . and on a trailing slash', () => {
     expect(projectId('.')).toBe(projectId(resolve('.')));
     expect(projectId('C:\\Work\\Example\\')).toBe(projectId('c:/work/example'));
   });
@@ -32,18 +35,21 @@ describe('projectId', () => {
     expect(projectId('\\work\\app')).toBe(projectId(resolve('\\work\\app')));
     expect(projectId('\\work\\app')).not.toBe(createHash('sha1').update('\\work\\app').digest('hex').slice(0, 16));
   });
-  it('a drive path and a UNC path are taken as typed', () => {
+  it.skipIf(process.platform !== 'win32')('a drive path and a UNC path are taken as typed', () => {
     expect(projectId('E:\\work\\app')).toBe(createHash('sha1').update('e:\\work\\app').digest('hex').slice(0, 16));
     expect(projectId('\\\\server\\share\\app')).toBe(projectId('//server/share/app'));
   });
 });
 
 describe('pathKey / isInside (Windows rules)', () => {
-  it('treats casing, slash style and trailing separators as the same folder', () => {
-    expect(pathKey('C:/Users/Dev/Example App/')).toBe(pathKey('c:\\users\\dev\\example app'));
-  });
+  it.skipIf(process.platform !== 'win32')(
+    'treats casing, slash style and trailing separators as the same folder',
+    () => {
+      expect(pathKey('C:/Users/Dev/Example App/')).toBe(pathKey('c:\\users\\dev\\example app'));
+    },
+  );
 
-  it('accepts the folder itself and anything below it', () => {
+  it.skipIf(process.platform !== 'win32')('accepts the folder itself and anything below it', () => {
     expect(isInside('c:\\Work\\EXAMPLE', 'C:\\work\\example')).toBe(true);
     expect(isInside('C:\\work\\example\\scripts\\research\\.cache', 'C:\\work\\example')).toBe(true);
   });
@@ -55,7 +61,7 @@ describe('pathKey / isInside (Windows rules)', () => {
     expect(isInside('D:\\work\\example', 'C:\\work\\example')).toBe(false);
   });
 
-  it('handles spaces, mixed separators and the long-path prefix', () => {
+  it.skipIf(process.platform !== 'win32')('handles spaces, mixed separators and the long-path prefix', () => {
     expect(
       isInside('\\\\?\\C:\\Users\\Dev\\OneDrive - Example Inc\\App\\src', 'C:/Users/dev/OneDrive - Example Inc/App'),
     ).toBe(true);
@@ -71,8 +77,43 @@ describe('encodeProjectPath', () => {
 });
 
 describe('selfAndAncestors', () => {
-  it('walks up to the drive root', () => {
+  it.skipIf(process.platform !== 'win32')('walks up to the drive root', () => {
     expect(selfAndAncestors('C:\\a\\b\\')).toEqual(['C:\\a\\b', 'C:\\a', 'C:\\']);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('posix defaults on this system', () => {
+  it('keeps the case of a project id', () => {
+    const id = createHash('sha1').update('/home/someone/project-A').digest('hex').slice(0, 16);
+    expect(projectId('/home/someone/project-A')).toBe(id);
+    expect(projectId('/home/someone/project-A')).not.toBe(projectId('/home/someone/project-a'));
+  });
+  it('agrees on . and on a trailing slash', () => {
+    expect(projectId('.')).toBe(projectId(resolve('.')));
+    expect(projectId('/home/someone/project-A/')).toBe(projectId('/home/someone/project-A'));
+  });
+  it('takes a slash path as typed', () => {
+    expect(projectId('/home/someone/project-A')).toBe(
+      createHash('sha1').update('/home/someone/project-A').digest('hex').slice(0, 16),
+    );
+    expect(projectId('E:\\work\\app')).not.toBe(projectId('/home/someone/project-A'));
+  });
+  it('does not fold case or treat a backslash as a separator', () => {
+    expect(pathKey('/Home/someone/Project-A/')).toBe('/Home/someone/Project-A');
+    expect(pathKey('/Home/someone/Project-A/')).not.toBe(pathKey('/home/someone/project-a'));
+  });
+  it('accepts the folder itself and anything below it', () => {
+    expect(isInside('/home/someone/project-A/src', '/home/someone/project-A')).toBe(true);
+    expect(isInside('/home/someone/project-A', '/home/someone/project-A')).toBe(true);
+    expect(isInside('/home/someone/project-A2', '/home/someone/project-A')).toBe(false);
+  });
+  it('handles a space and a long path', () => {
+    expect(isInside('/home/someone/my app/src', '/home/someone/my app')).toBe(true);
+    const long = '/home/someone/' + 'n'.repeat(200);
+    expect(isInside(`${long}/src`, long)).toBe(true);
+  });
+  it('walks up to the filesystem root', () => {
+    expect(selfAndAncestors('/a/b/')).toEqual(['/a/b', '/a', '/']);
   });
 });
 
