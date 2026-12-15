@@ -1,26 +1,35 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
-import { rulesFor, type PathRules } from './path-rules';
+import { isWin32Shaped, rulesFor, type PathRules, posixRules, win32Rules } from './path-rules';
 
-export { posixRules, rulesFor, win32Rules } from './path-rules';
+export { isWin32Shaped, posixRules, rulesFor, win32Rules } from './path-rules';
 export type { PathRules } from './path-rules';
 
 // Compared with the rules for this process. Win32 stays case-insensitive, so existing Windows project ids do not
-// change. POSIX keeps case and uses `/`. Tests call a rule set directly, and pass one into projectId, so both run on every OS.
+// change. POSIX keeps case and uses `/`. A Windows-shaped string keeps the win32 rules on every host: the tests run
+// those strings on Linux, and a session recorded on Windows is not read there. Tests call a rule set directly, and
+// pass one into projectId, so both run on every OS.
 
 function active(): PathRules {
   return rulesFor(process.platform);
 }
 
-/** Comparable key for a path under this process's rules. */
+/** Win32 on Windows, and for a drive or UNC string on any host. Every other string uses the host's rules. */
+function rulesForString(p: string): PathRules {
+  if (process.platform === 'win32' || isWin32Shaped(p)) return win32Rules;
+  return posixRules;
+}
+
+/** Comparable key for a path under this process's rules, or win32 rules when the string is a drive or UNC path. */
 export function pathKey(p: string): string {
-  return active().key(p);
+  return rulesForString(p).key(p);
 }
 
 /** True when `p` is `root` or inside it. A sibling that only shares a prefix is not inside. */
 export function isInside(p: string, root: string): boolean {
-  return active().isInside(p, root);
+  if (process.platform !== 'win32' && isWin32Shaped(p) !== isWin32Shaped(root)) return false;
+  return rulesForString(root).isInside(p, root);
 }
 
 /** Claude Code's history-folder name for a path: every non-alphanumeric character becomes '-'. */
@@ -35,17 +44,19 @@ export function encodeProjectPath(p: string): string {
  * POSIX has no profile folder to rewrite, so it returns undefined.
  */
 export function rebaseProfile(cwd: string, root: string): string | undefined {
-  return active().rebaseProfile(cwd, root);
+  if (process.platform === 'win32' || (isWin32Shaped(cwd) && isWin32Shaped(root)))
+    return win32Rules.rebaseProfile(cwd, root);
+  return posixRules.rebaseProfile(cwd, root);
 }
 
 /** `p` and its ancestors, closest first, up to the drive root or the filesystem root. */
 export function selfAndAncestors(p: string): string[] {
-  return active().selfAndAncestors(p);
+  return rulesForString(p).selfAndAncestors(p);
 }
 
 /** Last path segment. Win32 folds case. POSIX keeps it. */
 export function leafName(p: string): string {
-  return active().leafName(p);
+  return rulesForString(p).leafName(p);
 }
 
 /**

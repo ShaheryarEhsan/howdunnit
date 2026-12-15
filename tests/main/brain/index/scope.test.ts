@@ -1,7 +1,7 @@
 import { tempDir } from '../../../helpers/temp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeProjectPath } from '../../../../src/main/brain/index/paths';
 import { commandPaths, outsidePath, sharedNames } from '../../../../src/main/brain/index/scope';
@@ -16,6 +16,11 @@ const winShell: Record<string, string> = {
 };
 const addedWinShell: string[] = [];
 beforeAll(() => {
+  // os.tmpdir() reads TEMP when TMPDIR is unset. Keep the host temp folder, then supply the Windows variables.
+  if (process.env.TMPDIR === undefined) {
+    process.env.TMPDIR = tmpdir();
+    addedWinShell.push('TMPDIR');
+  }
   for (const [name, value] of Object.entries(winShell)) {
     if (process.env[name] === undefined) {
       process.env[name] = value;
