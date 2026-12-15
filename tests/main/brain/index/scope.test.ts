@@ -1,5 +1,5 @@
 import { tempDir } from '../../../helpers/temp';
-import { describe, it, expect } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,24 @@ import { commandPaths, outsidePath, sharedNames } from '../../../../src/main/bra
 
 const ROOT = 'D:\\proj';
 const touchesOutside = (cmd: string) => commandPaths(cmd, ROOT).some((p) => outsidePath(p, ROOT, [ROOT]));
+
+// Windows shell variables, supplied here when the host has none. The cases below judge those paths; they do not read the host's profile.
+const winShell: Record<string, string> = {
+  LOCALAPPDATA: 'C:\\Users\\someone\\AppData\\Local',
+  TEMP: 'C:\\Users\\someone\\AppData\\Local\\Temp',
+};
+const addedWinShell: string[] = [];
+beforeAll(() => {
+  for (const [name, value] of Object.entries(winShell)) {
+    if (process.env[name] === undefined) {
+      process.env[name] = value;
+      addedWinShell.push(name);
+    }
+  }
+});
+afterAll(() => {
+  for (const name of addedWinShell) delete process.env[name];
+});
 
 describe('commandPaths', () => {
   it('keeps a quoted path with spaces whole and resolves it', () => {
@@ -194,5 +212,87 @@ describe('variables in commands', () => {
     expect(touchesOutside('for f in src/*.ts; do cat $f/x; done')).toBe(false);
     expect(touchesOutside('foreach ($f in Get-ChildItem src) { Get-Content $f/x }')).toBe(false);
     expect(touchesOutside('Get-ChildItem *.json | ForEach-Object { Get-Content $_\\x }')).toBe(false);
+  });
+});
+
+const POSIX_ROOT = '/home/me/app';
+
+describe('POSIX absolute paths', () => {
+  it('reports another folder and not a relative path inside the project', () => {
+    expect(outsidePath('/home/me/other/x.txt', POSIX_ROOT, [POSIX_ROOT])).toBe(true);
+    expect(outsidePath('/home/me/app/src/x.ts', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
+    expect(commandPaths('cat /home/me/other/x.txt', POSIX_ROOT)).toEqual(['/home/me/other/x.txt']);
+    expect(commandPaths('cat src/x.ts', POSIX_ROOT)).toEqual([]);
+  });
+
+  it('keeps a prefix sibling and a different case outside', () => {
+    expect(outsidePath('/a/app2/x', '/a/app', ['/a/app'])).toBe(true);
+    expect(outsidePath('/a/App/x', '/a/app', ['/a/app'])).toBe(true);
+    expect(outsidePath('/a/app/src/x.ts', '/a/app', ['/a/app'])).toBe(false);
+  });
+
+  it('follows cd into another folder, and a climb to the parent', () => {
+    expect(commandPaths('cd /home/me/other && cat x.txt', POSIX_ROOT)).toEqual(['/home/me/other']);
+    expect(commandPaths('cd ..', POSIX_ROOT)).toEqual(['/home/me']);
+    expect(outsidePath('/home/me', POSIX_ROOT, [POSIX_ROOT])).toBe(true);
+  });
+
+  it('resolves HOME, a tilde and ${HOME}, and keeps an unset HOME as written', () => {
+    const prev = process.env.HOME;
+    try {
+      process.env.HOME = '/home/me';
+      expect(commandPaths('cat $HOME/other/x', POSIX_ROOT)).toEqual(['/home/me/other/x']);
+      expect(commandPaths('cat ~/other/x', POSIX_ROOT)).toEqual(['/home/me/other/x']);
+      expect(commandPaths('cat ${HOME}/other/x', POSIX_ROOT)).toEqual(['/home/me/other/x']);
+      delete process.env.HOME;
+      for (const cmd of ['cat $HOME/other/x', 'cat ${HOME}/other/x', 'cat ~/other/x']) {
+        const [path] = commandPaths(cmd, POSIX_ROOT);
+        expect(path, cmd).toBe(cmd.slice(4));
+        expect(outsidePath(path, POSIX_ROOT, [POSIX_ROOT]), cmd).toBe(true);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.HOME;
+      else process.env.HOME = prev;
+    }
+  });
+
+  it('does not report the program it runs, and mirrors install folders', () => {
+    expect(commandPaths('/usr/bin/git status', POSIX_ROOT)).toEqual([]);
+    expect(commandPaths('/opt/homebrew/bin/node app.js', POSIX_ROOT)).toEqual([]);
+    expect(commandPaths('cat /usr/lib/libz.so', POSIX_ROOT)).toEqual(['/usr/lib/libz.so']);
+    expect(outsidePath('/usr/bin/git', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
+    expect(outsidePath('/opt/homebrew/bin/node', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
+    expect(outsidePath('/usr/lib/libz.so', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
+    expect(outsidePath('/Applications/App.app/Contents/MacOS/App', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
+    expect(outsidePath('/opt/other/x', POSIX_ROOT, [POSIX_ROOT])).toBe(true);
+  });
+
+  it('counts /etc/passwd and a sibling project as outside /work/example', () => {
+    const root = '/work/example';
+    expect(commandPaths('cat /etc/passwd', root)).toEqual(['/etc/passwd']);
+    expect(outsidePath('/etc/passwd', root, [root])).toBe(true);
+    expect(commandPaths('cat /work/other/x', root)).toEqual(['/work/other/x']);
+    expect(outsidePath('/work/other/x', root, [root])).toBe(true);
+    expect(outsidePath('/work/example/src/a.ts', root, [root])).toBe(false);
+  });
+
+  it.each([
+    ['cat "/home/me/other/my notes.txt"', ['/home/me/other/my notes.txt']],
+    ['cat /home/me/other/x.txt,', ['/home/me/other/x.txt']],
+    ["python - <<'EOF'\nprint(open('/home/me/other/x.txt').read())\nEOF", ['/home/me/other/x.txt']],
+    ['cat src/x.ts', []],
+    ['cat $UNSET_SCOPE_VAR/notes.md', ['$UNSET_SCOPE_VAR/notes.md']],
+    ['cat /home/me/app/src/../../other/x.txt', ['/home/me/other/x.txt']],
+    ['', []],
+  ])('reads %s', (cmd, paths) => {
+    expect(commandPaths(cmd, POSIX_ROOT)).toEqual(paths);
+    for (const path of paths) expect(outsidePath(path, POSIX_ROOT, [POSIX_ROOT])).toBe(true);
+  });
+
+  it('returns the encoded name when a sibling encodes the same, and not for a different case', async () => {
+    const same = async (dir: string): Promise<string[]> => (dir === '/a' ? ['example-app'] : []);
+    expect(await sharedNames(['/a/example_app'], same)).toEqual([encodeProjectPath('/a/example_app')]);
+    const otherCase = async (dir: string): Promise<string[]> => (dir === '/a' ? ['Example_App'] : []);
+    expect(await sharedNames(['/a/example_app'], otherCase)).toEqual([]);
   });
 });

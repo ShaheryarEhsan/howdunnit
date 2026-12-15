@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { classifySession, previousLocationCandidates } from '../../../../src/main/brain/index/classify';
 import { encodeProjectPath } from '../../../../src/main/brain/index/paths';
 import { ClaudeCodeSource } from '../../../../src/main/brain/index/sources/claude-code';
+import { OUTSIDE_MARK } from '../../../../src/main/brain/index/sources/exchanges';
 
 const P = 'C:\\work\\example';
 
@@ -104,5 +105,46 @@ describe('ClaudeCodeSource.discover / memoryDirs', () => {
 
   it('takes memory only from the folder named exactly after the project', async () => {
     expect(await new ClaudeCodeSource(claude).memoryDirs([P])).toEqual([join(own, 'memory')]);
+  });
+});
+
+describe('a POSIX session that reads a sibling project', () => {
+  it('keeps only the tool name and description', async () => {
+    const root = '/work/example';
+    const dir = tempDir('iso-posix-');
+    const path = join(dir, 's1.jsonl');
+    const rec = (uuid: string, body: Record<string, unknown>): string =>
+      JSON.stringify({ cwd: root, timestamp: '2026-10-01T10:00:00Z', uuid, ...body });
+    writeFileSync(
+      path,
+      [
+        rec('a1', {
+          type: 'assistant',
+          message: {
+            content: [
+              {
+                type: 'tool_use',
+                id: 't1',
+                name: 'Bash',
+                input: { command: 'cat /work/other/notes.txt', description: 'Read the other notes' },
+              },
+            ],
+          },
+        }),
+        rec('u1', {
+          type: 'user',
+          message: {
+            content: [{ type: 'tool_result', tool_use_id: 't1', content: 'SIBLING-WORD from project-B' }],
+          },
+        }),
+      ].join('\n'),
+    );
+    const { docs } = await new ClaudeCodeSource(dir).parse(
+      { path, sessionId: 's1', size: 0, mtimeMs: 0, inProjectDir: true },
+      [root],
+    );
+    const actions = docs.filter((d) => d.kind === 'action').map((d) => d.text);
+    expect(actions).toEqual([`Bash: Read the other notes\n${OUTSIDE_MARK}`]);
+    expect(actions.join('\n')).not.toContain('SIBLING-WORD');
   });
 });
