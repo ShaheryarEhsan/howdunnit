@@ -57,10 +57,10 @@ describe('settings store', () => {
       activeProjectId: 'posix1',
     };
     const win = keepProjectsForPlatform(stored, 'win32');
-    expect(win.projects?.map((p) => p.path)).toEqual(['C:\\work\\example']);
+    expect(win.projects?.map((p) => p?.path)).toEqual(['C:\\work\\example']);
     expect(win.activeProjectId).toBeNull();
     const posix = keepProjectsForPlatform(stored, 'posix');
-    expect(posix.projects?.map((p) => p.path)).toEqual(['/work/app']);
+    expect(posix.projects?.map((p) => p?.path)).toEqual(['/work/app']);
     expect(posix.activeProjectId).toBe('posix1');
   });
 
@@ -76,7 +76,7 @@ describe('settings store', () => {
       activeProjectId: 'unc1',
     };
     const win = keepProjectsForPlatform(stored, 'win32');
-    expect(win.projects?.map((p) => p.id)).toEqual(['unc1', 'upper1', 'lower1', 'slash1']);
+    expect(win.projects?.map((p) => p?.id)).toEqual(['unc1', 'upper1', 'lower1', 'slash1']);
     expect(win.activeProjectId).toBe('unc1');
   });
 
@@ -112,19 +112,21 @@ describe('settings store', () => {
   });
 
   it('caps the file at 50 projects, keeping the ones this system can open first', () => {
-    const drive = Array.from({ length: 48 }, (_, i) => ({ id: `u${i}`, name: 'U', path: `C:\\work\\u${i}` }));
-    const posix = Array.from({ length: 4 }, (_, i) => ({
+    const drive = Array.from({ length: 40 }, (_, i) => ({ id: `u${i}`, name: 'U', path: `C:\\work\\u${i}` }));
+    const posix = Array.from({ length: 10 }, (_, i) => ({
       id: `f${i}`,
       name: 'F',
       path: `/home/someone/extra-${i}`,
     }));
+    const more = Array.from({ length: 45 }, (_, i) => ({ id: `n${i}`, name: 'N', path: `C:\\work\\n${i}` }));
     writeFileSync(join(h.dir, 'settings.json'), JSON.stringify({ projects: [...drive, ...posix] }));
     const store = openSettings('win32');
-    expect(store.get().projects).toHaveLength(48);
-    store.set({ setupDone: true });
+    expect(store.get().projects).toHaveLength(40);
+    store.set({ projects: more });
     const onDisk = JSON.parse(readFileSync(join(h.dir, 'settings.json'), 'utf8')) as { projects: { id: string }[] };
     expect(onDisk.projects).toHaveLength(50);
-    expect(onDisk.projects.map((p) => p.id)).toEqual([...drive.map((p) => p.id), 'f0', 'f1']);
+    expect(onDisk.projects.map((p) => p.id)).toEqual([...more.map((p) => p.id), 'f0', 'f1', 'f2', 'f3', 'f4']);
+    expect(store.get().projects).toHaveLength(45);
   });
 
   it('keeps a model id its provider has since shut down, and loads without error', async () => {

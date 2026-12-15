@@ -1,7 +1,7 @@
 import { app } from 'electron';
 import { join, dirname } from 'path';
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, rmSync } from 'fs';
-import type { DeepPartial, Settings } from '../../../shared/types';
+import type { DeepPartial, ProjectEntry, Settings } from '../../../shared/types';
 import { DEFAULT_SETTINGS } from '../../../shared/constants';
 import { deepMerge } from '../../../shared/merge';
 import { storedModel } from '../../../shared/models';
@@ -9,9 +9,25 @@ import { isAbsoluteProjectPath, type PathRuleName } from '../../../shared/path-r
 import { sanitizeStoredSettings } from '../../../shared/settings-schema';
 import { rulesFor } from '../../brain/index/path-rules';
 
+/** The schema allows at most this many stored projects. Usable entries are kept ahead of the other system's. */
+const MAX_STORED_PROJECTS = 50;
+
+/** Entries the given rules refuse. They stay in the file and out of the list this system shows. */
+function projectsFromAnotherSystem(projects: DeepPartial<Settings>['projects'], rules: PathRuleName): ProjectEntry[] {
+  if (!projects) return [];
+  const foreign: ProjectEntry[] = [];
+  for (const project of projects) {
+    if (!project?.id || !project.name || !project.path) continue;
+    if (!isAbsoluteProjectPath(project.path, rules)) {
+      foreign.push({ id: project.id, name: project.name, path: project.path });
+    }
+  }
+  return foreign;
+}
+
 /**
- * Drops project entries the given rules refuse. The shared schema accepts either absolute shape, so a file
- * can hold a path from the other system; this is what removes it on load. An active id that was dropped becomes null.
+ * The projects this system shows. The shared schema accepts either absolute shape, so a file can also hold
+ * the other system's paths. Those stay out of this result. An active id that pointed at one of them becomes null.
  */
 export function keepProjectsForPlatform(stored: DeepPartial<Settings>, rules: PathRuleName): DeepPartial<Settings> {
   if (!stored.projects) return stored;
@@ -33,12 +49,21 @@ class SettingsStore {
   private path = join(app.getPath('userData'), 'settings.json');
   private cache: Settings;
   private listeners: ((s: Settings) => void)[] = [];
+  /** Project entries this system does not show. They are written back so a save does not delete them. */
+  private foreign: ProjectEntry[] = [];
 
   constructor(rules: PathRuleName = rulesFor(process.platform).name) {
     let stored: DeepPartial<Settings> = {};
     try {
       if (existsSync(this.path)) {
-        stored = keepProjectsForPlatform(sanitizeStoredSettings(JSON.parse(readFileSync(this.path, 'utf8'))), rules);
+        const sanitized = sanitizeStoredSettings(JSON.parse(readFileSync(this.path, 'utf8')));
+        this.foreign = projectsFromAnotherSystem(sanitized.projects, rules);
+        stored = keepProjectsForPlatform(sanitized, rules);
+        if (this.foreign.length > 0) {
+          console.warn(
+            `[settings] kept ${this.foreign.length} projects from another system in settings.json, not shown here`,
+          );
+        }
       }
     } catch (err) {
       console.error('[settings] corrupt settings.json, using defaults:', err);
@@ -58,10 +83,12 @@ class SettingsStore {
 
   set(patch: DeepPartial<Settings>): Settings {
     const next = withStoredModel(deepMerge(this.cache, patch));
+    const room = Math.max(0, MAX_STORED_PROJECTS - next.projects.length);
+    const saved = { ...next, projects: [...next.projects, ...this.foreign.slice(0, room)] };
     mkdirSync(dirname(this.path), { recursive: true });
     const tmp = this.path + '.tmp';
     try {
-      writeFileSync(tmp, JSON.stringify(next, null, 2));
+      writeFileSync(tmp, JSON.stringify(saved, null, 2));
       renameSync(tmp, this.path);
     } catch (err) {
       // Nothing changes when the file is not saved: the running app, the listeners and the next save all keep the last saved settings.
