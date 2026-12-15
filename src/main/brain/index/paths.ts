@@ -1,25 +1,26 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join, resolve, win32 } from 'node:path';
+import { posix, win32 } from 'node:path';
+import { rulesFor, type PathRules } from './path-rules';
 
-// v0.1 is Windows-only, so paths are compared with Windows rules on every OS
-// (tests included): case-insensitive, either slash, no trailing separator.
+export { posixRules, rulesFor, win32Rules } from './path-rules';
+export type { PathRules } from './path-rules';
 
-function clean(p: string): string {
-  const s = win32.normalize(p.replace(/^\\\\\?\\/, ''));
-  return s.length > 3 ? s.replace(/\\+$/, '') : s;
+// Compared with the rules for this process. Win32 stays case-insensitive, so existing Windows project ids do not
+// change. POSIX keeps case and uses `/`. Tests call a rule set directly, and pass one into projectId, so both run on every OS.
+
+function active(): PathRules {
+  return rulesFor(process.platform);
 }
 
-/** Comparable key for a Windows path. */
+/** Comparable key for a path under this process's rules. */
 export function pathKey(p: string): string {
-  return clean(p).toLowerCase();
+  return active().key(p);
 }
 
-/** True when `p` is `root` or inside it. "C:\\app2" is not inside "C:\\app". */
+/** True when `p` is `root` or inside it. A sibling that only shares a prefix is not inside. */
 export function isInside(p: string, root: string): boolean {
-  const a = pathKey(p);
-  const r = pathKey(root);
-  return a === r || a.startsWith(r.endsWith('\\') ? r : `${r}\\`);
+  return active().isInside(p, root);
 }
 
 /** Claude Code's history-folder name for a path: every non-alphanumeric character becomes '-'. */
@@ -31,47 +32,77 @@ export function encodeProjectPath(p: string): string {
  * `cwd` as it would be under `root`'s Windows profile, when the two are the same path but for the profile name right
  * after the Users folder (`C:\Users\<name>\...`): `cwd` is `root` or a subfolder of it, with the identical remainder.
  * Undefined for anything else, including a root that is not below a profile folder or is a profile folder itself.
+ * POSIX has no profile folder to rewrite, so it returns undefined.
  */
 export function rebaseProfile(cwd: string, root: string): string | undefined {
-  const c = clean(cwd).split('\\');
-  const r = clean(root).split('\\');
-  const profile = (segs: string[]): boolean =>
-    segs.length > 3 && /^[a-z]:$/i.test(segs[0]) && segs[1].toLowerCase() === 'users';
-  if (!profile(c) || !profile(r)) return undefined;
-  if (c[0].toLowerCase() !== r[0].toLowerCase() || c.length < r.length) return undefined;
-  for (let i = 3; i < r.length; i++) if (c[i].toLowerCase() !== r[i].toLowerCase()) return undefined;
-  return [clean(root), ...c.slice(r.length)].join('\\');
+  return active().rebaseProfile(cwd, root);
 }
 
-/** `p` and its ancestors, closest first, up to the drive root. */
+/** `p` and its ancestors, closest first, up to the drive root or the filesystem root. */
 export function selfAndAncestors(p: string): string[] {
-  const out: string[] = [];
-  let cur = clean(p);
-  for (;;) {
-    out.push(cur);
-    const parent = win32.dirname(cur);
-    if (parent === cur) return out;
-    cur = parent;
-  }
+  return active().selfAndAncestors(p);
 }
 
-/** Last path segment, lower case. */
+/** Last path segment. Win32 folds case. POSIX keeps it. */
 export function leafName(p: string): string {
-  return win32.basename(clean(p)).toLowerCase();
+  return active().leafName(p);
 }
 
 /**
  * A project's identity: 16 hex characters of the SHA-1 of its absolute, comparable path. The app and `npm run brain` both name a
  * project's index file with it, so a folder given as "." or with a trailing slash is the same project as its full path.
+ * Win32 hashes the lower-case path, which is what existing Windows projects were named with. POSIX hashes the path with its case kept.
  */
-export function projectId(dir: string): string {
-  // win32.isAbsolute also accepts a rooted path with no drive (`\work\app`), which would hash alike on every drive; only a drive path or a UNC path is complete as typed.
-  const full = /^[A-Za-z]:[\\/]|^[\\/]{2}/.test(dir) ? dir : resolve(dir);
-  return createHash('sha1').update(pathKey(full)).digest('hex').slice(0, 16);
+export function projectId(dir: string, rules: PathRules = active()): string {
+  // A rooted Windows path with no drive (`\work\app`) would hash alike on every drive; only a drive path or a UNC path is complete as typed.
+  const full =
+    rules.name === 'win32'
+      ? /^[A-Za-z]:[\\/]|^[\\/]{2}/.test(dir)
+        ? dir
+        : win32.resolve(dir)
+      : posix.isAbsolute(dir)
+        ? dir
+        : posix.resolve(dir);
+  return createHash('sha1').update(rules.key(full)).digest('hex').slice(0, 16);
 }
 
-/** Default index file: one per project under %APPDATA%\howdunnit\projects (the app's userData folder). */
-export function defaultIndexPath(projectDir: string): string {
-  const base = process.env.APPDATA ?? join(homedir(), '.config');
-  return join(base, 'howdunnit', 'projects', `${projectId(projectDir)}.db`);
+/**
+ * Where Electron keeps this app's userData. The folder is the app name under appData:
+ * `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, `$XDG_CONFIG_HOME` or `~/.config` on Linux.
+ * The name is the one in package.json. `productName` is the same word, and Electron prefers that when it differs.
+ */
+export interface IndexLocation {
+  platform: NodeJS.Platform;
+  home: string;
+  env: { APPDATA?: string; XDG_CONFIG_HOME?: string };
+}
+
+const APP_DIRECTORY = 'howdunnit';
+
+export function userDataDir(location: IndexLocation): string {
+  if (location.platform === 'win32') {
+    const base = location.env.APPDATA || win32.join(location.home, 'AppData', 'Roaming');
+    return win32.join(base, APP_DIRECTORY);
+  }
+  if (location.platform === 'darwin') {
+    return posix.join(location.home, 'Library', 'Application Support', APP_DIRECTORY);
+  }
+  const base = location.env.XDG_CONFIG_HOME || posix.join(location.home, '.config');
+  return posix.join(base, APP_DIRECTORY);
+}
+
+function currentLocation(): IndexLocation {
+  return {
+    platform: process.platform,
+    home: homedir(),
+    env: { APPDATA: process.env.APPDATA, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME },
+  };
+}
+
+/** Default index file: `<userData>/projects/<id>.db`, the same folder the app uses for an index. */
+export function defaultIndexPath(projectDir: string, location: IndexLocation = currentLocation()): string {
+  const rules = rulesFor(location.platform);
+  const id = projectId(projectDir, rules);
+  const path = location.platform === 'win32' ? win32 : posix;
+  return path.join(userDataDir(location), 'projects', `${id}.db`);
 }

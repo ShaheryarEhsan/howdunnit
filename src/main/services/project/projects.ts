@@ -4,7 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import type { ProjectEntry, ProjectInfo } from '../../../shared/types';
 import { storedCoverageSummary } from '../../brain/index/coverage';
 import { Store } from '../../brain/index/store';
-import { projectId } from '../../brain/index/paths';
+import { projectId, rulesFor } from '../../brain/index/paths';
 import { projectEntry } from '../../../shared/settings-schema';
 import { isIndexing } from './indexer';
 import { stopSemanticSync } from '../notes/semantic-sync';
@@ -77,12 +77,16 @@ export function listProjects(): ProjectInfo[] {
 }
 
 export function addProject(path: string): ProjectEntry {
+  // The raw string, before resolve turns a relative path or a `..` segment into some other folder.
+  if (!rulesFor(process.platform).isAbsoluteProjectPath(path)) throw new UserFacingError('That folder cannot be used.');
   const full = resolve(path);
   if (!isFolder(full)) throw new UserFacingError(MSG_FOLDER_UNREADABLE);
   const id = projectId(full);
   const known = settings().get().projects;
   const existing = known.find((p) => p.id === id);
-  if (!existing && known.length >= MAX_PROJECTS) throw new UserFacingError('Too many projects.');
+  if (!existing && known.length + settings().foreignCount() >= MAX_PROJECTS) {
+    throw new UserFacingError('Too many projects.');
+  }
   const entry = existing ?? { id, name: (basename(full) || full).slice(0, 200), path: full };
   if (!projectEntry.safeParse(entry).success) throw new UserFacingError('That folder cannot be used.');
   settings().set({ projects: [...known.filter((p) => p.id !== id), entry], activeProjectId: id });

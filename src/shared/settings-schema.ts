@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isStoredProjectPath } from './path-rules';
 import { addressSpecs } from './provider-endpoints';
 import type { DeepPartial, ProjectEntry, Settings } from './types';
 
@@ -106,11 +107,10 @@ export type BarSettingsPatch = z.infer<typeof barSettingsPatchSchema>;
 export const projectEntry = z.strictObject({
   id,
   name: z.string().min(1).max(200),
-  // Drive-absolute or UNC; rejects relative paths and device namespaces (UNC question-mark and dot prefixes).
-  path: z
-    .string()
-    .max(1024)
-    .regex(/^(?:[A-Za-z]:[\\/]|\\\\[^\\?.])/, 'must be an absolute path'),
+  // A Windows drive or UNC path, or a POSIX absolute path that does not start with "//".
+  // Either shape can be stored. Main drops the shape this system cannot open when it loads the file.
+  // This schema is also loaded where process.platform may not exist, so it does not choose one.
+  path: z.string().max(1024).refine(isStoredProjectPath, 'must be an absolute path'),
 });
 
 /** What settings.json may hold: everything a renderer can patch, plus the project list that only main writes. */
