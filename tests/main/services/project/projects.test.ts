@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { tempDir } from '../../../helpers/temp';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { PathLike, Stats, StatSyncOptions } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -160,6 +160,32 @@ describe('adding projects', () => {
       }
       expect(message, JSON.stringify(bad)).toBe('That folder cannot be used.');
     }
+  });
+
+  it('refuses one more project when the other system already fills the cap, and the file keeps both of those entries', async () => {
+    const native = Array.from({ length: 48 }, (_, i) => ({
+      id: `n${i}`,
+      name: 'N',
+      path: process.platform === 'win32' ? `C:\\work\\n${i}` : `/work/n${i}`,
+    }));
+    const foreign = [0, 1].map((i) => ({
+      id: `f${i}`,
+      name: 'F',
+      path: process.platform === 'win32' ? `/home/someone/extra-${i}` : `C:\\work\\f${i}`,
+    }));
+    writeFileSync(join(h.dir, 'settings.json'), JSON.stringify({ projects: [...native, ...foreign] }));
+    const { addProject } = await load();
+    const folder = join(base, 'one-more');
+    mkdirSync(folder);
+    let message = '';
+    try {
+      addProject(folder);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toBe('Too many projects.');
+    const onDisk = JSON.parse(readFileSync(join(h.dir, 'settings.json'), 'utf8')) as { projects: { id: string }[] };
+    expect(onDisk.projects.map((p) => p.id)).toEqual([...native.map((p) => p.id), 'f0', 'f1']);
   });
 });
 
