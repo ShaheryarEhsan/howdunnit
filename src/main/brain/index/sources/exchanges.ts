@@ -535,7 +535,10 @@ export function touchesOutside(
   roots: string[],
   scope: ScopeOptions,
 ): boolean {
-  const outside = (p: string): boolean => outsidePath(p.replace(/^file:\/\/\/?/i, ''), cwd, roots, scope);
+  // Strip "file://" only. A third slash stays, so file:///home/... keeps its leading slash. Drop that slash only
+  // when a drive letter follows (file:///C:/...), which is how a Windows path is written in a URI.
+  const outside = (p: string): boolean =>
+    outsidePath(p.replace(/^file:\/\//i, '').replace(/^\/(?=[A-Za-z]:)/, ''), cwd, roots, scope);
   if (name !== 'ExitPlanMode') {
     for (const [k, v] of Object.entries(input)) {
       if (!PATH_KEY.test(k) && !(name === 'Glob' && k === 'pattern')) continue;

@@ -167,9 +167,9 @@ describe('outsidePath', () => {
   it('finds another existing folder that Claude Code would file under the same name', async () => {
     const base = tempDir('enc-');
     for (const d of ['example-app', 'example_app', 'solo']) mkdirSync(join(base, d));
-    expect(await sharedNames([join(base, 'example-app')])).toEqual([
-      encodeProjectPath(join(base, 'example-app')).toLowerCase(),
-    ]);
+    const folder = join(base, 'example-app');
+    const encoded = encodeProjectPath(folder);
+    expect(await sharedNames([folder])).toEqual([process.platform === 'win32' ? encoded.toLowerCase() : encoded]);
     expect(await sharedNames([join(base, 'solo')])).toEqual([]);
   });
 

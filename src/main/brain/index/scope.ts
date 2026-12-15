@@ -28,9 +28,10 @@ const PS_VAR = /^\$([A-Za-z_]\w*)$/;
 const BINARY = /\.(?:exe|com)$/i;
 const PROGRAMS =
   /^[a-z]:\\(?:program files(?: \(x86\))?|windows)\\|^[a-z]:\\users\\[^\\]+\\appdata\\(?:local\\(?:programs|microsoft\\winget|microsoft\\windowsapps)|roaming\\npm)\\/;
-// The same idea as Program Files and the Windows directory: known install locations, not another project.
-// /opt stays out, the way ProgramData stays out, because other projects live there. /opt/homebrew does not.
-const POSIX_PROGRAMS = /^\/(?:usr\/(?:bin|lib|local)|bin|sbin|opt\/homebrew|Applications)(?:\/|$)/;
+// Install folders whose tool output is kept. A wider list keeps more. /usr/local and /opt/homebrew only keep
+// their program trees (bin, sbin, lib, libexec, include, share, Cellar, opt). src, var and the rest stay outside.
+const POSIX_PROGRAMS =
+  /^\/(?:usr\/(?:bin|lib|local\/(?:bin|sbin|lib|libexec|include|share|Cellar|opt))|bin|sbin|opt\/homebrew\/(?:bin|sbin|lib|libexec|include|share|Cellar|opt)|Applications)(?:\/|$)/;
 // A slash path with a real first segment. A lone "/X" stays a switch, as on Windows.
 const POSIX_ABSOLUTE = /^\/(?:[^/]{2,}|[^/]+\/)/;
 const PROFILE_TEMP = /^[a-z]:\\users\\[^\\]+\\appdata\\local\\temp$/;
@@ -294,7 +295,8 @@ export function outsidePath(p: string, cwd: string, roots: string[], o: ScopeOpt
   if (!t || !(PROFILE_TEMP.test(t[1]) || t[1] === pathKey(tmpdir()))) return true;
   const names = [...roots, ...(o.sessionDirs ?? [])].map((r) => encodeProjectPath(r).toLowerCase());
   if (!names.includes(t[2])) return true;
-  if (!(o.sharedNames ?? []).includes(t[2])) return false;
+  // t[2] is already lower case. A POSIX shared name keeps its case, so compare without it.
+  if (!(o.sharedNames ?? []).some((n) => n.toLowerCase() === t[2])) return false;
   return !(t[3] && (o.sessionIds ?? []).some((id) => id.toLowerCase() === t[3]));
 }
 
@@ -377,7 +379,7 @@ async function sharedPosix(root: string, list: (dir: string) => Promise<string[]
       return below === '' || existsSync(posix.join(parent, n, below));
     });
     if (twin) {
-      out.add(encodeProjectPath(posix.resolve(root)).toLowerCase());
+      out.add(encodeProjectPath(posix.resolve(root)));
       break;
     }
     below = below ? posix.join(leaf, below) : leaf;
