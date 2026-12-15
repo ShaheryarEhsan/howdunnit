@@ -252,6 +252,9 @@ describe('posix path rules', () => {
     expect(absolute('/Users/someone/project-A', 'posix')).toBe(true);
     expect(absolute('/home/someone/my app', 'posix')).toBe(true);
     expect(absolute('/' + 'p'.repeat(1023), 'posix')).toBe(true);
+    for (const bad of ['//./PhysicalDrive0', '//?/C:/x', '//?/GLOBALROOT/Device/x']) {
+      expect(absolute(bad, 'posix'), bad).toBe(false);
+    }
     for (const bad of [
       'C:\\work\\example',
       '\\\\server\\share\\repo',
@@ -287,6 +290,9 @@ describe('defaultIndexPath userData folder', () => {
     expect(indexFile('C:\\Work\\Example', { platform: 'win32', home: 'C:\\Users\\someone', env: {} })).toBe(
       win32.join('C:\\Users\\someone', 'AppData', 'Roaming', 'howdunnit', 'projects', `${id}.db`),
     );
+    expect(
+      indexFile('C:\\Work\\Example', { platform: 'win32', home: 'C:\\Users\\someone', env: { APPDATA: '' } }),
+    ).toBe(win32.join('C:\\Users\\someone', 'AppData', 'Roaming', 'howdunnit', 'projects', `${id}.db`));
   });
 
   it('uses ~/Library/Application Support/howdunnit on macOS', () => {

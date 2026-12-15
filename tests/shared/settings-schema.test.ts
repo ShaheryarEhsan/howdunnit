@@ -243,6 +243,12 @@ describe('project paths and stored project lists', () => {
     ]);
   });
 
+  it('drops a forward-slash device path', () => {
+    for (const p of ['//./PhysicalDrive0', '//?/C:/x', '//?/GLOBALROOT/Device/x']) {
+      expect(kept(p), p).toBeUndefined();
+    }
+  });
+
   it('drops a parent segment, a NUL and a path over 1024 characters on either shape', () => {
     const nul = String.fromCharCode(0);
     const bad = [

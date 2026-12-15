@@ -25,6 +25,53 @@ beforeEach(() => {
 });
 
 describe('settings store', () => {
+  it('drops a stored project this system cannot open, and a path that starts with two slashes', async () => {
+    writeFileSync(
+      join(h.dir, 'settings.json'),
+      JSON.stringify({
+        projects: [
+          { id: 'drive1', name: 'A', path: 'C:\\work\\example' },
+          { id: 'posix1', name: 'B', path: '/work/app' },
+          { id: 'dev1', name: 'C', path: '//./PhysicalDrive0' },
+        ],
+        activeProjectId: process.platform === 'win32' ? 'posix1' : 'drive1',
+      }),
+    );
+    const { settings } = await import('../../../../src/main/services/config/settings');
+    const kept = process.platform === 'win32' ? 'C:\\work\\example' : '/work/app';
+    expect(
+      settings()
+        .get()
+        .projects.map((p) => p.path),
+    ).toEqual([kept]);
+    expect(settings().get().activeProjectId).toBeNull();
+  });
+
+  it('keeps a drive path under win32 rules and a slash path under posix rules', async () => {
+    const { keepProjectsForPlatform } = (await import('../../../../src/main/services/config/settings')) as {
+      keepProjectsForPlatform?: (
+        stored: {
+          projects: { id: string; name: string; path: string }[];
+          activeProjectId: string;
+        },
+        rules: 'win32' | 'posix',
+      ) => { projects?: { path: string }[]; activeProjectId?: string | null };
+    };
+    const stored = {
+      projects: [
+        { id: 'drive1', name: 'A', path: 'C:\\work\\example' },
+        { id: 'posix1', name: 'B', path: '/work/app' },
+      ],
+      activeProjectId: 'posix1',
+    };
+    const win = keepProjectsForPlatform ? keepProjectsForPlatform(stored, 'win32') : stored;
+    expect(win.projects?.map((p) => p.path)).toEqual(['C:\\work\\example']);
+    expect(win.activeProjectId).toBeNull();
+    const posix = keepProjectsForPlatform ? keepProjectsForPlatform(stored, 'posix') : stored;
+    expect(posix.projects?.map((p) => p.path)).toEqual(['/work/app']);
+    expect(posix.activeProjectId).toBe('posix1');
+  });
+
   it('keeps a model id its provider has since shut down, and loads without error', async () => {
     writeFileSync(join(h.dir, 'settings.json'), JSON.stringify({ llm: { provider: 'openai', model: 'gpt-5' } }));
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
