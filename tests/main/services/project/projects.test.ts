@@ -148,7 +148,9 @@ describe('adding projects', () => {
     const folder = join(base, 'example');
     mkdirSync(folder);
     const nul = String.fromCharCode(0);
-    const refused = ['rel/dir', join(folder, '..', 'example'), '', '/home/me/' + nul + 'app', '/' + 'a'.repeat(1024)];
+    // join() would collapse the `..` before addProject saw it. The raw string is what is refused.
+    const parent = `${folder}${process.platform === 'win32' ? '\\..\\' : '/../'}example`;
+    const refused = ['rel/dir', parent, '', '/home/me/' + nul + 'app', '/' + 'a'.repeat(1024)];
     for (const bad of refused) {
       let message = '';
       try {
