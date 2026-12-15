@@ -112,15 +112,13 @@ const posixPaths: ScopePath = {
   isAbsolute: (p) => (isWin32Shaped(p) ? win32.isAbsolute(p) : posix.isAbsolute(p)),
 };
 
-/** Git Bash `/c/...` and `/tmp` stay on the Windows resolver. Any other slash path is POSIX, on every host. */
-function gitBash(p: string): boolean {
-  return /^\/[A-Za-z]\//.test(p) || /^\/tmp(?:\/|$)/.test(p);
-}
-
+/**
+ * A slash path uses the POSIX resolver on every host. Git Bash `/c/...` and `/tmp` stay on the Windows resolver,
+ * because that runs only when the path or the cwd is a drive or UNC string, which is how those tokens appear.
+ */
 function usePosix(p: string, cwd: string): boolean {
   if (isWin32Shaped(p) || isWin32Shaped(cwd)) return false;
-  if (process.platform !== 'win32') return p.startsWith('/') || cwd.startsWith('/');
-  const slash = (s: string): boolean => s.startsWith('/') && !s.startsWith('//') && !gitBash(s);
+  const slash = (s: string): boolean => s.startsWith('/') && !s.startsWith('//');
   return slash(p) || slash(cwd);
 }
 
