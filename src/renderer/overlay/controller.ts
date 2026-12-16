@@ -85,7 +85,7 @@ async function capture(reply: { meetingId: number; source: CaptureSource; microp
         useOverlayStore.getState().setFailed('mic', true);
         void window.howdunnit.meetingSetSource('mic', false).catch(ignore);
       },
-      // The system-audio track ended or stayed silent. Same notice as a capture that never started; the meeting stays up.
+      // The system-audio track ended. Same notice as a capture the OS refused; the meeting stays up.
       onPcUnavailable: () => {
         if (mine !== captureGen || pressedOff.pc) return;
         useOverlayStore.getState().setFailed('pc', true);

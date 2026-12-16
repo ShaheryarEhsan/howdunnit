@@ -40,8 +40,11 @@ function withHost(platform: string, arch: string, version: string, fn: () => voi
   } finally {
     Object.defineProperty(process, 'platform', { value: previous.platform, configurable: true });
     Object.defineProperty(process, 'arch', { value: previous.arch, configurable: true });
-    if (previous.getSystemVersion) host.getSystemVersion = previous.getSystemVersion;
-    else delete host.getSystemVersion;
+    Object.defineProperty(host, 'getSystemVersion', {
+      value: previous.getSystemVersion,
+      configurable: true,
+      writable: true,
+    });
   }
 }
 

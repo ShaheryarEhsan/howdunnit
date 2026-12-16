@@ -106,7 +106,6 @@ async function openPc(source: CaptureSource, onUnavailable?: () => void): Promis
     if (!lost) part.watches.push(watch);
   }
   const sendWatched = (frame: ArrayBuffer): void => {
-    watch?.onFrame(frame);
     if (!lost) send(frame);
   };
   try {
@@ -191,7 +190,7 @@ export interface BeginOptions {
   micDevice?: SavedMicrophone | null;
   /** Called, once, if the microphone could not be opened. The PC audio and the meeting go on. */
   onMicFailed?: () => void;
-  /** Called when system audio dies or stays silent after it opened. The meeting goes on; typed questions still work. */
+  /** Called when the system-audio track ends after it opened. The meeting goes on; typed questions still work. */
   onPcUnavailable?: () => void;
 }
 
