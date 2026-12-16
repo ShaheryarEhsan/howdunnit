@@ -14,7 +14,6 @@ const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as {
   DatabaseSync: new (location: string, options?: { readOnly?: boolean }) => SqliteDatabase;
 };
 
-test.skip(process.platform !== 'win32', 'Cursor folder URIs are drive paths; Windows CI runs this file');
 test.skip(!built && !process.env.CI, 'run `npm run build` first');
 test.beforeAll(() => {
   if (!built && process.env.CI) throw new Error('out/main/index.js is missing: run `npm run build` before test:e2e');

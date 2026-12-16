@@ -1,4 +1,4 @@
-import { writeCursorHome, type CursorHome } from './cursor-db';
+import { posixFolderUri, writeCursorHome, type CursorHome } from './cursor-db';
 
 export interface CursorBubble {
   role: 'user' | 'assistant';
@@ -9,7 +9,7 @@ export interface CursorBubble {
 export interface CursorChatInput {
   id: string;
   name?: string;
-  /** Windows path of the folder the chat belongs to. */
+  /** Drive path, or an absolute POSIX folder (`/home/...`, `/Users/...`). */
   folder: string;
   bubbles: CursorBubble[];
 }
@@ -23,6 +23,11 @@ export function cursorFolderUri(folder: string): string {
     .split('\\')
     .map((part) => encodeURIComponent(part))
     .join('/')}`;
+}
+
+/** Drive-letter folders keep `cursorFolderUri`. An absolute POSIX folder uses `file:///...`. */
+function workspaceFolderUri(folder: string): string {
+  return /^[A-Za-z]:[\\/]/.test(folder) ? cursorFolderUri(folder) : posixFolderUri(folder);
 }
 
 /** A synthetic Cursor user folder. Nothing here is a real transcript. */
@@ -55,6 +60,6 @@ export function createCursorFixture(userDir: string, chats: CursorChatInput[]): 
       }),
     })),
   );
-  const workspaces = chats.map((chat, i) => ({ id: `w${i}`, json: { folder: cursorFolderUri(chat.folder) } }));
+  const workspaces = chats.map((chat, i) => ({ id: `w${i}`, json: { folder: workspaceFolderUri(chat.folder) } }));
   return writeCursorHome(userDir, { headers, data, extraKv, workspaces });
 }
