@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   archProblems,
   artifactProblems,
+  foreignOutputProblems,
   assertMacPack,
   beforePack,
   expandPackPattern,
@@ -225,12 +226,20 @@ describe('artifact names', () => {
       'howdunnit-Setup-0.3.0-arm64.dmg',
       'howdunnit-Setup-0.3.0-x64.dmg',
       'howdunnit-Setup-0.3.0-universal.zip',
-      'mac',
     ]).join('\n');
     expect(problems).toMatch(/x64\.dmg/);
     expect(problems).toMatch(/universal\.zip/);
-    expect(problems).toMatch(/^mac /m);
     expect(problems).toMatch(/expected one arm64 zip, found 0/);
+  });
+
+  it('ignores an empty foreign output directory and names one that holds a file', () => {
+    const dir = tempDir('mac-release-');
+    mkdirSync(join(dir, 'mac-x64'));
+    mkdirSync(join(dir, 'mac'));
+    writeFileSync(join(dir, 'mac', 'howdunnit.app'), '');
+    expect(foreignOutputProblems(dir)).toEqual([]);
+    writeFileSync(join(dir, 'mac-x64', 'howdunnit.app'), '');
+    expect(foreignOutputProblems(dir).join('\n')).toMatch(/mac-x64/);
   });
 });
 

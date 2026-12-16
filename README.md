@@ -63,6 +63,15 @@ If PowerShell blocks scripts, use `npm.cmd` in place of `npm`. Setup builds a lo
 
 **Update** from the clone with `git fetch --tags`, `git checkout <new version tag>`, `npm ci`, `npm run setup`. **Uninstall** from Windows Settings. App data remains in `%APPDATA%\howdunnit`. [Setup and data removal](docs/getting-started.md#update-or-uninstall)
 
+## Open an unsigned Mac build
+
+The Mac package is an unsigned disk image and zip for Apple silicon (arm64) only. Intel Macs are not supported. Gatekeeper blocks an unsigned app that came from another computer until you allow it.
+
+1. Open the `.dmg` and drag howdunnit to Applications, or unzip the `.zip`.
+2. The first open is refused. Control-click howdunnit, choose **Open**, then **Open**. If that choice is not offered, open **System Settings → Privacy & Security** and choose **Open Anyway**.
+
+Allowing the app is your choice. It does not change what the app sends.
+
 ## Try the sample project
 
 Run `npm run sample` in the clone to create **Howdunnit Billing Sample**, a fictional service with its own Git history. Choose an [answer provider](docs/providers.md), connect the sample, then select **Prepare project**. Once it’s ready, ask **“Why did we move off Redis?”** [Sample walkthrough](docs/getting-started.md#try-the-sample-project-first)
@@ -93,7 +102,7 @@ Changing your answer provider also changes where existing projects send data. Ch
 - Project notes reflect the last preparation. After editing the repo, select **Catch up on changes**.
 - Git history includes commit messages and changed file names, not diffs. Information found only in a README or runbook can be missed.
 - Cursor chats are matched to a project by their folder. A chat opened in a multi-root or remote workspace is not used.
-- The app currently supports Windows 10 and 11 (x64 or arm64). See the [roadmap](docs/roadmap.md) for planned features.
+- The app currently supports Windows 10 and 11 (x64 or arm64). An unsigned Apple silicon package can be opened after Gatekeeper allows it; Intel Macs are not supported. See the [roadmap](docs/roadmap.md) for planned features.
 
 ## How it works
 

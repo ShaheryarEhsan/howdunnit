@@ -218,8 +218,6 @@ export function artifactProblems(names) {
   for (const name of bases) {
     if (/(x64|x86_64|universal|ia32)/i.test(name) && /\.(dmg|zip)$/i.test(name))
       problems.push(`${name} is not an arm64-only macOS artifact`);
-    if (/^(mac|mac-x64|mac-universal|mac-ia32)$/.test(name))
-      problems.push(`${name} is not an arm64-only macOS artifact`);
   }
   const dmgs = bases.filter((name) => /^howdunnit-.+-arm64\.dmg$/.test(name));
   const zips = bases.filter((name) => /^howdunnit-.+-arm64\.zip$/.test(name));
@@ -271,6 +269,21 @@ export function macAppProblems(appDir) {
   return problems;
 }
 
+/**
+ * A non-empty `mac-x64`, `mac-universal` or `mac-ia32` directory is an artifact of a build this
+ * package refuses. An empty directory is not: the packager creates the folder before the arch check throws.
+ * With `defaultArch` arm64 the accepted unpacked app is `mac`, so that name is not foreign.
+ */
+export function foreignOutputProblems(dir) {
+  const problems = [];
+  if (!existsSync(dir)) return problems;
+  for (const name of readdirSync(dir)) {
+    if (!/^(mac-x64|mac-universal|mac-ia32)$/.test(name)) continue;
+    if (readdirSync(join(dir, name)).length > 0) problems.push(`${name} is not an arm64-only macOS artifact`);
+  }
+  return problems;
+}
+
 /** `.app` directories under a release folder, as paths relative to it. */
 export function appBundles(dir) {
   return walk(dir)
@@ -303,7 +316,7 @@ function binaryArchProblems(appDir) {
 /** The release directory's dmg, zip and the app inside the arm64 zip. */
 export function releaseProblems(dir) {
   const names = readdirSync(dir);
-  const problems = [...artifactProblems(names)];
+  const problems = [...artifactProblems(names), ...foreignOutputProblems(dir)];
   const bundles = appBundles(dir);
   for (const bundle of bundles) {
     if (/(x64|x86_64|universal|ia32)/i.test(bundle)) problems.push(`${bundle} is not an arm64-only macOS artifact`);

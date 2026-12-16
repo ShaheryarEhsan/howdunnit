@@ -20,6 +20,8 @@ export function usageProblems(plistText: string): string[];
 export function archProblems(toolOutput: string): string[];
 /** One howdunnit arm64 dmg, one arm64 zip, and no other-arch product. */
 export function artifactProblems(names: readonly string[]): string[];
+/** A non-empty mac-x64, mac-universal or mac-ia32 directory under `dir`. */
+export function foreignOutputProblems(dir: string): string[];
 /** What is wrong with an unpacked `.app`. */
 export function macAppProblems(appDir: string): string[];
 /** `.app` directories under `dir`. */
