@@ -70,8 +70,8 @@ export interface MeetingEnded {
   message: string;
 }
 
-/** Where the overlay gets its audio. `synthetic` and `silent` exist only in end-to-end test runs. */
-export type CaptureSource = 'loopback' | 'synthetic' | 'silent';
+/** Where the overlay gets its audio. `synthetic` and `silent` exist only in end-to-end test runs. `unavailable` does not request loopback. */
+export type CaptureSource = 'loopback' | 'synthetic' | 'silent' | 'unavailable';
 
 export interface MeetingStartResult {
   source: CaptureSource;

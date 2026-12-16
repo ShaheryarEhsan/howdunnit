@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { installDisplayMediaHandler, type DisplayMediaDeps } from '../../../src/main/windows/display-media';
+import {
+  electronDisplayMedia,
+  installDisplayMediaHandler,
+  type DisplayMediaDeps,
+} from '../../../src/main/windows/display-media';
 
 const SCREEN = { id: 'screen:0:0', name: 'Screen 1' };
 const OVERLAY = 5;
@@ -26,6 +30,14 @@ describe('display media handler', () => {
   it('gives the screen as the video source and loopback audio, and nothing else', async () => {
     const { run } = setup();
     expect(await run()).toEqual({ video: SCREEN, audio: 'loopback' });
+  });
+
+  it('offers loopback on windows and mac, and not on linux', () => {
+    const pages = { devOrigin: null, rendererDir: 'renderer' };
+    expect(electronDisplayMedia(() => false, pages, 'win32').loopback).toBe(true);
+    expect(electronDisplayMedia(() => false, pages, 'darwin').loopback).toBe(true);
+    expect(electronDisplayMedia(() => false, pages, 'linux').loopback).toBe(false);
+    expect(electronDisplayMedia(() => false, pages, 'freebsd').loopback).toBe(false);
   });
 
   it('refuses without looking up the screen when loopback is off', async () => {

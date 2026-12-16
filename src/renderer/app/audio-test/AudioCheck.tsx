@@ -29,6 +29,7 @@ export const AUDIO_CHECK_WORDS = {
   pcChime: 'Plays a short chime.',
   pcAnySound: 'Play any sound to check PC audio.',
   pcError: 'PC audio could not be opened.',
+  pcUnavailable: 'PC audio is not available on this system.',
   micError: 'The microphone could not be opened.',
   timeout: 'The test stopped after 30 seconds.',
   fellBack: 'The saved microphone was not found, so the default one is listening.',
@@ -150,7 +151,7 @@ export function AudioCheckView(p: AudioCheckViewProps): React.JSX.Element {
           name="pc"
           source={state.pc}
           heard={AUDIO_CHECK_WORDS.pcHeard}
-          error={AUDIO_CHECK_WORDS.pcError}
+          error={state.pc.error === 'unavailable' ? AUDIO_CHECK_WORDS.pcUnavailable : AUDIO_CHECK_WORDS.pcError}
           instruction={pcInstruction}
         />
       </ul>

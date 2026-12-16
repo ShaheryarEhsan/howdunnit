@@ -59,6 +59,34 @@ jobs:
         env:
           HOWDUNNIT_REQUIRE_KEYSTORE: '1'
 
+  # Stand-ins for fork issues #47 and #49. Replace with the jobs from feat/47-49-ci-linux-macos when those definitions land.
+  ubuntu-24.04:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: ONNXRUNTIME_NODE_INSTALL=skip npm ci
+      - run: npx vitest run tests/shared/pc-audio.test.ts tests/main/services/meeting/linux-pc-audio.test.ts tests/main/windows/linux-audio-fragment.test.ts tests/renderer/overlay/audio/meeting-capture.test.ts tests/renderer/audio-test/audio-test-page.test.ts tests/renderer/app/audio-test/audio-check.test.ts tests/main/windows/display-media.test.ts tests/main/windows/audio-test-ipc.test.ts tests/main/services/service-overrides.test.ts
+
+  macos-15:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Apple Silicon
+        run: |
+          arch=$(uname -m)
+          echo "$arch"
+          test "$arch" = "arm64"
+      - run: npm ci
+      - run: npx vitest run tests/shared/pc-audio.test.ts tests/main/services/meeting/linux-pc-audio.test.ts tests/main/windows/linux-audio-fragment.test.ts tests/renderer/overlay/audio/meeting-capture.test.ts tests/renderer/audio-test/audio-test-page.test.ts tests/renderer/app/audio-test/audio-check.test.ts tests/main/windows/display-media.test.ts tests/main/windows/audio-test-ipc.test.ts tests/main/services/service-overrides.test.ts
+
   secrets:
     runs-on: ubuntu-latest
     steps:

@@ -1,4 +1,5 @@
 import { isTrustedFrame, type SenderPolicy } from '../trusted-frame';
+import { pcAudioMode } from '../../shared/pc-audio';
 import {
   desktopCapturer,
   webContents,
@@ -20,6 +21,8 @@ export interface DisplayMediaDeps {
   /** Whether the frame is the top-level frame of one of our own pages (by URL). */
   trusted(frame: { parent: unknown | null; url?: string } | null | undefined): boolean;
   screen(): Promise<unknown | undefined>;
+  /** When false, the request is refused and the screen is not looked up. Omitted means loopback, the Windows request. */
+  loopback?: boolean;
 }
 
 export function installDisplayMediaHandler(
@@ -44,6 +47,7 @@ export function installDisplayMediaHandler(
           const frame = request.frame;
           if (!frame || frame.parent !== null || !deps.trusted(frame) || !deps.allowed(deps.ownerOf(frame)))
             return answer(null);
+          if (deps.loopback === false) return answer(null);
           const video = await deps.screen();
           if (!video || !deps.allowed(deps.ownerOf(frame))) return answer(null);
           answer({ video: video as DesktopCapturerSource, audio: 'loopback' });
@@ -56,12 +60,17 @@ export function installDisplayMediaHandler(
   );
 }
 
-export function electronDisplayMedia(allowed: (id: number | null) => boolean, pages: SenderPolicy): DisplayMediaDeps {
+export function electronDisplayMedia(
+  allowed: (id: number | null) => boolean,
+  pages: SenderPolicy,
+  platform: string = process.platform,
+): DisplayMediaDeps {
   return {
     allowed,
     trusted: (frame) =>
       !!frame && typeof frame.url === 'string' && isTrustedFrame({ url: frame.url, parent: frame.parent }, pages),
     ownerOf: (frame) => (frame ? (webContents.fromFrame(frame as WebFrameMain)?.id ?? null) : null),
+    loopback: pcAudioMode(platform) === 'loopback',
     screen: async () =>
       (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }))[0],
   };

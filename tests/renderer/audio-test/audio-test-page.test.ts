@@ -81,9 +81,13 @@ function setup(over: { mic?: (arg: unknown) => Promise<unknown>; display?: () =>
 
 describe('the options in the page address', () => {
   it('reads the microphone flag and a device id', () => {
-    expect(parseOptions('#mic=1&dev=abc%20d')).toEqual({ microphone: true, micDeviceId: 'abc d' });
-    expect(parseOptions('mic=1')).toEqual({ microphone: true, micDeviceId: null });
-    expect(parseOptions('#mic=0&dev=abc')).toEqual({ microphone: false, micDeviceId: null });
+    expect(parseOptions('#mic=1&dev=abc%20d')).toEqual({
+      microphone: true,
+      micDeviceId: 'abc d',
+      pcAudio: 'loopback',
+    });
+    expect(parseOptions('mic=1')).toEqual({ microphone: true, micDeviceId: null, pcAudio: 'loopback' });
+    expect(parseOptions('#mic=0&dev=abc')).toEqual({ microphone: false, micDeviceId: null, pcAudio: 'loopback' });
   });
 
   it('reads pc=0 as PC audio unavailable, and anything else as loopback', () => {
@@ -213,7 +217,9 @@ describe('the audio test page', () => {
     s.clock.now = 1000;
     s.meters[1].onPeak(30000);
     for (const r of s.reports)
-      expect(Object.keys(r).every((k) => ['mic', 'pc', 'micError', 'pcError', 'micFellBack'].includes(k))).toBe(true);
+      expect(
+        Object.keys(r).every((k) => ['mic', 'pc', 'micError', 'pcError', 'micFellBack', 'pcUnavailable'].includes(k)),
+      ).toBe(true);
   });
 
   it('skips the loopback request when PC audio is unavailable, and still opens the microphone', async () => {

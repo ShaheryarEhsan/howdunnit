@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { AUDIO_FORMAT, AUDIO_FRAME_BYTES } from '../../../../src/shared/audio';
+import { defaultCaptureSource } from '../../../../src/shared/pc-audio';
 import { IPC } from '../../../../src/shared/ipc-contract';
 import { fakeMeetingApi } from '../../../helpers/meeting-fakes';
 import { MSG_NOT_STARTED, MSG_SPEECH_DISCONNECTED } from '../../../../src/main/services/meeting/meeting-agreement';
@@ -254,7 +255,7 @@ describe('the real meeting wiring (getMeeting)', () => {
     expect(h.openBar).toHaveBeenCalledOnce();
     await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({
       ok: true,
-      source: 'loopback',
+      source: defaultCaptureSource(process.platform),
       microphone: true,
     });
     expect(getMeeting().status()).toMatchObject({ state: 'listening', microphone: true, autoAnswer: true });
@@ -350,7 +351,10 @@ describe('the real meeting wiring (getMeeting)', () => {
     await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({ ok: false });
     h.win = null;
     await agree();
-    await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({ ok: true, source: 'loopback' });
+    await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({
+      ok: true,
+      source: defaultCaptureSource(process.platform),
+    });
     expect([...new Set(h.providerIds)]).toEqual(['deepgram']);
   });
 
