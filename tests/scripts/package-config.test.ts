@@ -81,16 +81,25 @@ describe('linux package config', () => {
       '!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxil.dll',
     ]);
     expect(config.linux?.files).toEqual([
+      'out/**',
+      '!out/THIRD_PARTY_NOTICES.txt',
+      '!out/main/testing/**',
       '!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}',
       '!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}',
       '!node_modules/onnxruntime-node/bin/napi-v6/linux/!(${arch})${/*}',
     ]);
     expect(config.mac?.files).toEqual([
+      'out/**',
+      '!out/THIRD_PARTY_NOTICES.txt',
+      '!out/main/testing/**',
       '!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}',
       '!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}',
       '!node_modules/onnxruntime-node/bin/napi-v6/darwin/!(${arch})${/*}',
     ]);
     expect(config.win?.files).toEqual([
+      'out/**',
+      '!out/THIRD_PARTY_NOTICES.txt',
+      '!out/main/testing/**',
       '!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}',
       '!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}',
     ]);

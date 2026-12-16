@@ -3,7 +3,8 @@
 // Linux: release/linux-unpacked (x64) and release/linux-arm64-unpacked.
 // macOS: release/mac-arm64 (arm64 only). Point it at the folder that contains resources/.
 // Usage: node scripts/check-package.mjs [<unpacked app folder>] [--platform=win32|darwin|linux] [--arch=x64|arm64]
-import { existsSync, readdirSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
+import { closeSync, existsSync, openSync, readSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -179,7 +180,68 @@ export function checkPackage(dir, arch, platform) {
         problems.push(`${posix(e.rel)} is in the package, and is not a supported architecture`);
     }
   }
+  problems.push(...archiveLeaks(join(dir, 'resources', 'app.asar')));
   return problems;
+}
+
+const LEAK_ROOTS = ['src', 'tests', 'scripts', 'resources'];
+
+/** Paths inside an asar header. A directory and each file under it are included. */
+function archivePaths(node, prefix = '') {
+  const files = node && typeof node === 'object' ? node.files : null;
+  if (files == null || typeof files !== 'object') return [];
+  return Object.entries(files).flatMap(([name, child]) => {
+    const rel = prefix === '' ? name : `${prefix}/${name}`;
+    const nested = child && typeof child === 'object' && child.files != null ? archivePaths(child, rel) : [];
+    return [rel, ...nested];
+  });
+}
+
+function isEnvFile(rel) {
+  const name = rel.slice(rel.lastIndexOf('/') + 1);
+  return name === '.env' || name.startsWith('.env.');
+}
+
+function isRepoLeak(rel) {
+  if (isEnvFile(rel)) return true;
+  if (rel === 'out/main/testing' || rel.startsWith('out/main/testing/')) return true;
+  return LEAK_ROOTS.some((root) => rel === root || rel.startsWith(`${root}/`));
+}
+
+/** Entries in `app.asar` that must not ship. An empty list when the archive is absent or clean. */
+function archiveLeaks(file) {
+  if (!existsSync(file)) return [];
+  let header;
+  try {
+    header = readAsarHeader(file);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return [`resources/app.asar could not be read: ${detail}`];
+  }
+  return archivePaths(header)
+    .filter(isRepoLeak)
+    .map((rel) => `resources/app.asar holds ${rel}, which is not part of the built app`);
+}
+
+function readAsarHeader(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const sizeBuf = Buffer.alloc(8);
+    if (readSync(fd, sizeBuf, 0, 8, 0) !== 8) throw new Error('header size is short');
+    if (sizeBuf.readUInt32LE(0) !== 4) throw new Error('header size is not a pickle');
+    const headerSize = sizeBuf.readUInt32LE(4);
+    if (headerSize < 8 || headerSize > 64 * 1024 * 1024) throw new Error('header size is out of range');
+    const headerBuf = Buffer.alloc(headerSize);
+    if (readSync(fd, headerBuf, 0, headerSize, 8) !== headerSize) throw new Error('header is short');
+    const jsonLen = headerBuf.readInt32LE(4);
+    if (jsonLen < 2 || 8 + jsonLen > headerBuf.length) throw new Error('header text is out of range');
+    const parsed = JSON.parse(headerBuf.subarray(8, 8 + jsonLen).toString('utf8'));
+    if (parsed == null || typeof parsed !== 'object' || parsed.files == null)
+      throw new Error('header has no file list');
+    return parsed;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function main() {
