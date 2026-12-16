@@ -9,12 +9,12 @@
   <a href="https://github.com/TehreemFarooqi/howdunnit/actions/workflows/ci.yml"><img alt="CI on main" src="https://github.com/TehreemFarooqi/howdunnit/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/TehreemFarooqi/howdunnit/releases"><img alt="GitHub releases" src="https://img.shields.io/badge/GitHub-releases-C6DE3E?style=flat-square&amp;labelColor=1C1E20"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-C6DE3E?style=flat-square&amp;labelColor=1C1E20"></a>
-  <img alt="Windows 10 and 11, x64 or arm64" src="https://img.shields.io/badge/Windows-10%20%7C%2011%2C%20x64%20or%20arm64-9AA0A6?style=flat-square&amp;labelColor=1C1E20">
+  <img alt="Windows, Linux, and macOS on Apple Silicon" src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS%20arm64-9AA0A6?style=flat-square&amp;labelColor=1C1E20">
 </p>
 
 <p align="center">
   <a href="#see-it-in-action">See it in action</a> ·
-  <a href="#install-on-windows">Install on Windows</a> ·
+  <a href="#install">Install</a> ·
   <a href="#try-the-sample-project">Try the sample</a> ·
   <a href="docs/README.md">Docs</a>
 </p>
@@ -45,11 +45,15 @@ Type a question about how a feature works or why a decision was made. Get an ans
   <img src="docs/media/demo.png" width="860" alt="Howdunnit answers a typed question about why the sample billing service moved its queue from Redis to Postgres, with sources.">
 </p>
 
-## Install on Windows
+## Install
 
-**0.3.0** installs from source on Windows 10 or 11 (x64 or arm64). You’ll need [Git](https://git-scm.com/downloads) and [Node.js 24](https://nodejs.org/dist/latest-v24.x/), version 24.22.1 or later. Node 25 and newer are refused, because Electron 45 runs on Node 24.
+**0.3.0** installs from source. You’ll need [Git](https://git-scm.com/downloads) and [Node.js 24](https://nodejs.org/dist/latest-v24.x/), version 24.22.1 or later. Node 25 and newer are refused, because Electron 45 runs on Node 24.
 
-In PowerShell, run these one at a time, and stop if one fails:
+`npm run setup` builds an unsigned package on your computer and installs it for your user. It does not sign the Windows installer, notarize the macOS app, or sign the Linux AppImage. It does not publish to Homebrew, apt, or any other package manager, and it does not auto-update. Running it again replaces the previous install.
+
+### Windows
+
+Windows 10 or 11, x64 or arm64. In PowerShell, run these one at a time, and stop if one fails:
 
 ```powershell
 git clone https://github.com/TehreemFarooqi/howdunnit
@@ -59,9 +63,43 @@ npm ci
 npm run setup
 ```
 
-If PowerShell blocks scripts, use `npm.cmd` in place of `npm`. Setup builds a local, unsigned installer for the architecture of the Node you run it with, then installs it. On an Arm PC, install the ARM64 build of Node to get the native arm64 app; `node -p "process.arch"` shows which one you have. Open Howdunnit from the Start Menu after installation.
+If PowerShell blocks scripts, use `npm.cmd` in place of `npm`. Setup builds a local installer for the architecture of the Node you run it with, then installs it. On an Arm PC, install the ARM64 build of Node to get the native arm64 app; `node -p "process.arch"` shows which one you have. Open Howdunnit from the Start Menu after installation.
 
-**Update** from the clone with `git fetch --tags`, `git checkout <new version tag>`, `npm ci`, `npm run setup`. **Uninstall** from Windows Settings. App data remains in `%APPDATA%\howdunnit`. [Setup and data removal](docs/getting-started.md#update-or-uninstall)
+**Update** from the clone with `git fetch --tags`, `git checkout <new version tag>`, `npm ci`, `npm run setup`. **Uninstall** from Windows Settings. App data remains in `%APPDATA%\howdunnit`.
+
+### Linux
+
+x64 or arm64. In a terminal:
+
+```bash
+git clone https://github.com/TehreemFarooqi/howdunnit
+cd howdunnit
+git checkout v0.3.0
+npm ci
+npm run setup
+```
+
+Setup packs an AppImage and copies it to `~/.local/bin/howdunnit.AppImage`. It also writes `~/.local/share/applications/howdunnit.desktop`, so the app shows in the application menu. Open Howdunnit from that menu after installation. The AppImage uses a runtime that does not need `libfuse2`.
+
+**Update** from the clone with `git fetch --tags`, `git checkout <new version tag>`, `npm ci`, `npm run setup`. **Uninstall** by deleting `~/.local/bin/howdunnit.AppImage` and `~/.local/share/applications/howdunnit.desktop`. App data remains in `$XDG_CONFIG_HOME/howdunnit`, or `~/.config/howdunnit` when that variable is unset.
+
+### macOS
+
+Apple Silicon (arm64) only. Intel Macs are not supported. `node -p "process.arch"` must print `arm64` before you run setup.
+
+```bash
+git clone https://github.com/TehreemFarooqi/howdunnit
+cd howdunnit
+git checkout v0.3.0
+npm ci
+npm run setup
+```
+
+Setup packs the app and copies `howdunnit.app` to `~/Applications`. Open it from Applications. macOS may ask you to confirm an unsigned app the first time it opens.
+
+**Update** from the clone with `git fetch --tags`, `git checkout <new version tag>`, `npm ci`, `npm run setup`. **Uninstall** by moving `~/Applications/howdunnit.app` to the Trash. App data remains in `~/Library/Application Support/howdunnit`.
+
+[Setup and data removal](docs/getting-started.md#update-or-uninstall)
 
 ## Try the sample project
 
@@ -93,7 +131,7 @@ Changing your answer provider also changes where existing projects send data. Ch
 - Project notes reflect the last preparation. After editing the repo, select **Catch up on changes**.
 - Git history includes commit messages and changed file names, not diffs. Information found only in a README or runbook can be missed.
 - Cursor chats are matched to a project by their folder. A chat opened in a multi-root or remote workspace is not used.
-- The app currently supports Windows 10 and 11 (x64 or arm64). See the [roadmap](docs/roadmap.md) for planned features.
+- Howdunnit runs on Windows 10 and 11 (x64 or arm64), Linux (x64 or arm64), and macOS on Apple Silicon (arm64). Intel Macs are not supported. The package setup builds is unsigned. See the [roadmap](docs/roadmap.md) for planned features.
 
 ## How it works
 
