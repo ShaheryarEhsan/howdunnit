@@ -392,6 +392,13 @@ describe('check-package on linux and darwin', () => {
     expect(otherArch.stderr).toMatch(/linux\/arm64/);
   });
 
+  it('names a missing darwin arm64 binding and library', () => {
+    const missing = run(['--platform=darwin', '--arch=arm64', platformApp('darwin', 'arm64', [])]);
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toMatch(/darwin\/arm64\/onnxruntime_binding\.node/);
+    expect(missing.stderr).toMatch(/libonnxruntime\.dylib/);
+  });
+
   it('accepts a darwin arm64 package and rejects one that also holds win32', () => {
     expect(run(['--platform=darwin', platformApp('darwin', 'arm64', DARWIN_RUNTIME)]).status).toBe(0);
     const dir = platformApp('darwin', 'arm64', DARWIN_RUNTIME);

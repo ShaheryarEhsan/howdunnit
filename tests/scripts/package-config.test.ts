@@ -59,13 +59,38 @@ describe('linux package config', () => {
     }
   });
 
-  it('keeps darwin/arm64 and drops linux, win32 and darwin/x64 when packing macOS', () => {
+  it('keeps darwin/arm64 and drops linux, win32 and the other darwin arch when packing macOS', () => {
     const patterns = patternsFor('mac');
     expect(dropsWholeRuntime(patterns, 'darwin')).toBe(false);
     expect(dropsWholeRuntime(patterns, 'linux')).toBe(true);
     expect(dropsWholeRuntime(patterns, 'win32')).toBe(true);
-    expect(patterns.some((pattern) => pattern.includes('/darwin/x64') || pattern.includes('/darwin/!(arm64)'))).toBe(
-      true,
-    );
+    expect(patterns.some((pattern) => pattern.includes('/darwin/!(${arch})'))).toBe(true);
+  });
+
+  it('uses one shared set of ONNX file rules', () => {
+    const config = build();
+    expect(config.files).toEqual([
+      'out/**',
+      '!out/THIRD_PARTY_NOTICES.txt',
+      '!out/main/testing/**',
+      '!node_modules/onnxruntime-node/bin/napi-v6/win32/!(${arch})${/*}',
+      '!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/DirectML.dll',
+      '!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxcompiler.dll',
+      '!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxil.dll',
+    ]);
+    expect(config.linux?.files).toEqual([
+      '!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}',
+      '!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}',
+      '!node_modules/onnxruntime-node/bin/napi-v6/linux/!(${arch})${/*}',
+    ]);
+    expect(config.mac?.files).toEqual([
+      '!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}',
+      '!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}',
+      '!node_modules/onnxruntime-node/bin/napi-v6/darwin/!(${arch})${/*}',
+    ]);
+    expect(config.win?.files).toEqual([
+      '!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}',
+      '!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}',
+    ]);
   });
 });
