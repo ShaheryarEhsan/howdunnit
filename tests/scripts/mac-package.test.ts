@@ -330,8 +330,19 @@ describe('mac-package command line', () => {
     }
   };
 
-  it('checks an app directory', () => {
-    expect(run(['--app', appFixture()]).status).toBe(0);
+  it('checks an app directory, and on macOS refuses the stand-in binary', () => {
+    const result = run(['--app', appFixture()]);
+    // The fixture is not a Mach-O. Off macOS the arch check is skipped. On macOS lipo or file
+    // must reject it, and the resources and usage strings must still be accepted.
+    if (process.platform === 'darwin') {
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toMatch(/not arm64 only/);
+      expect(result.stderr).not.toMatch(/models/);
+      expect(result.stderr).not.toMatch(/LICENSE/);
+      expect(result.stderr).not.toMatch(/is missing/);
+      return;
+    }
+    expect(result.status, result.stderr).toBe(0);
   });
 
   it('fails when a usage string is missing and names the key', () => {

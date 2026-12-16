@@ -307,8 +307,13 @@ function binaryArchProblems(appDir) {
   let text;
   try {
     text = execFileSync('lipo', ['-archs', bin], { encoding: 'utf8' });
-  } catch {
-    text = execFileSync('file', ['-b', bin], { encoding: 'utf8' });
+  } catch (error) {
+    try {
+      text = execFileSync('file', ['-b', bin], { encoding: 'utf8' });
+    } catch {
+      const failed = error instanceof Error ? error.message : String(error);
+      text = failed;
+    }
   }
   return archProblems(text);
 }
