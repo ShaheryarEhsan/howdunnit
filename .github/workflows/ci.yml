@@ -61,7 +61,9 @@ jobs:
 
   # Stand-in for the ubuntu-24.04 job from #47/#49. The official job is not on this branch yet.
   # This job proves `npm run setup` for a Linux user. It does not open the app (no display or sound device).
-  ubuntu-24.04:
+  # The id cannot contain a dot; GitHub Actions rejects the workflow before any job starts.
+  ubuntu-24-04:
+    name: ubuntu-24.04
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
