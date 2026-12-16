@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { app } from 'electron';
 import { loadEmbedder } from '../../../../src/main/brain/embed/embedder';
 import { embedderWhenLoaded, type SemanticDeps } from '../../../../src/main/services/notes/semantic';
@@ -31,10 +32,22 @@ app
       app.exit(1);
       return;
     }
-    const vector = await embedder.embed('a short note', 'passage');
+    const text = `${'the scheduler hands work to a pool of workers. '.repeat(40)}closing remark about invoices`;
+    const first = await embedder.embed(text, 'passage');
+    let identical = first.length === 384;
+    for (let i = 0; i < 19; i++) {
+      const next = await embedder.embed(text, 'passage');
+      if (next.length !== first.length || next.some((value, index) => value !== first[index])) identical = false;
+    }
+    const seccomp =
+      readFileSync('/proc/self/status', 'utf8')
+        .split('\n')
+        .find((line) => line.startsWith('Seccomp:')) ?? 'Seccomp: 0';
+    console.log(first.length === 384 ? 'semantic-search:on' : 'semantic-search:off');
+    console.log(seccomp);
+    console.log(identical ? 'repeats-identical:yes' : 'repeats-identical:no');
     await embedder.close();
-    console.log(vector.length === 384 ? 'semantic-search:on' : 'semantic-search:off');
-    app.exit(vector.length === 384 ? 0 : 1);
+    app.exit(first.length === 384 ? 0 : 1);
   })
   .catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : String(error));
