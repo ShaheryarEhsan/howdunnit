@@ -7,10 +7,10 @@ import type { AudioTestReply, AudioTestStatus } from '../../../shared/types';
 
 export type TestSource = 'pc' | 'mic';
 /** Why a source could not be opened. The words for it are written by the screen. */
-export type SourceError = 'open-failed';
+export type SourceError = 'open-failed' | 'unavailable';
 
 export interface SourceState {
-  status: 'idle' | 'opening' | 'live' | 'failed';
+  status: 'idle' | 'opening' | 'live' | 'failed' | 'unavailable';
   /** The meter, 0 to 3. */
   level: 0 | 1 | 2 | 3;
   /** A level above 0 was seen on this source during this test (or the last one, until a new one starts). */
@@ -141,7 +141,7 @@ export class AudioTest {
   private rest(patch: Partial<AudioTestState>): void {
     this.clearChimeTimer();
     const settle = (s: SourceState): SourceState => ({
-      status: s.status === 'failed' ? 'failed' : 'idle',
+      status: s.status === 'failed' || s.status === 'unavailable' ? s.status : 'idle',
       level: 0,
       heard: s.heard,
       error: s.error,
@@ -166,7 +166,9 @@ export class AudioTest {
     };
     this.set({
       phase: 'testing',
-      pc: source(true, e.pc, e.pcError, this.state.pc),
+      pc: e.pcUnavailable
+        ? { status: 'unavailable', level: 0, heard: this.state.pc.heard, error: 'unavailable' }
+        : source(true, e.pc, e.pcError, this.state.pc),
       mic:
         this.state.mic.status === 'idle' && e.mic === null && !e.micError
           ? this.state.mic
@@ -175,6 +177,7 @@ export class AudioTest {
     });
     // Nothing could be opened: there is nothing left to listen to, so the test window is not kept.
     const mic = this.state.mic.status;
-    if (this.state.pc.status === 'failed' && mic !== 'live' && mic !== 'opening') this.stop();
+    const pcDown = this.state.pc.status === 'failed' || this.state.pc.status === 'unavailable';
+    if (pcDown && mic !== 'live' && mic !== 'opening') this.stop();
   }
 }

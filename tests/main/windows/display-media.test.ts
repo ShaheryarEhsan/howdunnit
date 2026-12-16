@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { installDisplayMediaHandler, type DisplayMediaDeps } from '../../../src/main/windows/display-media';
+import { pcAudioMode, systemVersionOf } from '../../../src/shared/pc-audio';
+import {
+  electronDisplayMedia,
+  installDisplayMediaHandler,
+  type DisplayMediaDeps,
+} from '../../../src/main/windows/display-media';
 
 const SCREEN = { id: 'screen:0:0', name: 'Screen 1' };
 const OVERLAY = 5;
@@ -26,6 +31,32 @@ describe('display media handler', () => {
   it('gives the screen as the video source and loopback audio, and nothing else', async () => {
     const { run } = setup();
     expect(await run()).toEqual({ video: SCREEN, audio: 'loopback' });
+  });
+
+  it('uses the shared mode, and a missing mode is still loopback', () => {
+    const pages = { devOrigin: null, rendererDir: 'renderer' };
+    expect(electronDisplayMedia(() => false, pages).audioMode?.()).toBe(
+      pcAudioMode(process.platform, systemVersionOf(process), process.arch),
+    );
+  });
+
+  it('refuses without a screen lookup when audioMode is unavailable', async () => {
+    const screen = vi.fn(async () => SCREEN);
+    expect(await setup({ audioMode: () => 'unavailable', screen }).run()).toBeNull();
+    expect(screen).not.toHaveBeenCalled();
+  });
+
+  it('refuses without a screen lookup when audioMode throws', async () => {
+    const screen = vi.fn(async () => SCREEN);
+    expect(
+      await setup({
+        audioMode: () => {
+          throw new Error('no version');
+        },
+        screen,
+      }).run(),
+    ).toBeNull();
+    expect(screen).not.toHaveBeenCalled();
   });
 
   it('asks Electron not to show the system picker', () => {
