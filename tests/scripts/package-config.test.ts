@@ -4,8 +4,10 @@ import pkg from '../../package.json';
 import { fromRoot } from '../helpers/paths';
 
 type FileList = string[] | undefined;
+/** A target is a name, or one name pinned to architectures, as the macOS block writes it. */
+type Target = string | { target: string; arch?: string[] };
 type PlatformBuild = {
-  target?: string[];
+  target?: Target[];
   category?: string;
   icon?: string;
   maintainer?: string;

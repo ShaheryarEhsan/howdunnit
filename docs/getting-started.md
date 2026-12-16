@@ -42,20 +42,20 @@ After you change the code, **Catch up on changes** rewrites the pages that are o
 ### Before the call
 
 1. On a prepared project's card, choose **Start meeting**. Without a Deepgram key, Howdunnit opens **Settings → Transcription** first; save and test the key, then choose **Back to the meeting**.
-2. The **Start a meeting** screen lists what goes to which provider and has three switches: **Listen to my microphone in meetings**, **Answer questions without being asked** and **Hide the meeting bar from screen shares**. All three start off, and Howdunnit remembers your choice.
+2. The **Start a meeting** screen lists what goes to which provider. It has **Listen to my microphone in meetings** and **Answer questions without being asked**, both off to start. On Windows and macOS it also has **Hide the meeting bar from screen shares**, off to start. On Linux that switch is not shown. Howdunnit remembers your choice.
 3. Optionally select **Test audio** under **Check your audio**. Listen for the chime and, with the microphone on, speak to check its level. The check sends no audio anywhere.
 4. Tell the other people on the call that an assistant is listening, get any consent your workplace and jurisdiction require, and make sure AI assistance is allowed. Then press **Start meeting**. [Meeting privacy](privacy-and-consent.md#meetings) · [Responsible use](../ETHICS.md)
 
 ### During the call
 
-- **Auto-answer** listens only to the other people on the call, heard through your PC audio, never to your microphone. When one of their turns sounds like a question, Howdunnit writes the question out from the last six turns and answers it.
+- **Auto-answer** listens only to the other people on the call, heard through your PC audio, never to your microphone. When one of their turns sounds like a question, Howdunnit writes the question out from the last six turns and answers it. The app asks for that PC audio on Windows, and on Apple Silicon when macOS is 14.2 or later. It does not ask on Linux, or on a Mac before 14.2, and the meeting keeps running without that source.
 - **Answer** (`Ctrl+Shift+Space` by default) forms a question from the last six turns even when the last one was not a question. Use it for your own questions or anything auto-answer skipped, or type a question on the bar.
 - The bar switches the PC audio, the microphone and **Auto answer** on and off. A dot on the bar and on its collapsed tile shows that a source is on; with every source off the bar says **Paused**.
 - Collapse the bar with its collapse button or `Ctrl+Shift+\`. Select the tile to expand it. **Settings → Shortcuts** lists both shortcuts.
 - While a meeting runs, Settings shows only **Meeting bar**: the bar's look and auto-answer. Other settings and keys wait until the meeting ends.
 - Press **End** to stop listening and return to the main window.
 
-The meeting bar is not hidden from screen shares unless you turn on **Hide the meeting bar from screen shares** before the meeting. The choice holds for the whole meeting. [Screen sharing](privacy-and-consent.md#screen-sharing)
+On Windows, **Hide the meeting bar from screen shares** asks Windows to leave the bar out of captures that honour that exclusion. On macOS the same switch is offered, but a capture that uses ScreenCaptureKit can still include the bar. On Linux the switch is not offered. Turn it on before the meeting; the choice holds for the whole meeting. [Screen sharing](privacy-and-consent.md#screen-sharing)
 
 ## Update or uninstall
 
