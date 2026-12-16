@@ -443,7 +443,8 @@ describe('the block, drawn', () => {
       mic: live(1),
     });
     expect(html).toMatch(/data-testid="audio-check-pc" data-status="unavailable"/);
-    expect(has(html, 'audio-error-pc')).toBe(true);
+    const shown = /data-testid="audio-error-pc"[\s\S]*?<span>([^<]*)<\/span>/.exec(html)?.[1] ?? '';
+    expect(shown).toBe('PC audio is not available on this system.');
     expect(has(html, 'audio-hint-pc')).toBe(false);
   });
 

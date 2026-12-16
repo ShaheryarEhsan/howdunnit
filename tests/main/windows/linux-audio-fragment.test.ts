@@ -23,6 +23,12 @@ describe('the audio-check page address', () => {
     expect(audioTestFragment({ microphone: true, micDeviceId: null })).toBe('mic=1');
   });
 
+  it('keeps loopback on an Apple silicon Mac at macOS 14.2 or later', () => {
+    expect(
+      audioTestFragment({ microphone: false, micDeviceId: null }, 'darwin', { osVersion: '14.2.1', arch: 'arm64' }),
+    ).toBe('mic=0');
+  });
+
   it('marks a Darwin host that is not arm64 on macOS 14.2 or later as unavailable', () => {
     Object.defineProperty(process, 'platform', { value: 'darwin' });
     expect(audioTestFragment({ microphone: false, micDeviceId: null })).toBe('mic=0&pc=0');
