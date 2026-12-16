@@ -77,9 +77,46 @@ function customApp(arch: 'x64' | 'arm64'): string {
   return dir;
 }
 
+/** A tiny asar whose header lists `paths`. The body is empty; the check only reads the header. */
+function asarListing(paths: string[]): Buffer {
+  const files: Record<string, unknown> = {};
+  for (const path of paths) {
+    const parts = path.split('/');
+    let node = files;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (i === parts.length - 1) node[part] = { size: 1, offset: '0' };
+      else {
+        const next = ((node[part] as { files?: Record<string, unknown> } | undefined)?.files ?? {}) as Record<
+          string,
+          unknown
+        >;
+        node[part] = { files: next };
+        node = next;
+      }
+    }
+  }
+  const bytes = Buffer.from(JSON.stringify({ files }), 'utf8');
+  const aligned = bytes.length + 4 + ((4 - ((bytes.length + 4) % 4)) % 4);
+  const headerPickle = Buffer.alloc(4 + aligned);
+  headerPickle.writeUInt32LE(aligned, 0);
+  headerPickle.writeInt32LE(bytes.length, 4);
+  bytes.copy(headerPickle, 8);
+  const sizePickle = Buffer.alloc(8);
+  sizePickle.writeUInt32LE(4, 0);
+  sizePickle.writeUInt32LE(headerPickle.length, 4);
+  return Buffer.concat([sizePickle, headerPickle]);
+}
+
 describe('checkPackage', () => {
   it('accepts an app with the model, the licence and the runtime', () => {
     expect(checkPackage(goodApp())).toEqual([]);
+  });
+
+  it('names repository files packed into app.asar', () => {
+    const dir = goodApp();
+    writeFileSync(join(dir, 'resources', 'app.asar'), asarListing(['src/main/index.ts', 'out/main/index.js']));
+    expect(checkPackage(dir).join('\n')).toMatch(/app\.asar contains src\//);
   });
 
   it('names a missing model folder, licence and runtime', () => {

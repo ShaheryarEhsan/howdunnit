@@ -65,7 +65,7 @@ If PowerShell blocks scripts, use `npm.cmd` in place of `npm`. Setup builds a lo
 
 ## Open an unsigned Mac build
 
-The Mac package is an unsigned disk image and zip for Apple silicon (arm64) only. Intel Macs are not supported. Gatekeeper blocks an unsigned app that came from another computer until you allow it.
+The Mac package is an unsigned disk image and zip for Apple silicon (arm64) only. Intel Macs are not supported. The package names macOS 13 as its minimum. Listening to audio playing on the Mac is not available before macOS 14.2. Gatekeeper blocks an unsigned app that came from another computer until you allow it.
 
 1. Open the `.dmg` and drag howdunnit to Applications, or unzip the `.zip`.
 2. The first open is refused. Control-click howdunnit, choose **Open**, then **Open**. If that choice is not offered, open **System Settings → Privacy & Security** and choose **Open Anyway**.

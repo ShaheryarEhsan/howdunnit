@@ -1,10 +1,20 @@
 // The unsigned Apple silicon package: arm64 dmg and zip only.
-// electron-builder stacks each platform's `files` exclusions on the root list (a packed Linux
-// dir and a packed Windows dir both showed that). The root list only drops the other Windows
-// arch and the DirectML DLLs. Each platform list drops the other systems, so a Mac build keeps
-// darwin/${arch} and a Windows build keeps only win32/${arch}.
+// A platform `files` list that is only exclusions is treated as "everything", which packs the
+// repository into app.asar. Each platform list therefore repeats the root allowlist (`out/**`
+// and the test-build exclusion) and then drops the other systems' ONNX runtimes.
+import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  readSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -235,6 +245,50 @@ function walk(dir, base = dir) {
   });
 }
 
+/**
+ * Paths in an asar that must not ship: the repository, the test build, a second copy of
+ * resources/, or an env file. `entries` are paths relative to the archive root.
+ */
+export function asarLeakProblems(entries) {
+  const paths = entries.map((entry) => entry.replaceAll('\\', '/').replace(/^\.\//, ''));
+  const problems = [];
+  const has = (bare, prefix) => paths.some((entry) => entry === bare || entry.startsWith(prefix));
+  if (has('src', 'src/')) problems.push('app.asar contains src/');
+  if (has('tests', 'tests/')) problems.push('app.asar contains tests/');
+  if (has('scripts', 'scripts/')) problems.push('app.asar contains scripts/');
+  if (has('out/main/testing', 'out/main/testing/')) problems.push('app.asar contains out/main/testing/');
+  if (has('resources', 'resources/')) problems.push('app.asar contains resources/');
+  if (paths.some((entry) => entry.startsWith('.env'))) problems.push('app.asar contains .env');
+  return problems;
+}
+
+/** File paths in an asar, from its header. No extra package: the header is a size pickle and a JSON pickle. */
+export function listAsarEntries(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const sizeBuf = Buffer.alloc(8);
+    if (readSync(fd, sizeBuf, 0, 8, 0) !== 8) throw new Error(`app.asar header is truncated: ${file}`);
+    const headerPickleSize = sizeBuf.readUInt32LE(4);
+    const headerBuf = Buffer.alloc(headerPickleSize);
+    if (readSync(fd, headerBuf, 0, headerPickleSize, 8) !== headerPickleSize)
+      throw new Error(`app.asar header is truncated: ${file}`);
+    const jsonLength = headerBuf.readInt32LE(4);
+    const header = JSON.parse(headerBuf.subarray(8, 8 + jsonLength).toString('utf8'));
+    const entries = [];
+    const walkHeader = (node, prefix) => {
+      for (const [name, info] of Object.entries(node ?? {})) {
+        const rel = prefix ? `${prefix}/${name}` : name;
+        if (info && typeof info === 'object' && info.files) walkHeader(info.files, rel);
+        else entries.push(rel);
+      }
+    };
+    walkHeader(header.files, '');
+    return entries;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Why an unpacked `napi-v6` tree is not a darwin arm64 runtime. Empty when it is only that runtime. */
 export function darwinOnnxProblems(napiDir) {
   const problems = [];
@@ -278,6 +332,8 @@ export function macAppProblems(appDir) {
     problems.push('Resources/THIRD_PARTY_NOTICES.txt is missing');
   const macos = join(appDir, 'Contents', 'MacOS');
   if (!existsSync(macos) || readdirSync(macos).length === 0) problems.push('Contents/MacOS has no binary');
+  const asar = join(resources, 'app.asar');
+  if (existsSync(asar)) problems.push(...asarLeakProblems(listAsarEntries(asar)));
   const napi = join(resources, 'app.asar.unpacked', 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6');
   problems.push(...darwinOnnxProblems(napi));
   return problems;

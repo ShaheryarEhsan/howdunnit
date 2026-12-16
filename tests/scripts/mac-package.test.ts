@@ -6,7 +6,9 @@ import {
   archProblems,
   appBundles,
   artifactProblems,
+  asarLeakProblems,
   assertMacPack,
+  listAsarEntries,
   darwinOnnxProblems,
   foreignOutputProblems,
   beforePack,
@@ -124,9 +126,18 @@ describe('mac package config', () => {
     build.mac.files = [`${ONNX}darwin/!(arm64)\${/*}`];
     const problems = macConfigProblems(build, dir).join('\n');
     expect(problems).toMatch(/NSMicrophoneUsageDescription/);
-    expect(problems).toMatch(/zip/);
-    expect(problems).toMatch(/pkg/);
+    expect(problems).toContain('mac target zip is not arm64 only');
+    expect(problems).toContain('mac target pkg is not dmg or zip');
     expect(problems).toMatch(/win32/);
+  });
+
+  it('names a dmg whose only arch is x64', () => {
+    const dir = tempDir('mac-config-x64-dmg-');
+    writeFileSync(join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const build = goodBuild();
+    build.mac.target = [{ target: 'dmg', arch: ['x64'] }];
+    expect(macConfigProblems(build, dir)).toContain('mac target dmg is not arm64 only');
+    expect(macConfigProblems(build, dir)).toContain('mac target zip is missing');
   });
 
   it('names an empty usage string and an icon that is too small for an icns', () => {
@@ -296,20 +307,83 @@ const CANONICAL_FILES = {
     '!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxil.dll',
   ],
   linux: [
+    'out/**',
+    '!out/THIRD_PARTY_NOTICES.txt',
+    '!out/main/testing/**',
     '!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}',
     '!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}',
     '!node_modules/onnxruntime-node/bin/napi-v6/linux/!(${arch})${/*}',
   ],
   mac: [
+    'out/**',
+    '!out/THIRD_PARTY_NOTICES.txt',
+    '!out/main/testing/**',
     '!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}',
     '!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}',
     '!node_modules/onnxruntime-node/bin/napi-v6/darwin/!(${arch})${/*}',
   ],
   win: [
+    'out/**',
+    '!out/THIRD_PARTY_NOTICES.txt',
+    '!out/main/testing/**',
     '!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}',
     '!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}',
   ],
 };
+
+describe('asar leaks', () => {
+  it('names a repository path, the test build, an env file and a second resources tree', () => {
+    const problems = asarLeakProblems([
+      'out/main/index.js',
+      'src/main/index.ts',
+      'tests/scripts/mac-package.test.ts',
+      'scripts/mac-package.mjs',
+      'out/main/testing/install.js',
+      'resources/models/model.onnx',
+      '.env',
+      '.env.local',
+    ]);
+    expect(problems).toContain('app.asar contains src/');
+    expect(problems).toContain('app.asar contains tests/');
+    expect(problems).toContain('app.asar contains scripts/');
+    expect(problems).toContain('app.asar contains out/main/testing/');
+    expect(problems).toContain('app.asar contains resources/');
+    expect(problems).toContain('app.asar contains .env');
+  });
+
+  it('accepts an archive that is only the built app', () => {
+    expect(asarLeakProblems(['out/main/index.js', 'package.json', 'node_modules/react/index.js'])).toEqual([]);
+  });
+
+  it('reads those paths back out of an asar header', () => {
+    const header = {
+      files: {
+        src: { files: { 'index.ts': { size: 1, offset: '0' } } },
+        out: { files: { main: { files: { 'index.js': { size: 1, offset: '1' } } } } },
+      },
+    };
+    const text = JSON.stringify(header);
+    const bytes = Buffer.from(text, 'utf8');
+    const aligned = bytes.length + 4 + ((4 - ((bytes.length + 4) % 4)) % 4);
+    const headerPickle = Buffer.alloc(4 + aligned);
+    headerPickle.writeUInt32LE(aligned, 0);
+    headerPickle.writeInt32LE(bytes.length, 4);
+    bytes.copy(headerPickle, 8);
+    const sizePickle = Buffer.alloc(8);
+    sizePickle.writeUInt32LE(4, 0);
+    sizePickle.writeUInt32LE(headerPickle.length, 4);
+    const file = join(tempDir('asar-'), 'app.asar');
+    writeFileSync(file, Buffer.concat([sizePickle, headerPickle]));
+    expect(listAsarEntries(file)).toEqual(['src/index.ts', 'out/main/index.js']);
+    expect(asarLeakProblems(listAsarEntries(file))).toContain('app.asar contains src/');
+  });
+
+  it('refuses a truncated archive', () => {
+    const file = join(tempDir('asar-short-'), 'app.asar');
+    writeFileSync(file, Buffer.from([1, 0, 0, 0]));
+    expect(() => listAsarEntries(file)).toThrow(/truncated/);
+  });
+});
 
 describe('canonical onnx file rules', () => {
   it('uses the shared files arrays', () => {
