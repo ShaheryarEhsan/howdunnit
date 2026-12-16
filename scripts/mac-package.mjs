@@ -315,11 +315,9 @@ export function foreignOutputProblems(dir) {
   return problems;
 }
 
-/** `.app` directories under a release folder, as paths relative to it. */
+/** Product `.app` directories under a release folder. Helper apps inside `Contents/Frameworks` are part of the product. */
 export function appBundles(dir) {
-  return walk(dir)
-    .filter((rel) => rel.endsWith('.app') || rel.includes('.app/'))
-    .filter((rel) => rel.endsWith('.app'));
+  return walk(dir).filter((rel) => rel.endsWith('.app') && !rel.slice(0, -'.app'.length).includes('.app'));
 }
 
 function plistProblems(plistPath) {
