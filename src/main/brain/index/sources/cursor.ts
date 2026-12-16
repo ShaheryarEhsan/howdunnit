@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import type { DocKind, NewDoc } from '../../types';
@@ -14,6 +14,7 @@ import {
   noDrops,
   restrictStoredDoc,
   stripNamedBlocks,
+  stripLocalFileHost,
   unwrapNamedBlocks,
 } from './exchanges';
 import type { DiscoverResult, HistorySource, ParsedSession, SessionFile } from './types';
@@ -41,10 +42,9 @@ export class CursorSource implements HistorySource {
   private readonly fs: CursorFs;
   private syncIndex?: { cached?: Promise<{ chats?: Map<string, Chat>; problem?: string }> };
 
-  constructor(cursorUserDir?: string, fileSystem: CursorFs = { stat }) {
+  constructor(folder?: string, fileSystem: CursorFs = { stat }) {
     this.fs = fileSystem;
-    const base = process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming');
-    this.userDir = cursorUserDir ?? join(base, 'Cursor', 'User');
+    this.userDir = folder ?? cursorUserDir(process.platform, process.env, homedir());
   }
 
   /** Reuse the first index scan across `readProblem` and `discover` calls within a single sync. */
@@ -441,7 +441,7 @@ function readIndex(db: DatabaseSync, headers: boolean, kv: boolean): Map<string,
       chat.data = {
         valid: true,
         workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,
-        fsPath: typeof row.fsPath === 'string' ? windowsPath(row.fsPath) : undefined,
+        fsPath: typeof row.fsPath === 'string' ? folderFromFsPath(row.fsPath) : undefined,
         createdAt: epoch(row.createdAt),
         lastUpdatedAt: epoch(row.lastUpdatedAt),
         headersType,
@@ -548,25 +548,61 @@ function epoch(value: unknown): number | undefined {
 }
 
 /**
- * `file:///c%3A/...` to a Windows path. `file://localhost/...` is the same path: localhost is this machine.
- * Skipped, not reported: any other host (`file://server/...`), a bare drive (`file:///c%3A` with no slash), a
- * `?query` or `#fragment` in the URI text, a non-empty authority (`file://c%3A/...`), and any scheme other than
- * `file://`. A `%23` in the path is a hash in the folder name. A malformed `%` escape is skipped too.
+ * Cursor's user folder for one system. Windows is `%APPDATA%\Cursor\User`, or `<home>\AppData\Roaming\Cursor\User`
+ * when APPDATA is unset. macOS is `<home>/Library/Application Support/Cursor/User`. Linux is
+ * `<XDG_CONFIG_HOME>/Cursor/User` when that variable is an absolute path, and `<home>/.config/Cursor/User` when it
+ * is unset, empty or relative.
  */
-function folderFromUri(uri: string): string | undefined {
+export function cursorUserDir(
+  platform: NodeJS.Platform,
+  env: { APPDATA?: string; XDG_CONFIG_HOME?: string },
+  home: string,
+): string {
+  if (platform === 'win32') {
+    const base = env.APPDATA ?? win32.join(home, 'AppData', 'Roaming');
+    return win32.join(base, 'Cursor', 'User');
+  }
+  if (platform === 'darwin') return posix.join(home, 'Library', 'Application Support', 'Cursor', 'User');
+  const xdg = env.XDG_CONFIG_HOME;
+  const base = xdg && posix.isAbsolute(xdg) ? xdg : posix.join(home, '.config');
+  return posix.join(base, 'Cursor', 'User');
+}
+
+/**
+ * A `file://` URI as a folder on this machine. `localhost` (any case) is local, via `stripLocalFileHost`. A drive
+ * path stays Windows-shaped. Any other absolute path keeps a leading `/`. Skipped, not reported: any other host, a
+ * bare drive (`file:///c%3A` with no slash), a `?query` or `#fragment` in the URI text, a non-empty authority
+ * (`file://c%3A/...`), a malformed `%` escape, and any scheme other than `file://`. A `%23` in the path is a hash
+ * in the folder name.
+ */
+export function folderFromUri(uri: string): string | undefined {
   if (!uri.toLowerCase().startsWith('file://')) return undefined;
   // Before decoding, so a query or fragment is not part of the path and `%23` can still be a folder name.
   if (uri.includes('?') || uri.includes('#')) return undefined;
-  let rest = uri.slice('file://'.length);
-  if (/^localhost(?=\/)/i.test(rest)) rest = rest.replace(/^localhost/i, '');
-  if (!rest.startsWith('/')) return undefined;
+  const rest = stripLocalFileHost(uri.slice('file://'.length));
+  if (!rest?.startsWith('/')) return undefined;
   let decoded: string;
   try {
     decoded = decodeURIComponent(rest.replace(/^\/+/, ''));
   } catch {
     return undefined;
   }
-  return windowsPath(decoded);
+  return folderFromDecoded(decoded);
+}
+
+/** A decoded file-URI path. The leading slashes were removed, so a POSIX folder gets `/` back. */
+function folderFromDecoded(decoded: string): string | undefined {
+  const win = windowsPath(decoded);
+  if (win) return win;
+  if (decoded.length === 0 || /^[A-Za-z]:/.test(decoded)) return undefined;
+  return `/${decoded}`;
+}
+
+/** An `fsPath` string. Drive paths stay Windows-shaped. A leading `/` is a POSIX folder. */
+function folderFromFsPath(p: string): string | undefined {
+  const win = windowsPath(p);
+  if (win) return win;
+  return p.startsWith('/') ? p : undefined;
 }
 
 function windowsPath(p: string): string | undefined {
@@ -719,7 +755,7 @@ function readChatRow(db: DatabaseSync, id: string): Chat {
   chat.data = {
     valid: true,
     workspaceId: typeof row.workspaceId === 'string' ? row.workspaceId : undefined,
-    fsPath: typeof row.fsPath === 'string' ? windowsPath(row.fsPath) : undefined,
+    fsPath: typeof row.fsPath === 'string' ? folderFromFsPath(row.fsPath) : undefined,
     createdAt: epoch(row.createdAt),
     lastUpdatedAt: epoch(row.lastUpdatedAt),
     headers: 0,

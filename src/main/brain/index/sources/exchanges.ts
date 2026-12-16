@@ -521,16 +521,25 @@ export class ExchangeBuilder {
 export const OUTSIDE_MARK = '[outside this project: not indexed]';
 
 /**
- * A file URI as a path on this machine. `file://` is removed and a leading `localhost/` (any case) is too, because
- * that host is local. A third slash stays, so `file:///home/...` keeps its leading slash, and that slash is dropped
- * only before a drive letter (`file:///C:/...`). Any other host is not a local path, so the result is undefined and
- * the call counts as outside.
+ * The path part of a file URI after `file://`. A leading `localhost` host, in any case, is this machine and is
+ * removed. Any other host is not, so the result is undefined.
+ */
+export function stripLocalFileHost(rest: string): string | undefined {
+  if (/^localhost(?=\/)/i.test(rest)) return rest.replace(/^localhost/i, '');
+  if (rest.length > 0 && !rest.startsWith('/')) return undefined;
+  return rest;
+}
+
+/**
+ * A file URI as a path on this machine. `file://` is removed and a local host is dropped by `stripLocalFileHost`.
+ * A third slash stays, so `file:///home/...` keeps its leading slash, and that slash is dropped only before a drive
+ * letter (`file:///C:/...`). Any other host is not a local path, so the result is undefined and the call counts as
+ * outside.
  */
 function localFilePath(p: string): string | undefined {
   if (!/^file:\/\//i.test(p)) return p;
-  let rest = p.replace(/^file:\/\//i, '');
-  if (/^localhost(?=\/)/i.test(rest)) rest = rest.replace(/^localhost/i, '');
-  else if (rest.length > 0 && !rest.startsWith('/')) return undefined;
+  const rest = stripLocalFileHost(p.replace(/^file:\/\//i, ''));
+  if (rest === undefined) return undefined;
   return rest.replace(/^\/(?=[A-Za-z]:)/, '');
 }
 
