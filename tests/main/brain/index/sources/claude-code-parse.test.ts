@@ -661,4 +661,24 @@ describe('POSIX tool paths', () => {
     expect(texts.join('\n')).not.toContain('OTHER-READ');
     expect(texts[3]).toContain('INSIDE-READ');
   });
+
+  it('reduces a localhost file URI and a URI whose host is not localhost', async () => {
+    const { docs } = await new ClaudeCodeSource(tempDir('cc-host-')).parse(
+      file([
+        use('l1', 'Read', { file_path: 'file://localhost/home/someone/other/x.md' }),
+        result('l1', 'OTHER-LOCALHOST'),
+        use('h1', 'mcp__fs__read_text_file', { uri: 'file://server/share/x.md' }),
+        result('h1', 'OTHER-HOST'),
+        use('i1', 'Read', { file_path: 'file://Localhost/home/someone/project-A/src/a.ts' }),
+        result('i1', 'INSIDE-LOCALHOST'),
+      ]),
+      [root],
+    );
+    const texts = docs.filter((d) => d.kind === 'action').map((d) => d.text);
+    expect(texts[0]).toBe(`Read\n${OUTSIDE_MARK}`);
+    expect(texts[1]).toBe(`mcp__fs__read_text_file\n${OUTSIDE_MARK}`);
+    expect(texts.join('\n')).not.toContain('OTHER-LOCALHOST');
+    expect(texts.join('\n')).not.toContain('OTHER-HOST');
+    expect(texts[2]).toContain('INSIDE-LOCALHOST');
+  });
 });

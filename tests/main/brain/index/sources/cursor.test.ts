@@ -207,6 +207,23 @@ describe('CursorSource.discover', () => {
     expect(ids(found.files)).toEqual(['sharp']);
   });
 
+  it('accepts a file URI whose host is localhost and skips any other host', async () => {
+    const user = tempDir('cursor-localhost-');
+    writeCursorHome(user, {
+      headers: [
+        { composerId: 'local', workspaceId: 'w-local' },
+        { composerId: 'share', workspaceId: 'w-share' },
+      ],
+      data: [{ composerId: 'local' }, { composerId: 'share' }],
+      workspaces: [
+        { id: 'w-local', json: { folder: 'file://localhost/c%3A/proj' } },
+        { id: 'w-share', json: { folder: 'file://server/share/proj' } },
+      ],
+    });
+    const found = await new CursorSource(user).discover([PROJ]);
+    expect(ids(found.files)).toEqual(['local']);
+  });
+
   it('does not accept a file URI with an authority', async () => {
     const user = tempDir('cursor-authority-');
     writeCursorHome(user, {

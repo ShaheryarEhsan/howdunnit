@@ -319,6 +319,7 @@ describe('POSIX absolute paths', () => {
 
   it('keeps program folders under /usr/local and /opt/homebrew, and leaves their data folders outside', () => {
     expect(outsidePath('/usr/local/bin/node', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
+    expect(outsidePath('/usr/local/lib/x', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
     expect(outsidePath('/usr/local/src/other-project/x', POSIX_ROOT, [POSIX_ROOT])).toBe(true);
     expect(outsidePath('/opt/homebrew/lib/node', POSIX_ROOT, [POSIX_ROOT])).toBe(false);
     expect(outsidePath('/opt/homebrew/var/x', POSIX_ROOT, [POSIX_ROOT])).toBe(true);

@@ -418,4 +418,39 @@ describe('file URIs in tool inputs', () => {
     const doc = stored('Read\n{"file_path":"file:///home/someone/project-A/src/a.ts"}\n→ INSIDE-READ');
     expect(restrictStoredDoc(doc, posixRoot, [posixRoot])?.text).toContain('INSIDE-READ');
   });
+
+  it('treats file://localhost/... outside the project as outside, in any host case', () => {
+    expect(
+      touchesOutside('Read', { uri: 'file://localhost/home/someone/other/x.md' }, posixRoot, [posixRoot], {}),
+    ).toBe(true);
+    expect(
+      touchesOutside('Read', { uri: 'file://LOCALHOST/home/someone/other/x.md' }, posixRoot, [posixRoot], {}),
+    ).toBe(true);
+  });
+
+  it('keeps file://localhost/... inside the project', () => {
+    expect(
+      touchesOutside(
+        'Read',
+        { file_path: 'file://Localhost/home/someone/project-A/src/a.ts' },
+        posixRoot,
+        [posixRoot],
+        {},
+      ),
+    ).toBe(false);
+  });
+
+  it('treats a file URI whose host is not localhost as outside', () => {
+    expect(touchesOutside('Read', { uri: 'file://server/share/x.md' }, posixRoot, [posixRoot], {})).toBe(true);
+  });
+
+  it('reduces a stored localhost file URI outside the project', () => {
+    const doc = stored('Read\n{"file_path":"file://localhost/home/someone/other/x.md"}\n→ OTHER-LOCALHOST');
+    expect(restrictStoredDoc(doc, posixRoot, [posixRoot])?.text).toBe(`Read\n${OUTSIDE_MARK}`);
+  });
+
+  it('reduces a stored file URI with another host', () => {
+    const doc = stored('mcp__fs__read_text_file\n{"uri":"file://server/share/x.md"}\n→ OTHER-HOST');
+    expect(restrictStoredDoc(doc, posixRoot, [posixRoot])?.text).toBe(`mcp__fs__read_text_file\n${OUTSIDE_MARK}`);
+  });
 });
