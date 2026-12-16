@@ -1,4 +1,7 @@
 import type { BrowserWindow } from 'electron';
+import { hostPlatform } from '../platform/host';
+import { applyAlwaysOnTop, applyContentProtection, applyFocusable, applySkipTaskbar } from '../platform/window-chrome';
+import { screenShareForBar } from '../../shared/platform';
 import { settings } from '../services/config/settings';
 import { createSecureWindow } from './secure-window';
 import {
@@ -78,7 +81,7 @@ export interface OverlayHooks {
  * is on screen the bar sits at Electron's ordinary always-on-top level.
  */
 function setLevel(w: BrowserWindow): void {
-  w.setAlwaysOnTop(true, mainVisible ? 'floating' : 'screen-saver');
+  applyAlwaysOnTop(w, hostPlatform(), mainVisible ? 'floating' : 'screen-saver');
 }
 
 function syncOverlayLevel(): void {
@@ -128,8 +131,10 @@ export function createOverlay(
       show: false,
     },
     (w) => {
-      // The agreed choice, set before the window can be shown, either way: on excludes it from screen capture (WDA_EXCLUDEFROMCAPTURE).
-      w.setContentProtection(opts.hideFromScreenShare);
+      // The agreed choice, set before the window can be shown. Unavailable systems turn a stored "hidden" into shown
+      // and do not call content protection (T12).
+      const share = screenShareForBar(hostPlatform(), opts.hideFromScreenShare);
+      applyContentProtection(w, hostPlatform(), share.hideFromScreenShare);
       setLevel(w);
       // Shown without activation: it must never take focus from the app the user is in.
       w.once('ready-to-show', () => {
@@ -156,7 +161,7 @@ export function createOverlay(
   listening = false;
   askInputOpen = false;
   win.on('restore', () => {
-    overlay?.setSkipTaskbar(true);
+    if (overlay) applySkipTaskbar(overlay, hostPlatform(), true);
   });
   // The hooks speak for the bar that exists. An old window's late event, once a newer bar has taken its place, must neither
   // end the newer meeting nor bring the main window forward over it.
@@ -273,8 +278,8 @@ export function setOverlayCollapsed(next: boolean): void {
 
 function applyFocus(): void {
   if (!overlay || overlay.isDestroyed()) return;
-  overlay.setFocusable(!listening || askInputOpen);
-  if (!overlay.isMinimized()) overlay.setSkipTaskbar(true); // setFocusable can put the window on the taskbar
+  applyFocusable(overlay, hostPlatform(), !listening || askInputOpen);
+  if (!overlay.isMinimized()) applySkipTaskbar(overlay, hostPlatform(), true); // a focus change can put the window on the taskbar
 }
 
 /** Passive while a meeting listens; focusable again when it ends. */
@@ -286,7 +291,7 @@ export function setOverlayListening(on: boolean): void {
 
 /**
  * The Ask input opens (the user chose to type) or closes. While listening, opening makes the window focusable and
- * focuses it; closing makes it passive again. On Windows setFocusable(false) moves the OS foreground to the taskbar, not back to the meeting app. When not listening the window is focusable anyway.
+ * focuses it; closing makes it passive again. On Windows making the window unfocusable moves the OS foreground to the taskbar, not back to the meeting app. When not listening the window is focusable anyway.
  */
 export function setOverlayAskInput(open: boolean): void {
   if (!overlay || overlay.isDestroyed()) return;

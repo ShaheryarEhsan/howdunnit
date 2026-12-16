@@ -95,17 +95,17 @@ describe('the user model id', () => {
     expect(APP_USER_MODEL_ID).toBe(pkg.build.appId);
   });
 
-  it('a packaged app sets the appId', async () => {
+  it('a packaged app sets the appId on Windows and does not on other systems', async () => {
     h.packaged = true;
     const { applyAppIdentity } = await import('../../../src/main/windows/app-identity');
     applyAppIdentity();
-    expect(h.modelIds).toEqual([APP_USER_MODEL_ID]);
+    expect(h.modelIds).toEqual(process.platform === 'win32' ? [APP_USER_MODEL_ID] : []);
   });
 
-  it('an unpackaged run sets its own id, so the shortcut of an installed copy does not decide its taskbar icon', async () => {
+  it('an unpackaged run sets its own id on Windows, so the shortcut of an installed copy does not decide its taskbar icon', async () => {
     const { applyAppIdentity, appUserModelId } = await import('../../../src/main/windows/app-identity');
     applyAppIdentity();
-    expect(h.modelIds).toEqual([DEV_APP_USER_MODEL_ID]);
+    expect(h.modelIds).toEqual(process.platform === 'win32' ? [DEV_APP_USER_MODEL_ID] : []);
     expect(DEV_APP_USER_MODEL_ID).not.toBe(APP_USER_MODEL_ID);
     expect(appUserModelId(true)).toBe(APP_USER_MODEL_ID);
     expect(appUserModelId(false)).toBe(DEV_APP_USER_MODEL_ID);

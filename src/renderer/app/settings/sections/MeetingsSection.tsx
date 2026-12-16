@@ -3,7 +3,8 @@ import type { Settings } from '../../../../shared/types';
 import type { SettingsProps } from '../../useSettings';
 import { AudioCheck, useAudioCheck } from '../../audio-test/AudioCheck';
 import { SettingSwitch, SettingsGroup } from '../controls';
-import { AUTO_ANSWER_SWITCH, MICROPHONE_SWITCH, SCREEN_SHARE_SWITCH } from '../meeting-switch-words';
+import { AUTO_ANSWER_SWITCH, MICROPHONE_SWITCH } from '../meeting-switch-words';
+import { ScreenShareSwitch } from '../screen-share-switch';
 
 export function toggleMicrophone(settings: Settings, update: SettingsProps['update']): void {
   void update({ meeting: { microphone: !settings.meeting.microphone } });
@@ -55,12 +56,10 @@ export function MeetingsView({
           onChange={() => toggleAutoAnswer(settings, update)}
           tip={AUTO_ANSWER_SWITCH.tip}
         />
-        <SettingSwitch
-          label={SCREEN_SHARE_SWITCH.label}
-          testId="hide-from-share"
+        <ScreenShareSwitch
           checked={settings.meeting.hideFromScreenShare}
           onChange={() => toggleHideFromScreenShare(settings, update)}
-          tip={SCREEN_SHARE_SWITCH.tip}
+          testId="hide-from-share"
         />
       </SettingsGroup>
       <SettingsGroup>{audioCheck}</SettingsGroup>

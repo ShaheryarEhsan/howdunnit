@@ -16,3 +16,9 @@ export const SCREEN_SHARE_SWITCH = {
   label: 'Hide the meeting bar from screen shares',
   tip: 'On: screen shares that respect Windows capture exclusion leave the bar out. Off: people you share your screen with see the bar.',
 } as const;
+
+/** macOS sets the flag, and some screen-share apps still capture the bar. */
+export const SCREEN_SHARE_PARTIAL = 'Some screen-share apps still capture the meeting bar.';
+
+/** Linux does not offer the switch. The sentence names no control. */
+export const SCREEN_SHARE_UNAVAILABLE = 'Hiding the meeting bar from screen shares is not available on this system.';

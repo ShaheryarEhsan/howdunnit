@@ -111,9 +111,17 @@ Enforced in `src/main/services/meeting/meeting.ts`, `src/main/services/meeting/m
 
 ### T12. The bar shows in a screen share against the user's choice, or hides against it
 
-Hiding the bar from screen shares is the user's switch, off by default, shown before every meeting. Its value is part of the agreement. Main sets content protection before the window's first frame; it asks Windows to leave the bar out of captures that honour Windows capture exclusion. Main never changes it while the bar exists, and the setting cannot change during a meeting. The bar's page can neither read nor write it, and the tile, being the same window, keeps it. The main window is not excluded; it hides while a meeting listens.
+Hiding the bar from screen shares is the user's switch, off by default. What it can promise depends on the system (`screenShareHiding`).
 
-Enforced in `src/main/windows/overlay.ts`, `src/shared/bar-settings.ts` and `src/shared/settings-schema.ts`.
+On Windows the switch is offered. Main sets content protection before the window's first frame; it asks Windows to leave the bar out of captures that honour Windows capture exclusion.
+
+On macOS the switch is offered and main still sets content protection before the first frame, but the promise is partial: newer apps that capture with ScreenCaptureKit can include the bar anyway. The screen says so. Whether a recorder on Apple Silicon does so was not checked.
+
+On Linux the switch is not offered and content protection is not set. A stored choice of hidden is turned into shown before the bar is made, and the screen says hiding is not available. No Linux capture-exclusion call is made.
+
+The value that is applied is part of the agreement. Main never changes it while the bar exists, and the setting cannot change during a meeting. The bar's page can neither read nor write it, and the tile, being the same window, keeps whatever was set. The main window is not excluded; it hides while a meeting listens.
+
+Enforced in `src/shared/platform.ts`, `src/main/platform/window-chrome.ts`, `src/main/windows/overlay.ts`, `src/renderer/app/settings/screen-share-switch.tsx`, `src/shared/bar-settings.ts` and `src/shared/settings-schema.ts`.
 
 ### T13. Untrusted paths or refs reach git or a shell
 
