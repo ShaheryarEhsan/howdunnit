@@ -130,6 +130,23 @@ describe('overlay controller', () => {
     expect(capture.endCapture).toHaveBeenCalledTimes(1);
   });
 
+  it('a system-audio track that dies after start reports pc-unavailable and does not end the meeting', async () => {
+    onState(live(1));
+    api.meetingStart.mockResolvedValue({ source: 'loopback', microphone: true, meetingId: 1 });
+    let report: (() => void) | undefined;
+    capture.beginCapture.mockImplementation(async (_source: unknown, opts: { onPcUnavailable?: () => void }) => {
+      report = opts.onPcUnavailable;
+    });
+    await startMeeting();
+    expect(report).toEqual(expect.any(Function));
+    report?.();
+    expect(api.meetingCaptureFailed).toHaveBeenCalledTimes(1);
+    expect(useOverlayStore.getState().failed.pc).toBe(true);
+    expect(useOverlayStore.getState().notices).toEqual(['pc-unavailable']);
+    expect(api.meetingStop).not.toHaveBeenCalled();
+    expect(capture.endCapture).not.toHaveBeenCalled();
+  });
+
   it('a reply for a meeting that main already ended starts nothing', async () => {
     onState({ state: 'idle' });
     await startMeeting();
