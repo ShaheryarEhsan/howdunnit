@@ -181,6 +181,12 @@ export function checkPackage(dir, arch, platform) {
         problems.push(`${posix(e.rel)} is in the package, and is not a supported architecture`);
     }
   }
+  // linux arm64 does not load the x64 guard. Other platforms do not ship it.
+  if (osName === 'linux' && resolved === 'x64') {
+    const guard = ['resources', 'app.asar.unpacked', 'out', 'native', 'linux-x64', 'deny-amx.node'];
+    if (!existsSync(join(dir, ...guard)))
+      problems.push(`${guard.join('/')} is missing: the Linux AMX guard is not unpacked from the archive`);
+  }
   const asar = join(dir, 'resources', 'app.asar');
   if (existsSync(asar)) {
     try {

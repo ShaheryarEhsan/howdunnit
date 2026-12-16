@@ -354,6 +354,13 @@ function platformApp(platform: 'linux' | 'darwin', arch: 'x64' | 'arm64', runtim
   return dir;
 }
 
+function linuxAmxGuard(dir: string): string {
+  const folder = join(dir, 'resources', 'app.asar.unpacked', 'out', 'native', 'linux-x64');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'deny-amx.node'), 'x');
+  return dir;
+}
+
 const LINUX_RUNTIME = ['libonnxruntime.so.1', 'onnxruntime_binding.node'];
 const DARWIN_RUNTIME = ['libonnxruntime.dylib', 'onnxruntime_binding.node'];
 
@@ -383,16 +390,13 @@ describe('check-package on linux and darwin', () => {
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toMatch(/resources\/app\.asar\.unpacked\/out\/native\/linux-x64\/deny-amx\.node/);
 
-    const dir = platformApp('linux', 'x64', LINUX_RUNTIME);
-    const guard = join(dir, 'resources', 'app.asar.unpacked', 'out', 'native', 'linux-x64', 'deny-amx.node');
-    mkdirSync(join(dir, 'resources', 'app.asar.unpacked', 'out', 'native', 'linux-x64'), { recursive: true });
-    writeFileSync(guard, 'x');
+    const dir = linuxAmxGuard(platformApp('linux', 'x64', LINUX_RUNTIME));
     expect(run(['--platform=linux', dir]).status).toBe(0);
     expect(run(['--platform=linux', '--arch=arm64', platformApp('linux', 'arm64', LINUX_RUNTIME)]).status).toBe(0);
   });
 
   it('accepts a linux x64 package and names a missing libonnxruntime.so', () => {
-    expect(run(['--platform=linux', platformApp('linux', 'x64', LINUX_RUNTIME)]).status).toBe(0);
+    expect(run(['--platform=linux', linuxAmxGuard(platformApp('linux', 'x64', LINUX_RUNTIME))]).status).toBe(0);
     const missing = run(['--platform=linux', platformApp('linux', 'x64', ['onnxruntime_binding.node'])]);
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toMatch(/libonnxruntime\.so/);
@@ -502,7 +506,7 @@ describe('check-package on linux and darwin', () => {
   });
 
   it('reads linux from a linux-unpacked folder when --platform is omitted', () => {
-    expect(run([platformApp('linux', 'x64', LINUX_RUNTIME)]).status).toBe(0);
+    expect(run([linuxAmxGuard(platformApp('linux', 'x64', LINUX_RUNTIME))]).status).toBe(0);
   });
 
   it('still rejects a linux runtime inside a win-unpacked folder', () => {
