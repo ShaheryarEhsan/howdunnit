@@ -34,14 +34,21 @@ function known(tests: { file: string; name: string; issue: string; allowPass?: b
   return { tests };
 }
 
-/** Writes a report and a list into a temp folder and runs the check. Strings are written as-is. */
-function check(report: unknown, list: unknown) {
+/** Writes a report and a list into a temp folder and runs the check. Strings are written as-is.
+ *  `vitestExit` is the process status from `vitest run`, when the caller captured one. */
+function check(report: unknown, list: unknown, vitestExit?: number) {
   const dir = tempDir('known-failures-');
   const reportPath = join(dir, 'report.json');
   const listPath = join(dir, 'list.json');
   writeFileSync(reportPath, typeof report === 'string' ? report : JSON.stringify(report));
   writeFileSync(listPath, typeof list === 'string' ? list : JSON.stringify(list));
-  return checkKnownFailures(reportPath, listPath);
+  if (vitestExit === undefined) return checkKnownFailures(reportPath, listPath);
+  const withExit = checkKnownFailures as (
+    reportPath: string,
+    listPath: string,
+    vitestExit: number,
+  ) => ReturnType<typeof checkKnownFailures>;
+  return withExit(reportPath, listPath, vitestExit);
 }
 
 const alpha = '/repo/tests/main/alpha.test.ts';
@@ -271,6 +278,60 @@ describe('checkKnownFailures', () => {
     expect(result.allowed.join('\n')).toContain('group collapses');
   });
 
+  it('fails when Vitest exits non-zero and the report has no failing test', () => {
+    const result = check(
+      vitestReport([{ file: alpha, cases: [{ suite: 'alpha', title: 'passes', status: 'passed' }] }]),
+      known([]),
+      1,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.failed).toBe(0);
+    const problems = result.problems.join('\n');
+    expect(problems).toMatch(/non-zero/i);
+    expect(problems).toMatch(/outside any test/i);
+  });
+
+  it('passes when Vitest exits 0 and every test passed', () => {
+    const result = check(
+      vitestReport([{ file: alpha, cases: [{ suite: 'alpha', title: 'passes', status: 'passed' }] }]),
+      known([]),
+      0,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.problems.join('\n')).not.toMatch(/outside any test/i);
+  });
+
+  it('passes when Vitest exits non-zero and every failure is listed', () => {
+    const result = check(
+      vitestReport([{ file: alpha, cases: [{ suite: 'alpha', title: 'fails closed', status: 'failed' }] }]),
+      known([{ file: alphaRel, name: 'alpha fails closed', issue: '#46' }]),
+      1,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.allowed.join('\n')).toContain('alpha fails closed');
+    expect(result.problems.join('\n')).not.toMatch(/outside any test/i);
+  });
+
+  it('does not count a todo test as a failure', () => {
+    const result = check(
+      vitestReport([{ file: alpha, cases: [{ suite: 'alpha', title: 'later', status: 'todo' }] }]),
+      known([]),
+      0,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.failed).toBe(0);
+    expect(result.problems).toEqual([]);
+  });
+
+  it('passes when an allowPass entry is skipped', () => {
+    const result = check(
+      vitestReport([{ file: alpha, cases: [{ suite: 'embedder', title: 'drifts', status: 'skipped' }] }]),
+      known([{ file: alphaRel, name: 'embedder drifts', issue: '#48', allowPass: true }]),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.problems).toEqual([]);
+  });
+
   it('fails when a Playwright report carries a run error and no test failed', () => {
     const result = check({ suites: [], errors: [{ message: 'browser missing' }] }, known([]));
     expect(result.ok).toBe(false);
@@ -330,5 +391,27 @@ describe('check-known-failures command line', () => {
     const unknown = run(['--report', listPath, '--list', listPath, '--continue']);
     expect(unknown.status).not.toBe(0);
     expect(unknown.out).toContain('--continue');
+  });
+
+  it('exits 0 for --vitest-exit 0 when the report has no failure', () => {
+    const { reportPath, listPath } = files(
+      vitestReport([{ file: alpha, cases: [{ title: 'passes', status: 'passed' }] }]),
+      known([]),
+    );
+    const result = run(['--report', reportPath, '--list', listPath, '--vitest-exit', '0']);
+    expect(result.status).toBe(0);
+    expect(result.out).not.toMatch(/outside any test/i);
+  });
+
+  it('exits non-zero when --vitest-exit is missing its value or is not a whole number', () => {
+    const { reportPath, listPath } = files(vitestReport([]), known([]));
+    const missing = run(['--report', reportPath, '--list', listPath, '--vitest-exit']);
+    expect(missing.status).not.toBe(0);
+    expect(missing.out).toMatch(/--vitest-exit needs an exit code/);
+
+    const bad = run(['--report', reportPath, '--list', listPath, '--vitest-exit', 'nope']);
+    expect(bad.status).not.toBe(0);
+    expect(bad.out).toContain('nope');
+    expect(bad.out).not.toMatch(/Unknown flag/);
   });
 });
