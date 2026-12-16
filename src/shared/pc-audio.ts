@@ -34,6 +34,16 @@ export function systemVersionOf(proc: { getSystemVersion?: () => string }): stri
   }
 }
 
+/** The capture source a meeting uses when no end-to-end override is set. */
+export function defaultCaptureSource(platform: string, osVersion: string, arch: string): 'loopback' | 'unavailable' {
+  return pcAudioMode(platform, osVersion, arch) === 'loopback' ? 'loopback' : 'unavailable';
+}
+
+/** The query the audio-check page reads. Empty when this host uses loopback. */
+export function pcAudioQuery(platform: string, osVersion: string, arch: string): string {
+  return pcAudioMode(platform, osVersion, arch) === 'loopback' ? '' : 'pc=0';
+}
+
 function parseMacVersion(raw: string): { major: number; minor: number } | null {
   const match = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(raw.trim());
   if (!match) return null;

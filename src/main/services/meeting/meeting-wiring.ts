@@ -1,6 +1,6 @@
 import { IPC } from '../../../shared/ipc-contract';
 import { isMeetingRunning } from '../../../shared/meeting-state';
-import { pcAudioMode, systemVersionOf } from '../../../shared/pc-audio';
+import { defaultCaptureSource, systemVersionOf } from '../../../shared/pc-audio';
 import type { CaptureSource, MeetingEnded } from '../../../shared/types';
 import { getMainWindow, hideMainWindow } from '../../windows/main-window';
 import { closeBar, createBar, type BarWatch } from '../../windows/open-overlay';
@@ -140,10 +140,7 @@ export function realMeetingDeps(
       meetingEndHook(windows)(end);
     },
     captureSource: () =>
-      o.captureSource ??
-      (pcAudioMode(process.platform, systemVersionOf(process), process.arch) === 'loopback'
-        ? 'loopback'
-        : 'unavailable'),
+      o.captureSource ?? defaultCaptureSource(process.platform, systemVersionOf(process), process.arch),
     windowChars: () => settings().get().transcript.windowChars,
     emitState: (s) => sendToOverlay(IPC.evMeetingState, s),
     emitTranscript: (t) => sendToOverlay(IPC.evMeetingTranscript, t),
