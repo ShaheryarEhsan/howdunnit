@@ -56,6 +56,11 @@ describe('pcAudioMode', () => {
     expect(pcAudioMode('linux', version, arch)).toBe('unavailable');
   });
 
+  it.each(['freebsd', 'aix'])('%s is unavailable', (platform) => {
+    expect(pcAudioMode(platform, '14.2.0', 'arm64')).toBe('unavailable');
+    expect(pcAudioMode(platform, '', 'x64')).toBe('unavailable');
+  });
+
   it('darwin arm64 14.1 is unavailable and 14.2 is loopback', () => {
     expect(pcAudioMode('darwin', '14.1.0', 'arm64')).toBe('unavailable');
     expect(pcAudioMode('darwin', '14.1.9', 'arm64')).toBe('unavailable');
