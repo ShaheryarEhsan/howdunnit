@@ -106,6 +106,37 @@ describe('linux safeStorage backend', () => {
     },
   );
 
+  it('stores a key on Linux when getSelectedStorageBackend is missing', async () => {
+    usePlatform('linux');
+    const storage = safeStorage as { getSelectedStorageBackend?: unknown };
+    const readBackend = storage.getSelectedStorageBackend;
+    storage.getSelectedStorageBackend = undefined;
+    try {
+      await setSecret('anthropic', STORED);
+      expect(getSecret('anthropic')).toBe(STORED);
+      const onDisk = readFileSync(join(h.dir, 'secrets.json'), 'utf8');
+      expect(onDisk).not.toContain(STORED);
+      expect(safeStorage.encryptStringAsync).toHaveBeenCalled();
+      await initSecrets();
+      expect(getSecret('anthropic')).toBe(STORED);
+    } finally {
+      storage.getSelectedStorageBackend = readBackend;
+    }
+  });
+
+  it.each([
+    ['a number', 3],
+    ['an object', {}],
+  ] as const)('refuses to store a key when the Linux backend is %s', async (_label, backend) => {
+    usePlatform('linux');
+    vi.mocked(safeStorage.getSelectedStorageBackend).mockImplementation(() => backend as 'gnome_libsecret');
+    await expect(setSecret('anthropic', STORED)).rejects.toThrow(/Secure key storage is unavailable/);
+    expect(safeStorage.encryptStringAsync).not.toHaveBeenCalled();
+    expect(getSecret('anthropic')).toBeNull();
+    expect(existsSync(join(h.dir, 'secrets.json'))).toBe(false);
+    expect(existsSync(join(h.dir, 'secrets.json.tmp'))).toBe(false);
+  });
+
   it('refuses to store a key when the Linux backend cannot be read, and logs do not contain it', async () => {
     usePlatform('linux');
     const secret = ['synthetic', 'logged', 'value'].join('-');
