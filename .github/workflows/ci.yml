@@ -120,52 +120,6 @@ jobs:
             npx vitest run tests/main/brain/embed/embedder.test.ts
           done
 
-  # Throwaway measurements for the embedder spike. Removed once the numbers are recorded.
-  embedder-spike:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest, windows-11-arm, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Apple Silicon
-        if: matrix.os == 'macos-15'
-        run: |
-          uname -m
-          test "$(uname -m)" = "arm64"
-      - run: npm ci
-        env:
-          ONNXRUNTIME_NODE_INSTALL: skip
-      - name: Session options
-        shell: bash
-        run: |
-          set -euo pipefail
-          specs=(
-            "same default"
-            "same intra1"
-            "same intra1-inter1"
-            "long default"
-            "long intra1"
-            "cross default"
-            "cross intra1"
-            "sentences default"
-            "sentences intra1"
-            "time default"
-            "time intra1"
-          )
-          if [ "$(uname -s)" = "Linux" ]; then
-            specs+=("same graph-disabled" "same graph-basic" "same no-mem-pattern" "same no-arena" "same no-mem")
-          fi
-          for spec in "${specs[@]}"; do
-            node scripts/embedder-determinism-probe.mjs $spec
-          done
-
   # Fails a pull request that brings in a dependency with a known high or critical advisory. It looks only at what the
   # pull request changes; the audit step above covers what is already shipped.
   dependency-review:
