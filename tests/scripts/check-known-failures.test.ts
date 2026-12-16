@@ -242,6 +242,35 @@ describe('checkKnownFailures', () => {
     expect(extra.problems.join('\n')).toContain('group collapses');
   });
 
+  it('matches a Playwright report whose file path is only the spec name', () => {
+    const report = {
+      suites: [
+        {
+          title: 'bar.spec.ts',
+          file: 'bar.spec.ts',
+          specs: [],
+          suites: [
+            {
+              title: 'group',
+              file: 'bar.spec.ts',
+              specs: [
+                {
+                  title: 'collapses',
+                  ok: false,
+                  tests: [{ status: 'unexpected', expectedStatus: 'passed' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      errors: [],
+    };
+    const result = check(report, known([{ file: 'tests/e2e/bar.spec.ts', name: 'group collapses', issue: '#47' }]));
+    expect(result.ok).toBe(true);
+    expect(result.allowed.join('\n')).toContain('group collapses');
+  });
+
   it('fails when a Playwright report carries a run error and no test failed', () => {
     const result = check({ suites: [], errors: [{ message: 'browser missing' }] }, known([]));
     expect(result.ok).toBe(false);
