@@ -549,7 +549,7 @@ function epoch(value: unknown): number | undefined {
 
 /**
  * Cursor's user folder for one system. Windows is `%APPDATA%\Cursor\User`, or `<home>\AppData\Roaming\Cursor\User`
- * when APPDATA is unset. macOS is `<home>/Library/Application Support/Cursor/User`. Linux is
+ * when APPDATA is unset or empty. macOS is `<home>/Library/Application Support/Cursor/User`. Linux is
  * `<XDG_CONFIG_HOME>/Cursor/User` when that variable is an absolute path, and `<home>/.config/Cursor/User` when it
  * is unset, empty or relative.
  */
@@ -559,7 +559,7 @@ export function cursorUserDir(
   home: string,
 ): string {
   if (platform === 'win32') {
-    const base = env.APPDATA ?? win32.join(home, 'AppData', 'Roaming');
+    const base = env.APPDATA || win32.join(home, 'AppData', 'Roaming');
     return win32.join(base, 'Cursor', 'User');
   }
   if (platform === 'darwin') return posix.join(home, 'Library', 'Application Support', 'Cursor', 'User');

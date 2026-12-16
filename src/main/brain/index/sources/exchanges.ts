@@ -538,8 +538,15 @@ export function stripLocalFileHost(rest: string): string | undefined {
  */
 function localFilePath(p: string): string | undefined {
   if (!/^file:\/\//i.test(p)) return p;
-  const rest = stripLocalFileHost(p.replace(/^file:\/\//i, ''));
+  let rest = stripLocalFileHost(p.replace(/^file:\/\//i, ''));
   if (rest === undefined) return undefined;
+  // A query or fragment is not part of the path. Decode after that, so `%2F` and `%2e` cannot hide `..`.
+  if (/[?#]/.test(rest)) return undefined;
+  try {
+    rest = decodeURIComponent(rest);
+  } catch {
+    return undefined;
+  }
   return rest.replace(/^\/(?=[A-Za-z]:)/, '');
 }
 

@@ -33,8 +33,10 @@ function isPosixAbsolute(p: string): boolean {
 
 /** True when `p` is `root` or inside it. A sibling that only shares a prefix is not inside. */
 export function isInside(p: string, root: string): boolean {
-  // A POSIX address keeps its case on Windows too. Drive and UNC strings stay on the win32 rules.
-  if (isPosixAbsolute(p) && isPosixAbsolute(root)) return posixRules.isInside(p, root);
+  // A POSIX address keeps its case on Windows too. On Windows both rule sets must agree, so a
+  // backslash segment cannot be inside under POSIX and outside under win32.
+  if (isPosixAbsolute(p) && isPosixAbsolute(root))
+    return posixRules.isInside(p, root) && (process.platform !== 'win32' || win32Rules.isInside(p, root));
   if (process.platform !== 'win32' && isWin32Shaped(p) !== isWin32Shaped(root)) return false;
   return rulesForString(root).isInside(p, root);
 }

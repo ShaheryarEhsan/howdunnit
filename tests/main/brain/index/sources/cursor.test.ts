@@ -15,9 +15,8 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
-import * as cursorApi from '../../../../../src/main/brain/index/sources/cursor';
 import { isInside } from '../../../../../src/main/brain/index/paths';
-import { CursorSource } from '../../../../../src/main/brain/index/sources/cursor';
+import { CursorSource, cursorUserDir } from '../../../../../src/main/brain/index/sources/cursor';
 import type { SessionFile } from '../../../../../src/main/brain/index/sources/types';
 import { posixFolderUri, writeCursorHome } from '../../../../helpers/cursor-db';
 import { createCursorFixture, cursorFolderUri } from '../../../../helpers/cursor-fixture';
@@ -1110,14 +1109,6 @@ describe('CursorSource surface', () => {
   });
 });
 
-type UserDirFn = (
-  platform: NodeJS.Platform,
-  env: { APPDATA?: string; XDG_CONFIG_HOME?: string },
-  home: string,
-) => string;
-
-const cursorUserDir = (cursorApi as { cursorUserDir?: UserDirFn }).cursorUserDir;
-
 describe('cursorUserDir', () => {
   const winHome = 'C:\\Users\\someone';
   const winAppData = 'C:\\Users\\someone\\AppData\\Roaming';
@@ -1189,7 +1180,7 @@ describe('cursorUserDir', () => {
       expected: `${linuxHome}/.config/Cursor/User`,
     },
   ])('$name', ({ platform, env, home, expected }) => {
-    expect(cursorUserDir?.(platform, env, home)).toBe(expected);
+    expect(cursorUserDir(platform, env, home)).toBe(expected);
   });
 });
 
