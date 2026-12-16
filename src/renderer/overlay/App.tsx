@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { prettyAccelerator } from '../common/accelerator';
+import { rendererPlatform } from '../common/host-platform';
 import { fontSizePatch, opacityPatch } from '../common/meeting-bar';
 import { microphoneChoices, microphoneListState, outputName } from '../common/devices';
 import { useAsk } from '../common/useAsk';
@@ -100,8 +101,9 @@ export function App(): React.JSX.Element {
   const { askHeard, askAuto } = ask;
   useAnswerKeys({ listening, projectId, askHeard, askAuto });
 
-  const accelerator = prettyAccelerator(s.hotkeys.askNow);
-  const collapseKey = prettyAccelerator(s.hotkeys.toggleVisibility);
+  const platform = rendererPlatform();
+  const accelerator = prettyAccelerator(s.hotkeys.askNow, platform);
+  const collapseKey = prettyAccelerator(s.hotkeys.toggleVisibility, platform);
   const style = {
     '--bar-alpha': view.alpha.bar,
     '--card-alpha': view.alpha.card,

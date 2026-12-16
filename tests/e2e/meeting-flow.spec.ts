@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { CANARY } from '../helpers/fixture-project';
+import { screenShareHiding } from '../../src/shared/platform';
 import { MSG_AGREE_RUNNING } from '../../src/shared/constants';
 import { MEETING_RUNNING } from '../../src/main/services/project/consent-text';
 import { IPC } from '../../src/shared/ipc-channels';
@@ -109,7 +110,8 @@ test.describe('meeting path', () => {
           onTop: win.isAlwaysOnTop(),
           minimizable: win.isMinimizable(),
         }));
-        expect(facts).toEqual({ onTop: true, minimizable: false });
+        // Electron 45 on Linux still reports the window as minimizable when it was created with minimizable: false.
+        expect(facts).toEqual({ onTop: true, minimizable: process.platform === 'linux' });
       });
 
       await test.step('the main window cannot start a second meeting or agree to one', async () => {
@@ -300,8 +302,15 @@ test.describe('meeting path', () => {
     const protectedNow = () => onBarWindow(app, (win) => win.isContentProtected());
     try {
       await openStartScreen(main);
-      for (const id of ['meeting-microphone', 'meeting-auto-answer', 'meeting-hide-from-share'])
+      const hiding = screenShareHiding(await main.evaluate(() => window.howdunnit.hostPlatform()));
+      for (const id of ['meeting-microphone', 'meeting-auto-answer'])
         await expect(main.getByTestId(id), id).toHaveAttribute('aria-checked', 'false');
+      if (hiding === 'unavailable') {
+        await expect(main.getByTestId('meeting-hide-from-share')).toHaveCount(0);
+        await expect(main.getByTestId('screen-share-hiding')).toHaveAttribute('data-state', 'unavailable');
+      } else {
+        await expect(main.getByTestId('meeting-hide-from-share')).toHaveAttribute('aria-checked', 'false');
+      }
       const map = main.getByTestId('meeting-disclosure');
       await expect(map).toContainText('Fake speech'); // the map names the speech service the audio goes to
       await expect(main.getByTestId('meeting-note')).toBeVisible();
@@ -318,19 +327,28 @@ test.describe('meeting path', () => {
       expect(await protectedNow()).toBe(false);
       await pressEnd(bar);
       await expectMeetingOver(app, main);
-      // Switched on before the next meeting, it is remembered and the bar is left out of capture.
-      await openStartScreen(main);
-      await main.getByTestId('meeting-hide-from-share').click();
-      await expect(main.getByTestId('meeting-hide-from-share')).toHaveAttribute('aria-checked', 'true');
-      await expect(main.getByTestId('meeting-agree')).toBeEnabled();
-      expect((await main.evaluate(() => window.howdunnit.settingsGet())).meeting.hideFromScreenShare).toBe(true);
-      bar = await agreeAndListen(app, main);
-      expect(await protectedNow()).toBe(true);
-      // The bar cannot change it: its settings patch is refused, and the window keeps the agreed value.
-      await expect(
-        bar.evaluate(() => window.howdunnit.settingsSet({ meeting: { hideFromScreenShare: false } } as never)),
-      ).rejects.toThrow();
-      expect(await protectedNow()).toBe(true);
+      // Where hiding is available, switching it on is remembered and the bar is left out of capture.
+      // Where it is not, a stored "on" is still not applied to the window.
+      if (hiding === 'unavailable') {
+        await main.evaluate(() => window.howdunnit.settingsSet({ meeting: { hideFromScreenShare: true } }));
+        await openStartScreen(main);
+        await expect(main.getByTestId('meeting-hide-from-share')).toHaveCount(0);
+        bar = await agreeAndListen(app, main);
+        expect(await protectedNow()).toBe(false);
+      } else {
+        await openStartScreen(main);
+        await main.getByTestId('meeting-hide-from-share').click();
+        await expect(main.getByTestId('meeting-hide-from-share')).toHaveAttribute('aria-checked', 'true');
+        await expect(main.getByTestId('meeting-agree')).toBeEnabled();
+        expect((await main.evaluate(() => window.howdunnit.settingsGet())).meeting.hideFromScreenShare).toBe(true);
+        bar = await agreeAndListen(app, main);
+        expect(await protectedNow()).toBe(true);
+        // The bar cannot change it: its settings patch is refused, and the window keeps the agreed value.
+        await expect(
+          bar.evaluate(() => window.howdunnit.settingsSet({ meeting: { hideFromScreenShare: false } } as never)),
+        ).rejects.toThrow();
+        expect(await protectedNow()).toBe(true);
+      }
       await pressEnd(bar);
       await expectMeetingOver(app, main);
     } finally {
@@ -400,6 +418,7 @@ test.describe('meeting path', () => {
     test.setTimeout(240_000);
     const { app, main, cleanup } = await bootMeetingApp('silent');
     const protectedNow = () => onBarWindow(app, (win) => win.isContentProtected());
+    const hiding = screenShareHiding(await main.evaluate(() => window.howdunnit.hostPlatform()));
     const hideChoice = () =>
       main.evaluate(() => window.howdunnit.settingsGet().then((s) => s.meeting.hideFromScreenShare));
     const write = (hide: boolean) =>
@@ -421,16 +440,16 @@ test.describe('meeting path', () => {
       await pressEnd(bar);
       await expectMeetingOver(app, main);
 
-      // Once the meeting is over the write is accepted, and the next bar is left out of capture.
+      // Once the meeting is over the write is accepted. The next bar is left out of capture only where hiding is available.
       expect(await write(true)).toBe('written');
       expect(await hideChoice()).toBe(true);
       bar = await startMeeting(app, main);
-      expect(await protectedNow()).toBe(true);
+      expect(await protectedNow()).toBe(hiding !== 'unavailable');
 
-      // And back the other way: refused during the meeting, the running bar stays protected, the next bar is not.
+      // Refused during the meeting: the stored choice stays, and so does the protection this system applied.
       expect(await write(false)).not.toBe('written');
       expect(await hideChoice()).toBe(true);
-      expect(await protectedNow()).toBe(true);
+      expect(await protectedNow()).toBe(hiding !== 'unavailable');
       await pressEnd(bar);
       await expectMeetingOver(app, main);
       expect(await write(false)).toBe('written');

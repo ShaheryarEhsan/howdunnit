@@ -98,16 +98,19 @@ describe('window chrome on darwin', () => {
 });
 
 describe('window chrome on linux', () => {
-  it('does not call methods Electron 45 marks as macOS and Windows only, and passes no level', () => {
+  it('skips capture and taskbar methods, passes no level, and still sets focusable', () => {
     const bar = chrome();
     applyContentProtection(bar.win, 'linux', true);
     applyAlwaysOnTop(bar.win, 'linux', 'screen-saver');
     applySkipTaskbar(bar.win, 'linux', true);
     applyFocusable(bar.win, 'linux', false);
-    expect(bar.calls).toEqual([{ name: 'setAlwaysOnTop', args: [true] }]);
+    expect(bar.calls).toEqual([
+      { name: 'setAlwaysOnTop', args: [true] },
+      { name: 'setFocusable', args: [false] },
+    ]);
   });
 
-  it('a missing method is not called and does not throw', () => {
+  it('does not call a missing capture or taskbar method, and a missing focusable method does not throw', () => {
     const touched: string[] = [];
     const win = new Proxy(
       {},
@@ -123,7 +126,7 @@ describe('window chrome on linux', () => {
     expect(() => applyFocusable(win, 'linux', false)).not.toThrow();
     expect(touched).not.toContain('setContentProtection');
     expect(touched).not.toContain('setSkipTaskbar');
-    expect(touched).not.toContain('setFocusable');
+    expect(touched).toContain('setFocusable');
   });
 });
 
@@ -135,7 +138,10 @@ describe('window chrome on an unknown platform', () => {
     applySkipTaskbar(bar.win, 'freebsd', true);
     applyFocusable(bar.win, 'freebsd', false);
     applyAppUserModelId('freebsd', () => undefined, 'dev.howdunnit.app');
-    expect(bar.calls).toEqual([{ name: 'setAlwaysOnTop', args: [true] }]);
+    expect(bar.calls).toEqual([
+      { name: 'setAlwaysOnTop', args: [true] },
+      { name: 'setFocusable', args: [false] },
+    ]);
   });
 });
 

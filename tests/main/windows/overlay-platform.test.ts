@@ -95,14 +95,14 @@ describe('overlay platform calls', () => {
     expect(named('setAlwaysOnTop')).toEqual([{ name: 'setAlwaysOnTop', args: [true, 'screen-saver'] }]);
   });
 
-  it('on linux does not call macOS and Windows only methods and passes no level', async () => {
+  it('on linux skips capture and the taskbar, passes no level, and still clears focus while listening', async () => {
     usePlatform('linux');
     await load();
     overlay.createOverlay({}, WORK, screen, { hideFromScreenShare: true });
     overlay.setOverlayListening(true);
     expect(named('setContentProtection')).toEqual([]);
     expect(named('setSkipTaskbar')).toEqual([]);
-    expect(named('setFocusable')).toEqual([]);
+    expect(named('setFocusable')).toEqual([{ name: 'setFocusable', args: [false] }]);
     expect(named('setAlwaysOnTop')).toEqual([{ name: 'setAlwaysOnTop', args: [true] }]);
   });
 
