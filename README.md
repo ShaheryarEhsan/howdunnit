@@ -81,11 +81,13 @@ npm run setup
 
 Setup packs an AppImage and copies it to `~/.local/bin/howdunnit.AppImage`. It also writes `~/.local/share/applications/howdunnit.desktop`, so the app shows in the application menu. Open Howdunnit from that menu after installation. The AppImage uses a runtime that does not need `libfuse2`.
 
+PC audio is not available on Linux. A meeting still runs; that source stays off.
+
 **Update** from the clone with `git fetch --tags`, `git checkout <new version tag>`, `npm ci`, `npm run setup`. **Uninstall** by deleting `~/.local/bin/howdunnit.AppImage` and `~/.local/share/applications/howdunnit.desktop`. App data remains in `$XDG_CONFIG_HOME/howdunnit`, or `~/.config/howdunnit` when that variable is unset.
 
 ### macOS
 
-Apple Silicon (arm64) only. Intel Macs are not supported. `node -p "process.arch"` must print `arm64` before you run setup.
+Apple Silicon (arm64) only, on macOS 13.0 or later. Intel Macs are not supported. `node -p "process.arch"` must print `arm64` before you run setup. The app asks to listen to audio playing on the Mac only on Apple Silicon with macOS 14.2 or later. On an earlier macOS that source stays off.
 
 ```bash
 git clone https://github.com/TehreemFarooqi/howdunnit
@@ -100,6 +102,15 @@ Setup packs the app and copies `howdunnit.app` to `~/Applications`. Open it from
 **Update** from the clone with `git fetch --tags`, `git checkout <new version tag>`, `npm ci`, `npm run setup`. **Uninstall** by moving `~/Applications/howdunnit.app` to the Trash. App data remains in `~/Library/Application Support/howdunnit`.
 
 [Setup and data removal](docs/getting-started.md#update-or-uninstall)
+
+## Open an unsigned Mac build
+
+The Mac package is an unsigned disk image and zip for Apple silicon (arm64) only. Intel Macs are not supported. The package names macOS 13 as its minimum. Listening to audio playing on the Mac is not available before macOS 14.2. Gatekeeper blocks an unsigned app that came from another computer until you allow it.
+
+1. Open the `.dmg` and drag howdunnit to Applications, or unzip the `.zip`.
+2. The first open is refused. Control-click howdunnit, choose **Open**, then **Open**. If that choice is not offered, open **System Settings → Privacy & Security** and choose **Open Anyway**.
+
+Allowing the app is your choice. It does not change what the app sends.
 
 ## Try the sample project
 
@@ -131,7 +142,7 @@ Changing your answer provider also changes where existing projects send data. Ch
 - Project notes reflect the last preparation. After editing the repo, select **Catch up on changes**.
 - Git history includes commit messages and changed file names, not diffs. Information found only in a README or runbook can be missed.
 - Cursor chats are matched to a project by their folder. A chat opened in a multi-root or remote workspace is not used.
-- Howdunnit runs on Windows 10 and 11 (x64 or arm64), Linux (x64 or arm64), and macOS on Apple Silicon (arm64). Intel Macs are not supported. The package setup builds is unsigned. See the [roadmap](docs/roadmap.md) for planned features.
+- Howdunnit runs on Windows 10 and 11 (x64 or arm64), Linux (x64 or arm64), and macOS 13 or later on Apple Silicon (arm64). Intel Macs are not supported. The app asks for PC audio on Windows, and on Apple Silicon when macOS is 14.2 or later. It does not ask on Linux. The package setup builds is unsigned. An unsigned Mac app from another computer stays blocked until Gatekeeper is allowed to open it. See the [roadmap](docs/roadmap.md) for planned features.
 
 ## How it works
 

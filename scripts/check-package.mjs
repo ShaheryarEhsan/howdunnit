@@ -7,6 +7,7 @@ import { Buffer } from 'node:buffer';
 import { closeSync, existsSync, openSync, readSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { asarLeakProblems, listAsarEntries } from './mac-package.mjs';
 
 const ONNX = join('resources', 'app.asar.unpacked', 'node_modules', 'onnxruntime-node');
 const RUNTIME_ROOT = join(ONNX, 'bin', 'napi-v6');
@@ -180,7 +181,15 @@ export function checkPackage(dir, arch, platform) {
         problems.push(`${posix(e.rel)} is in the package, and is not a supported architecture`);
     }
   }
-  problems.push(...archiveLeaks(join(dir, 'resources', 'app.asar')));
+  const asar = join(dir, 'resources', 'app.asar');
+  if (existsSync(asar)) {
+    try {
+      problems.push(...asarLeakProblems(listAsarEntries(asar)));
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+    }
+  }
+  problems.push(...archiveLeaks(asar));
   return problems;
 }
 

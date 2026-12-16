@@ -66,6 +66,7 @@
     "toolsets": {
       "appimage": "1.0.3"
     },
+    "beforePack": "./scripts/mac-package.mjs",
     "win": {
       "icon": "build/icon.ico",
       "target": [
@@ -102,8 +103,29 @@
       "allowToChangeInstallationDirectory": true
     },
     "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "design-system/assets/Logo/app-icon.svg",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "defaultArch": "arm64",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
       "extendInfo": {
-        "NSAudioCaptureUsageDescription": "Howdunnit listens to system audio during a meeting so it can hear the other people on the call."
+        "NSAudioCaptureUsageDescription": "Howdunnit listens to audio playing on this Mac during a meeting you start, to transcribe what other people say.",
+        "NSMicrophoneUsageDescription": "Howdunnit uses the microphone during a meeting you start, when you turn the microphone on, to transcribe what you say."
       },
       "files": [
         "out/**",
