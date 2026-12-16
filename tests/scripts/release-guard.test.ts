@@ -1,5 +1,7 @@
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { decideGuard, shouldCreateRelease } from '../../scripts/release-guard.mjs';
+import { fromRoot } from '../helpers/paths';
 
 const onMain = { eventName: 'push', refName: 'v1.2.3', version: '1.2.3', onMain: true } as const;
 
@@ -52,6 +54,35 @@ describe('decideGuard', () => {
     expect(decideGuard({ ...onMain, refName: '' }).reason).toBe('version-mismatch');
     expect(decideGuard({ ...onMain, eventName: 'pull_request' }).reason).toBe('invalid');
     expect(decideGuard({ ...onMain, eventName: '' }).reason).toBe('invalid');
+  });
+});
+
+describe('command line', () => {
+  const script = fromRoot('scripts/release-guard.mjs');
+
+  function run(env: Record<string, string>) {
+    return spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, ...env } });
+  }
+
+  it('accepts a dry run and refuses a dispatch that is not one', () => {
+    const dry = run({
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      GITHUB_REF_NAME: 'feat/example',
+      RELEASE_DRY_RUN: 'true',
+    });
+    expect(dry.status).toBe(0);
+    const refused = run({
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      GITHUB_REF_NAME: 'v1.2.3',
+      RELEASE_DRY_RUN: 'false',
+    });
+    expect(refused.status).not.toBe(0);
+    const missing = run({
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      GITHUB_REF_NAME: 'feat/example',
+      RELEASE_DRY_RUN: '',
+    });
+    expect(missing.status).not.toBe(0);
   });
 });
 

@@ -159,10 +159,15 @@ export function parseWorkflowYaml(source: string): YamlMap {
     const indent = raw.search(/\S/);
     const body = stripComment(raw.slice(indent)).trim();
     popTo(indent);
-    if (body.startsWith('-')) {
+    if (body === '-' || body.startsWith('- ')) {
       const frame = top();
       if (!frame.seq) throw new Error(`A list item is not inside a list: ${body}`);
-      const rest = body.slice(1).trim();
+      const rest = body === '-' ? '' : body.slice(2).trim();
+      if (rest !== '' && !splitKey(rest)) {
+        frame.seq.push(parseScalar(rest));
+        index++;
+        continue;
+      }
       const item: YamlMap = {};
       frame.seq.push(item);
       stack.push({ indent, map: item });
@@ -305,6 +310,7 @@ jobs:
     expect(steps[0].uses).toBe('actions/checkout@0123456789abcdef0123456789abcdef01234567');
     expect(steps[0].with).toEqual({ 'fetch-depth': 0 });
     expect(steps[1].run).toBe('echo hello\necho again');
+    expect(parseWorkflowYaml('choices:\n  - none\n  - linux\n').choices).toEqual(['none', 'linux']);
   });
 
   it('rejects a tab, an unclosed flow value and a line that is not a key', () => {

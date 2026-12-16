@@ -8,5 +8,6 @@ export type KnownFailureCheck = {
   skipped: number;
 };
 
-/** Compares the report at `reportPath` with the known-failures list at `listPath`. */
-export function checkKnownFailures(reportPath: string, listPath: string): KnownFailureCheck;
+/** Compares the report at `reportPath` with the known-failures list at `listPath`.
+ *  `vitestExit`, when passed, is the Vitest process status. */
+export function checkKnownFailures(reportPath: string, listPath: string, vitestExit?: number): KnownFailureCheck;
