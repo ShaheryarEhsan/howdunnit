@@ -110,8 +110,7 @@ test.describe('meeting path', () => {
           onTop: win.isAlwaysOnTop(),
           minimizable: win.isMinimizable(),
         }));
-        // Electron 45 on Linux still reports the window as minimizable when it was created with minimizable: false.
-        expect(facts).toEqual({ onTop: true, minimizable: process.platform === 'linux' });
+        expect(facts).toEqual({ onTop: true, minimizable: false });
       });
 
       await test.step('the main window cannot start a second meeting or agree to one', async () => {

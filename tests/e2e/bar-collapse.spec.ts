@@ -77,8 +77,7 @@ test.describe('the bar collapses to a tile', () => {
           visible: true,
           alwaysOnTop: true,
           minimized: false,
-          // Electron 45 on Linux still reports the window as minimizable when it was created with minimizable: false.
-          minimizable: process.platform === 'linux',
+          minimizable: false,
           focusable: false,
         });
         expect([tile.bounds.x, tile.bounds.y]).toEqual([first.bounds.x, first.bounds.y]);
