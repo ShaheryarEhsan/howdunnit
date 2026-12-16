@@ -67,6 +67,9 @@
         "nsis"
       ],
       "files": [
+        "out/**",
+        "!out/THIRD_PARTY_NOTICES.txt",
+        "!out/main/testing/**",
         "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
         "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}"
       ]
@@ -80,6 +83,9 @@
         "deb"
       ],
       "files": [
+        "out/**",
+        "!out/THIRD_PARTY_NOTICES.txt",
+        "!out/main/testing/**",
         "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
         "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}",
         "!node_modules/onnxruntime-node/bin/napi-v6/linux/!(${arch})${/*}"
@@ -87,6 +93,9 @@
     },
     "mac": {
       "files": [
+        "out/**",
+        "!out/THIRD_PARTY_NOTICES.txt",
+        "!out/main/testing/**",
         "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}",
         "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}",
         "!node_modules/onnxruntime-node/bin/napi-v6/darwin/!(${arch})${/*}"
