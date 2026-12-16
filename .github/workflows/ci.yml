@@ -108,20 +108,23 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
-      # Vitest exits non-zero when a listed test fails. The shell must reach the checker,
-      # which fails the job for a new failure, a stale entry, or a missing report.
+      # Vitest exits non-zero when a listed test fails. The checker keeps that status:
+      # listed failures still pass, and a non-zero status with no failing test does not.
       - name: Unit tests
         run: |
           report="${RUNNER_TEMP}/vitest-report.json"
+          rm -f "$report"
           set +e
           npx vitest run --reporter=json --outputFile="$report"
+          rc=$?
           set -e
-          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux.json
+          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux.json --vitest-exit "$rc"
       - run: npm run build
       - run: npm run test:built
       - name: End to end
         run: |
           report="${RUNNER_TEMP}/playwright-report.json"
+          rm -f "$report"
           set +e
           PLAYWRIGHT_JSON_OUTPUT_FILE="$report" xvfb-run -a npm run test:e2e -- --reporter=list --reporter=json
           set -e
@@ -151,15 +154,18 @@ jobs:
       - name: Unit tests
         run: |
           report="${RUNNER_TEMP}/vitest-report.json"
+          rm -f "$report"
           set +e
           npx vitest run --reporter=json --outputFile="$report"
+          rc=$?
           set -e
-          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos.json
+          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos.json --vitest-exit "$rc"
       - run: npm run build
       - run: npm run test:built
       - name: End to end
         run: |
           report="${RUNNER_TEMP}/playwright-report.json"
+          rm -f "$report"
           set +e
           PLAYWRIGHT_JSON_OUTPUT_FILE="$report" npm run test:e2e -- --reporter=list --reporter=json
           set -e

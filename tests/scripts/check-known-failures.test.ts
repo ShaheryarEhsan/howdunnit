@@ -42,13 +42,7 @@ function check(report: unknown, list: unknown, vitestExit?: number) {
   const listPath = join(dir, 'list.json');
   writeFileSync(reportPath, typeof report === 'string' ? report : JSON.stringify(report));
   writeFileSync(listPath, typeof list === 'string' ? list : JSON.stringify(list));
-  if (vitestExit === undefined) return checkKnownFailures(reportPath, listPath);
-  const withExit = checkKnownFailures as (
-    reportPath: string,
-    listPath: string,
-    vitestExit: number,
-  ) => ReturnType<typeof checkKnownFailures>;
-  return withExit(reportPath, listPath, vitestExit);
+  return checkKnownFailures(reportPath, listPath, vitestExit);
 }
 
 const alpha = '/repo/tests/main/alpha.test.ts';

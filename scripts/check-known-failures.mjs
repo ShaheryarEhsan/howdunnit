@@ -215,6 +215,11 @@ function compare(found, runErrors, entries) {
   for (const entry of entries) {
     const hit = findResult(found, entry);
     if (!hit || hit.status === 'skipped' || hit.status === 'unknown') {
+      // A flaky entry may be skipped. A required entry must actually fail.
+      if (hit && hit.status === 'skipped' && entry.allowPass) {
+        used.add(hit);
+        continue;
+      }
       problems.push(`${entry.file} ${entry.name} is on the list but did not run`);
       continue;
     }
@@ -232,8 +237,10 @@ function compare(found, runErrors, entries) {
   return { ok: problems.length === 0, allowed, problems, ...countsOf(found) };
 }
 
-/** `allowed` lists the failures the list permitted. `allowPass` entries may pass without failing the check. */
-export function checkKnownFailures(reportPath, listPath) {
+/** `allowed` lists the failures the list permitted. `allowPass` entries may pass or be skipped.
+ *  `vitestExit` is the Vitest process status. A non-zero status with no failing test is an
+ *  error outside any test. Listed failures still pass the check, as they do when the status is 0. */
+export function checkKnownFailures(reportPath, listPath, vitestExit) {
   const report = readJson(reportPath);
   const list = readJson(listPath);
   const problems = [];
@@ -245,24 +252,36 @@ export function checkKnownFailures(reportPath, listPath) {
   const parsedReport = parseReport(report.value, reportPath);
   const schema = [...parsedList.problems, ...parsedReport.problems];
   if (schema.length) return { ok: false, allowed: [], problems: schema, passed: 0, failed: 0, skipped: 0 };
-  return compare(parsedReport.found, parsedReport.errors, parsedList.entries);
+  const result = compare(parsedReport.found, parsedReport.errors, parsedList.entries);
+  if (typeof vitestExit === 'number' && vitestExit !== 0 && result.failed === 0) {
+    result.problems.push('Vitest exited non-zero with an error outside any test');
+    result.ok = false;
+  }
+  return result;
 }
 
 function parseArgs(argv) {
   let report;
   let list;
+  let vitestExit;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--report' || arg === '--list') {
+    if (arg === '--report' || arg === '--list' || arg === '--vitest-exit') {
       const value = argv[i + 1];
-      if (value === undefined || value.startsWith('--')) throw new Error(`${arg} needs a path`);
+      if (value === undefined || value.startsWith('--')) {
+        throw new Error(arg === '--vitest-exit' ? '--vitest-exit needs an exit code' : `${arg} needs a path`);
+      }
       i += 1;
       if (arg === '--report') {
         if (report !== undefined) throw new Error('--report was given more than once');
         report = value;
-      } else {
+      } else if (arg === '--list') {
         if (list !== undefined) throw new Error('--list was given more than once');
         list = value;
+      } else {
+        if (vitestExit !== undefined) throw new Error('--vitest-exit was given more than once');
+        if (!/^(0|[1-9][0-9]*)$/.test(value)) throw new Error(`--vitest-exit must be a whole number; got ${value}`);
+        vitestExit = Number(value);
       }
       continue;
     }
@@ -271,7 +290,7 @@ function parseArgs(argv) {
   }
   if (report === undefined) throw new Error('--report is required');
   if (list === undefined) throw new Error('--list is required');
-  return { report, list };
+  return { report, list, vitestExit };
 }
 
 function main() {
@@ -282,7 +301,7 @@ function main() {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
   }
-  const result = checkKnownFailures(args.report, args.list);
+  const result = checkKnownFailures(args.report, args.list, args.vitestExit);
   console.log(`${result.passed} passed, ${result.failed} failed, ${result.skipped} skipped`);
   for (const line of result.allowed) console.log(line);
   for (const problem of result.problems) console.error(problem);
