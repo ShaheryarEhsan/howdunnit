@@ -235,6 +235,11 @@ function walk(dir, base = dir) {
   });
 }
 
+/** Why an unpacked `napi-v6` tree is not a darwin arm64 runtime. Empty when it is only that runtime. */
+export function darwinOnnxProblems() {
+  throw new Error('darwin onnx check is not in place');
+}
+
 /** What is wrong with an unpacked `howdunnit.app`: resources, and darwin/arm64 only. */
 export function macAppProblems(appDir) {
   const problems = [];

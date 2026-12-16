@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest';
 import {
   archProblems,
   artifactProblems,
-  foreignOutputProblems,
   assertMacPack,
+  darwinOnnxProblems,
+  foreignOutputProblems,
   beforePack,
   expandPackPattern,
   iconProblems,
@@ -279,6 +280,71 @@ function appFixture(options?: { skip?: string; extra?: string }): string {
   if (options?.extra) mkdirSync(join(arm, '..', '..', options.extra), { recursive: true });
   return dir;
 }
+
+const CANONICAL_FILES = {
+  files: [
+    'out/**',
+    '!out/THIRD_PARTY_NOTICES.txt',
+    '!out/main/testing/**',
+    '!node_modules/onnxruntime-node/bin/napi-v6/win32/!(${arch})${/*}',
+    '!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/DirectML.dll',
+    '!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxcompiler.dll',
+    '!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxil.dll',
+  ],
+  linux: [
+    '!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}',
+    '!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}',
+    '!node_modules/onnxruntime-node/bin/napi-v6/linux/!(${arch})${/*}',
+  ],
+  mac: [
+    '!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}',
+    '!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}',
+    '!node_modules/onnxruntime-node/bin/napi-v6/darwin/!(${arch})${/*}',
+  ],
+  win: [
+    '!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}',
+    '!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}',
+  ],
+};
+
+describe('canonical onnx file rules', () => {
+  it('uses the shared files arrays', () => {
+    expect({
+      files: pkg.build.files,
+      linux: pkg.build.linux.files,
+      mac: pkg.build.mac.files,
+      win: pkg.build.win.files,
+    }).toEqual(CANONICAL_FILES);
+  });
+});
+
+function napiTree(options?: { skip?: string; extraPlatform?: string; extraDarwin?: string }): string {
+  const dir = tempDir('darwin-onnx-');
+  const arm = join(dir, 'darwin', 'arm64');
+  mkdirSync(arm, { recursive: true });
+  if (options?.skip !== 'binding') writeFileSync(join(arm, 'onnxruntime_binding.node'), 'x');
+  if (options?.skip !== 'dylib') writeFileSync(join(arm, 'libonnxruntime.1.dylib'), 'x');
+  if (options?.extraPlatform) mkdirSync(join(dir, options.extraPlatform, 'x64'), { recursive: true });
+  if (options?.extraDarwin) mkdirSync(join(dir, 'darwin', options.extraDarwin), { recursive: true });
+  return dir;
+}
+
+describe('darwinOnnxProblems', () => {
+  it('accepts darwin/arm64 with the binding and a dylib', () => {
+    expect(darwinOnnxProblems(napiTree())).toEqual([]);
+  });
+
+  it('names a missing binding and a missing dylib', () => {
+    expect(darwinOnnxProblems(napiTree({ skip: 'binding' })).join('\n')).toMatch(/onnxruntime_binding\.node/);
+    expect(darwinOnnxProblems(napiTree({ skip: 'dylib' })).join('\n')).toMatch(/libonnxruntime/);
+  });
+
+  it('names a binary from another platform and a non-arm64 darwin folder', () => {
+    expect(darwinOnnxProblems(napiTree({ extraPlatform: 'linux' })).join('\n')).toMatch(/linux/);
+    expect(darwinOnnxProblems(napiTree({ extraPlatform: 'win32' })).join('\n')).toMatch(/win32/);
+    expect(darwinOnnxProblems(napiTree({ extraDarwin: 'x64' })).join('\n')).toMatch(/darwin\/x64/);
+  });
+});
 
 describe('macAppProblems', () => {
   it('accepts an app with the model, the licence, the notices and darwin/arm64', () => {
