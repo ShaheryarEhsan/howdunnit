@@ -317,13 +317,14 @@ describe('checkKnownFailures', () => {
     expect(result.problems).toEqual([]);
   });
 
-  it('passes when an allowPass entry is skipped', () => {
+  it('fails when an allowPass entry is skipped, and says it did not run', () => {
     const result = check(
       vitestReport([{ file: alpha, cases: [{ suite: 'embedder', title: 'drifts', status: 'skipped' }] }]),
       known([{ file: alphaRel, name: 'embedder drifts', issue: '#48', allowPass: true }]),
     );
-    expect(result.ok).toBe(true);
-    expect(result.problems).toEqual([]);
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toMatch(/did not run/);
+    expect(result.problems.join('\n')).toContain('embedder drifts');
   });
 
   it('fails when a Playwright report carries a run error and no test failed', () => {
@@ -385,6 +386,16 @@ describe('check-known-failures command line', () => {
     const unknown = run(['--report', listPath, '--list', listPath, '--continue']);
     expect(unknown.status).not.toBe(0);
     expect(unknown.out).toContain('--continue');
+  });
+
+  it('exits non-zero for --vitest-exit 1 when the report has no failed test', () => {
+    const { reportPath, listPath } = files(
+      vitestReport([{ file: alpha, cases: [{ title: 'passes', status: 'passed' }] }]),
+      known([]),
+    );
+    const result = run(['--report', reportPath, '--list', listPath, '--vitest-exit', '1']);
+    expect(result.status).not.toBe(0);
+    expect(result.out).toMatch(/outside any test/i);
   });
 
   it('exits 0 for --vitest-exit 0 when the report has no failure', () => {
