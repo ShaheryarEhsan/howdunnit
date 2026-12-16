@@ -22,6 +22,10 @@ export function archProblems(toolOutput: string): string[];
 export function artifactProblems(names: readonly string[]): string[];
 /** A non-empty mac-x64, mac-universal or mac-ia32 directory under `dir`. */
 export function foreignOutputProblems(dir: string): string[];
+/** Paths in an asar that must not ship. */
+export function asarLeakProblems(entries: readonly string[]): string[];
+/** File paths in an asar, from its header. */
+export function listAsarEntries(file: string): string[];
 /** Why an unpacked `napi-v6` tree is not a darwin arm64 runtime. Empty when it is only that runtime. */
 export function darwinOnnxProblems(napiDir: string): string[];
 /** Files under an unpacked napi-v6 tree, relative to it. */
