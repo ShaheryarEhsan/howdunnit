@@ -62,6 +62,12 @@ describe('pathKey / isInside (Windows rules)', () => {
     expect(isInside('/work/example/src', 'C:\\work\\example')).toBe(false);
   });
 
+  it('keeps the case of a POSIX absolute folder on every system', () => {
+    expect(isInside('/a/app/src', '/a/app')).toBe(true);
+    expect(isInside('/a/app2', '/a/app')).toBe(false);
+    expect(isInside('/a/App', '/a/app')).toBe(false);
+  });
+
   it('rejects siblings sharing a name prefix, parent folders and other drives', () => {
     expect(isInside('C:\\work\\example2', 'C:\\work\\example')).toBe(false);
     expect(isInside('C:\\work\\example-old', 'C:\\work\\example')).toBe(false);
