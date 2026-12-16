@@ -8,12 +8,14 @@ function clock() {
   const queued: Array<{ at: number; fn: () => void; cancelled: boolean }> = [];
   return {
     delays: [] as number[],
+    cancelled: 0,
     delay(ms: number, fn: () => void) {
       this.delays.push(ms);
       const item = { at: now + ms, fn, cancelled: false };
       queued.push(item);
       return {
-        cancel() {
+        cancel: () => {
+          if (!item.cancelled) this.cancelled += 1;
           item.cancelled = true;
         },
       };
@@ -34,6 +36,7 @@ function track(ready: 'live' | 'ended' = 'live') {
   const listeners = new Set<() => void>();
   return {
     readyState: ready as 'live' | 'ended',
+    listenerCount: () => listeners.size,
     addEventListener(_type: 'ended', fn: () => void) {
       listeners.add(fn);
     },
@@ -92,25 +95,33 @@ describe('watchPcAudio', () => {
     expect(onUnavailable).not.toHaveBeenCalled();
   });
 
-  it('reports when every sample is zero for 5 seconds, and not a millisecond sooner', () => {
+  it('does not treat silence as a failure, and schedules no timer', () => {
+    vi.useFakeTimers();
     const onUnavailable = vi.fn();
+    const audio = track();
     const time = clock();
-    const watch = watchPcAudio(track(), onUnavailable, time);
-    expect(time.delays).toContain(5_000);
+    const watch = watchPcAudio(audio, onUnavailable, time);
+    expect(time.delays).toEqual([]);
     watch.onFrame(pcm([0, 0, 0]));
-    time.advance(4_999);
+    vi.advanceTimersByTime(10_000);
+    time.advance(10_000);
     expect(onUnavailable).not.toHaveBeenCalled();
-    watch.onFrame(pcm([0]));
-    time.advance(1);
-    expect(onUnavailable).toHaveBeenCalledOnce();
+    expect(audio.readyState).toBe('live');
+    vi.useRealTimers();
   });
 
-  it('reports when a live track delivers no frames for 5 seconds', () => {
+  it('stop cancels any timer and removes the ended listener', () => {
     const onUnavailable = vi.fn();
     const time = clock();
-    watchPcAudio(track(), onUnavailable, time);
-    time.advance(5_000);
-    expect(onUnavailable).toHaveBeenCalledOnce();
+    const audio = track();
+    const watch = watchPcAudio(audio, onUnavailable, time);
+    expect(audio.listenerCount()).toBe(1);
+    watch.stop();
+    expect(time.cancelled).toBe(time.delays.length);
+    expect(audio.listenerCount()).toBe(0);
+    audio.end();
+    time.advance(10_000);
+    expect(onUnavailable).not.toHaveBeenCalled();
   });
 
   it('keeps going when a zero stretch is followed by a real sample before 5 seconds', () => {

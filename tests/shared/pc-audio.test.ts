@@ -1,16 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { PC_SILENT_WINDOW_MS, PC_TRACK_END_WINDOW_MS, pcAudioMode, systemVersionOf } from '../../src/shared/pc-audio';
+import { pcAudioMode, systemVersionOf } from '../../src/shared/pc-audio';
 
 // Versions come from Electron's desktop-capturer page for v45.2.1: CoreAudio Tap is described for macOS 14.2 and
 // later, and 12.7.6 and older have no path. Nothing here was measured on a Mac. arm64 is the only Darwin chip this
 // app targets; any other arch is unavailable.
 
 describe('pcAudioMode', () => {
-  it('keeps the 2 second ended-track window and the 5 second silence window', () => {
-    expect(PC_TRACK_END_WINDOW_MS).toBe(2_000);
-    expect(PC_SILENT_WINDOW_MS).toBe(5_000);
-  });
-
   it.each([
     ['14.2.0', 'loopback'],
     ['14.2', 'loopback'],
@@ -49,10 +44,28 @@ describe('pcAudioMode', () => {
     ['win32', '10.0.22631', 'x64'],
     ['win32', '10.0.26100', 'arm64'],
     ['win32', '', 'x64'],
-    ['linux', '6.8.0', 'x64'],
-    ['linux', '', 'arm64'],
-  ] as const)('%s stays loopback (%s, %s)', (platform, version, arch) => {
-    expect(pcAudioMode(platform, version, arch)).toBe('loopback');
+  ] as const)('win32 is loopback (%s, %s)', (_platform, version, arch) => {
+    expect(pcAudioMode('win32', version, arch)).toBe('loopback');
+  });
+
+  it.each([
+    ['6.8.0', 'x64'],
+    ['', 'arm64'],
+    ['', 'x64'],
+  ] as const)('linux is unavailable (%s, %s)', (version, arch) => {
+    expect(pcAudioMode('linux', version, arch)).toBe('unavailable');
+  });
+
+  it('darwin arm64 14.1 is unavailable and 14.2 is loopback', () => {
+    expect(pcAudioMode('darwin', '14.1.0', 'arm64')).toBe('unavailable');
+    expect(pcAudioMode('darwin', '14.1.9', 'arm64')).toBe('unavailable');
+    expect(pcAudioMode('darwin', '14.2.0', 'arm64')).toBe('loopback');
+    expect(pcAudioMode('darwin', '14.2', 'arm64')).toBe('loopback');
+  });
+
+  it('darwin x64 is unavailable on 14.2 and later', () => {
+    expect(pcAudioMode('darwin', '14.2.0', 'x64')).toBe('unavailable');
+    expect(pcAudioMode('darwin', '15.1.1', 'x64')).toBe('unavailable');
   });
 });
 

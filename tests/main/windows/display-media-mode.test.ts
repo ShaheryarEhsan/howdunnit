@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { pcAudioMode, systemVersionOf } from '../../../src/shared/pc-audio';
 import {
   electronDisplayMedia,
   installDisplayMediaHandler,
@@ -22,6 +21,28 @@ function setup(over: Partial<DisplayMediaDeps> = {}) {
   installDisplayMediaHandler(ses as never, deps);
   const run = () => new Promise<unknown>((resolve) => handler({ frame: { parent: null } }, resolve));
   return { run, deps };
+}
+
+const host = process as NodeJS.Process & { getSystemVersion?: () => string };
+
+/** Runs `fn` with a stand-in platform, chip and macOS version, then puts the process back. */
+function withHost(platform: string, arch: string, version: string, fn: () => void): void {
+  const previous = {
+    platform: process.platform,
+    arch: process.arch,
+    getSystemVersion: host.getSystemVersion,
+  };
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  Object.defineProperty(process, 'arch', { value: arch, configurable: true });
+  host.getSystemVersion = () => version;
+  try {
+    fn();
+  } finally {
+    Object.defineProperty(process, 'platform', { value: previous.platform, configurable: true });
+    Object.defineProperty(process, 'arch', { value: previous.arch, configurable: true });
+    if (previous.getSystemVersion) host.getSystemVersion = previous.getSystemVersion;
+    else delete host.getSystemVersion;
+  }
 }
 
 describe('display media audio mode', () => {
@@ -65,9 +86,19 @@ describe('display media audio mode', () => {
     expect(await run()).toEqual({ video: SCREEN, audio: 'loopback' });
   });
 
-  it('wires the host platform, chip and OS version into the same decision', () => {
-    const mode = electronDisplayMedia(() => false, { devOrigin: null, rendererDir: '/tmp/renderer' }).audioMode?.();
-    expect(mode).toBe(pcAudioMode(process.platform, systemVersionOf(process), process.arch));
+  it.each([
+    ['darwin', 'arm64', '14.2.0', 'loopback'],
+    ['darwin', 'arm64', '14.1.9', 'unavailable'],
+    ['darwin', 'x64', '15.1.1', 'unavailable'],
+    ['win32', 'x64', '10.0.22631', 'loopback'],
+    ['win32', 'arm64', '', 'loopback'],
+    ['linux', 'x64', '', 'unavailable'],
+    ['linux', 'arm64', '6.8.0', 'unavailable'],
+  ] as const)('host %s %s %s answers %s', (platform, arch, version, expected) => {
+    withHost(platform, arch, version, () => {
+      const mode = electronDisplayMedia(() => false, { devOrigin: null, rendererDir: '/tmp/renderer' }).audioMode?.();
+      expect(mode).toBe(expected);
+    });
   });
 
   it('does not ask for the mode or the screen when the frame is refused', async () => {

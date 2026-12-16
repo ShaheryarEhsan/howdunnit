@@ -20,7 +20,12 @@ vi.mock('../../../../src/renderer/overlay/store', () => ({
 }));
 vi.mock('../../../../src/renderer/common/pcm-capture', () => ({ startPcmCapture: mocks.startPcmCapture }));
 
-import { beginCapture, endCapture } from '../../../../src/renderer/overlay/audio/meeting-capture';
+import {
+  beginCapture,
+  endCapture,
+  startSource,
+  stopSource,
+} from '../../../../src/renderer/overlay/audio/meeting-capture';
 
 const sendMeetingAudio = vi.fn();
 
@@ -115,19 +120,36 @@ describe('pc audio that cannot be kept', () => {
     expect(sendMeetingAudio).toHaveBeenCalledWith(expect.any(ArrayBuffer), 'others');
   });
 
-  it('reports pc-unavailable when every sample is zero for 5 seconds', async () => {
+  it('silent Windows loopback stays on: no notice, and the track is not stopped', async () => {
     vi.useFakeTimers();
     const audio = track();
+    const pcStop = vi.fn();
     const onPcUnavailable = vi.fn();
     mocks.openLoopback.mockResolvedValue(streamOf(audio));
-    mocks.startPcmCapture.mockResolvedValue({ stop: vi.fn() });
+    mocks.startPcmCapture.mockResolvedValue({ stop: pcStop });
     await beginCapture('loopback', { microphone: false, onPcUnavailable });
     const send = mocks.startPcmCapture.mock.calls[0][1] as (frame: ArrayBuffer) => void;
     send(pcm([0, 0, 0]));
-    await vi.advanceTimersByTimeAsync(4_999);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(onPcUnavailable).not.toHaveBeenCalled();
+    expect(pcStop).not.toHaveBeenCalled();
+    expect(audio.stop).not.toHaveBeenCalled();
+    expect(audio.readyState).toBe('live');
     send(pcm([0, 0]));
-    await vi.advanceTimersByTimeAsync(1);
+    expect(sendMeetingAudio).toHaveBeenCalledWith(expect.any(ArrayBuffer), 'others');
+  });
+
+  it('turning PC audio back on reports when that new track ends', async () => {
+    const first = track();
+    const second = track();
+    const onPcUnavailable = vi.fn();
+    mocks.openLoopback.mockResolvedValueOnce(streamOf(first)).mockResolvedValueOnce(streamOf(second));
+    mocks.startPcmCapture.mockResolvedValue({ stop: vi.fn() });
+    await beginCapture('loopback', { microphone: false, onPcUnavailable });
+    stopSource('pc');
+    await expect(startSource('pc', { source: 'loopback', onPcUnavailable })).resolves.toBe(true);
+    expect(onPcUnavailable).not.toHaveBeenCalled();
+    second.end();
     expect(onPcUnavailable).toHaveBeenCalledOnce();
   });
 

@@ -578,6 +578,23 @@ describe('the two audio controls', () => {
     expect(useOverlayStore.getState().failed.mic).toBe(false);
   });
 
+  it('turning PC audio back on shows the notice when that track then ends', async () => {
+    onState(listeningWith({ pcOn: false }));
+    let report: (() => void) | undefined;
+    capture.startSource.mockImplementation(async (_name: string, opts: { onPcUnavailable?: () => void }) => {
+      report = opts.onPcUnavailable;
+      return true;
+    });
+    await pressSource('pc');
+    expect(report).toEqual(expect.any(Function));
+    expect(api.meetingCaptureFailed).not.toHaveBeenCalled();
+    report?.();
+    expect(api.meetingCaptureFailed).toHaveBeenCalledTimes(1);
+    expect(useOverlayStore.getState().failed.pc).toBe(true);
+    expect(useOverlayStore.getState().notices).toEqual(['pc-unavailable']);
+    expect(api.meetingStop).not.toHaveBeenCalled();
+  });
+
   it('a PC audio capture that cannot be reopened tells main it failed and keeps the control unavailable', async () => {
     onState(listeningWith({ pcUnavailable: true }));
     capture.startSource.mockRejectedValue(new Error('no audio'));
