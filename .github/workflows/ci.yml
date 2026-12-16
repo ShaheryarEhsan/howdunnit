@@ -59,6 +59,30 @@ jobs:
         env:
           HOWDUNNIT_REQUIRE_KEYSTORE: '1'
 
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: gitleaks (full history)
+        run: |
+          curl -sSL -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
+          tar -xz -f gitleaks.tar.gz gitleaks
+          ./gitleaks git --redact --verbose --exit-code 1 .
+
+  # Fails a pull request that brings in a dependency with a known high or critical advisory. It looks only at what the
+  # pull request changes; the audit step above covers what is already shipped.
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
   # Fork-only Linux check. Not a required check upstream until the maintainer answers
   # TehreemFarooqi/howdunnit#27 question 8. Known failures are gated by the checker, not ignored.
   ubuntu:
@@ -84,6 +108,9 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      # npx vitest does not run the pretest script, so the guard has to be built here.
+      - name: Build the Linux AMX guard
+        run: node scripts/build-deny-amx.mjs
       # Vitest exits non-zero when a listed test fails. The checker keeps that status:
       # listed failures still pass, and a non-zero status with no failing test does not.
       - name: Unit tests
@@ -91,12 +118,12 @@ jobs:
           report="${RUNNER_TEMP}/vitest-report.json"
           rm -f "$report"
           set +e
-          npx vitest run --reporter=json --outputFile="$report"
+          xvfb-run -a npx vitest run --reporter=json --outputFile="$report"
           rc=$?
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux.json --vitest-exit "$rc"
       - run: npm run build
-      - run: npm run test:built
+      - run: xvfb-run -a npm run test:built
       - name: End to end
         run: |
           report="${RUNNER_TEMP}/playwright-report.json"
@@ -105,8 +132,19 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE="$report" xvfb-run -a npm run test:e2e -- --reporter=list --reporter=json
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux-e2e.json
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y libfuse2 gnome-keyring dbus-x11 libsecret-1-0
+      - name: Pack AppImage and deb
+        run: npx electron-builder --linux AppImage deb --x64 --publish never
+        env:
+          # appimagetool is itself an AppImage. This runs it without libfuse when the runner has none.
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+      - run: node scripts/check-package.mjs --platform=linux release/linux-unpacked
+      - name: Smoke packed native modules
+        run: scripts/ci-linux-smoke.sh release/linux-unpacked
 
   # Fork-only macOS check, arm64 only. Same upstream gate as the ubuntu job.
+  # The icon is the SVG in package.json. No resized PNG is passed on the command line.
   macos:
     runs-on: macos-15
     timeout-minutes: 60
@@ -146,77 +184,23 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE="$report" npm run test:e2e -- --reporter=list --reporter=json
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos-e2e.json
-
-  secrets:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: gitleaks (full history)
-        run: |
-          curl -sSL -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
-          tar -xz -f gitleaks.tar.gz gitleaks
-          ./gitleaks git --redact --verbose --exit-code 1 .
-
-  # Stand-in for fork issues #47 and #49 until feat/47-49-ci-linux-macos exists.
-  # Proves the embedder change. It does not run the full suite: known Linux failures owned by #46 and the
-  # headless meeting-bar e2e failures would fail this job, and the known-failures list from #47 is not on this branch.
-  # The job id cannot contain a dot. The check name is ubuntu-24.04.
-  ubuntu-24-04:
-    name: ubuntu-24.04
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+      - name: Pack the arm64 dmg and zip
+        run: npx electron-builder --mac dmg zip --arm64 --publish never
         env:
-          ONNXRUNTIME_NODE_INSTALL: skip
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run format:check
-      - run: node scripts/build-deny-amx.mjs
-      - run: xvfb-run -a npx vitest run tests/main/brain/embed/deny-amx.test.ts tests/main/brain/embed/semantic-on-electron.test.ts
-      - name: Embedder tests, 20 runs
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: Check the unpacked package
         run: |
-          set -euo pipefail
-          for i in $(seq 1 20); do
-            npx vitest run tests/main/brain/embed/embedder.test.ts
-          done
-
-  macos-15:
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Apple Silicon
+          set -- release/mac*/howdunnit.app/Contents
+          test "$#" -eq 1
+          test -d "$1"
+          node scripts/check-package.mjs --platform=darwin "$1"
+      - run: node scripts/mac-package.mjs release
+      - name: The app binary is an arm64 Mach-O
         run: |
-          uname -m
-          test "$(uname -m)" = "arm64"
-      - run: npm ci
-      - name: Embedder tests, 20 runs
-        run: |
-          set -euo pipefail
-          for i in $(seq 1 20); do
-            npx vitest run tests/main/brain/embed/embedder.test.ts
-          done
-
-  # Fails a pull request that brings in a dependency with a known high or critical advisory. It looks only at what the
-  # pull request changes; the audit step above covers what is already shipped.
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: high
+          set -- release/mac*/howdunnit.app/Contents/MacOS/howdunnit
+          test "$#" -eq 1
+          test -f "$1"
+          arches=$(lipo -archs "$1")
+          echo "lipo -archs $arches"
+          test "$arches" = "arm64"
+          file "$1" | grep -F "Mach-O"
