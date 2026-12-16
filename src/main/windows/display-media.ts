@@ -13,7 +13,7 @@ import {
 // as that source (the overlay stops and removes the video track at once; no thumbnail is ever taken here) plus
 // `audio: 'loopback'`, and only for the top-level frame of the overlay (while a meeting listens) or of the audio test window (while it exists), while the gate is open. The gate is checked again
 // after the one await, so a meeting stopped in between gets no stream. Every other request is refused with `null`.
-// Loopback is asked for only when `audioMode` says so. Anything else is refused with `null`. Missing means loopback, so a caller that does not set a mode stays on the Windows path.
+// `audioMode` chooses loopback or a refusal (`null`, so the page reports pc-unavailable). Omitted means loopback. The host wiring uses `pcAudioMode`: Windows is loopback, Linux is unavailable, and Darwin is loopback only for arm64 on macOS 14.2 or later.
 
 export interface DisplayMediaDeps {
   allowed(webContentsId: number | null): boolean;
@@ -75,6 +75,7 @@ export function electronDisplayMedia(allowed: (id: number | null) => boolean, pa
     ownerOf: (frame) => (frame ? (webContents.fromFrame(frame as WebFrameMain)?.id ?? null) : null),
     screen: async () =>
       (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }))[0],
+    // macOS version, not the Darwin kernel. Empty when this process is not Electron: Darwin then fails closed.
     audioMode: () => pcAudioMode(process.platform, systemVersionOf(process), process.arch),
   };
 }

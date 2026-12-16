@@ -73,6 +73,11 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "extendInfo": {
+        "NSAudioCaptureUsageDescription": "Howdunnit listens to system audio during a meeting so it can hear the other people on the call."
+      }
     }
   },
   "dependencies": {

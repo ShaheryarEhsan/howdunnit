@@ -1,7 +1,7 @@
-// Whether this host should be asked for system audio. The split is the shared mode from the review of
-// #69: Windows stays on loopback, Linux is unavailable, and Darwin is loopback only on arm64 at macOS
-// 14.2 or later. It is not a measurement. #69 at febb39c still returns loopback for Linux and exports a
-// 5 second silence cutoff; this copy follows the reviewed signature instead. Integration takes #69's file.
+// Whether this host should be asked for system audio. The Darwin split is Electron's desktop-capturer page
+// for the installed version (v45.2.1): CoreAudio Tap is described for macOS 14.2 and later. It is not a
+// measurement. Apple silicon only: darwin-x64 is out of scope. Linux is unavailable here; that platform's
+// capture is a separate change against this same function.
 
 const MACOS_LOOPBACK_MIN_MAJOR = 14;
 const MACOS_LOOPBACK_MIN_MINOR = 2;
@@ -10,7 +10,7 @@ export type PcAudioMode = 'loopback' | 'unavailable';
 
 /**
  * `loopback` on Windows, and on Apple silicon when `osVersion` is macOS 14.2 or later.
- * `unavailable` on Linux, on every other Darwin host, and on an unknown system.
+ * `unavailable` on Linux, on every other platform, and on every other Darwin host.
  * `osVersion` is the macOS version (`14.2.1`), never the Darwin kernel version.
  */
 export function pcAudioMode(platform: string, osVersion: string, arch: string): PcAudioMode {
