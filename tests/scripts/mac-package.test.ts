@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   archProblems,
+  appBundles,
   artifactProblems,
   assertMacPack,
   darwinOnnxProblems,
@@ -346,6 +347,18 @@ describe('darwinOnnxProblems', () => {
     expect(darwinOnnxProblems(napiTree({ extraPlatform: 'linux' })).join('\n')).toMatch(/linux/);
     expect(darwinOnnxProblems(napiTree({ extraPlatform: 'win32' })).join('\n')).toMatch(/win32/);
     expect(darwinOnnxProblems(napiTree({ extraDarwin: 'x64' })).join('\n')).toMatch(/darwin\/x64/);
+  });
+});
+
+describe('appBundles', () => {
+  it('counts the product and not the helper apps packaged inside it', () => {
+    const dir = tempDir('mac-helpers-');
+    mkdirSync(join(dir, 'howdunnit.app', 'Contents', 'Frameworks', 'howdunnit Helper.app', 'Contents'), {
+      recursive: true,
+    });
+    const bundles = appBundles(dir);
+    expect(bundles).toEqual(['howdunnit.app']);
+    expect(bundles.some((rel) => rel.includes('Helper'))).toBe(false);
   });
 });
 
