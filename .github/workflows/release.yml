@@ -135,9 +135,10 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
       - name: Check the unpacked package
         run: |
-          root="$(find release -type d -path '*.app/Contents' -print -quit)"
-          test -n "$root"
-          node scripts/check-package.mjs --platform=darwin "$root"
+          set -- release/mac*/howdunnit.app/Contents
+          test "$#" -eq 1
+          test -d "$1"
+          node scripts/check-package.mjs --platform=darwin "$1"
       - run: node scripts/mac-package.mjs release
       - name: An x64 or universal Mac build fails and adds no artifact
         run: |
