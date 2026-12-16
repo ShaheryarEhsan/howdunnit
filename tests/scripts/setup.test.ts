@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -10,7 +11,7 @@ const name = pkg.build.productName;
 type PlaceSource = { artifact?: string; appBundle?: string };
 type Location = { executable?: string; desktop?: string; app?: string };
 type Opened = { command: string; args: string[]; options: { env?: NodeJS.ProcessEnv; detached?: boolean } };
-type SetupResult = { code: number; changed?: boolean; opened?: boolean };
+type SetupResult = { code: number; changed?: boolean; opened?: boolean; installError?: string };
 type PerformCtx = {
   platform: string;
   arch: string;
@@ -40,6 +41,37 @@ async function loadExtras(): Promise<SetupExtras> {
 function required<T>(value: T | undefined, exportName: string): T {
   if (value === undefined) throw new Error(`${exportName} is not exported from scripts/setup.mjs`);
   return value;
+}
+
+function execLine(text: string): string {
+  const line = text.split('\n').find((entry) => entry.startsWith('Exec='));
+  if (!line) throw new Error('desktop file has no Exec line');
+  return line;
+}
+
+/**
+ * Quoted Exec value from the Desktop Entry spec. Escape \ " $ ` inside the quotes, write % as %%,
+ * then double every backslash for the key-file encoding.
+ */
+function expectedExecLine(execPath: string): string {
+  const value = execPath
+    .replaceAll('\\', '\\\\')
+    .replaceAll('"', '\\"')
+    .replaceAll('$', '\\$')
+    .replaceAll('`', '\\`')
+    .replaceAll('%', '%%')
+    .replaceAll('\\', '\\\\');
+  return `Exec="${value}"`;
+}
+
+function validateDesktopFile(file: string): void {
+  const probe = spawnSync('desktop-file-validate', ['--version'], { encoding: 'utf8' });
+  if (probe.error && (probe.error as NodeJS.ErrnoException).code === 'ENOENT') {
+    console.log('skipped: desktop-file-validate is not installed');
+    return;
+  }
+  const result = spawnSync('desktop-file-validate', [file], { encoding: 'utf8' });
+  expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
 }
 
 describe('npm run setup', () => {
@@ -196,7 +228,11 @@ describe('npm run setup', () => {
     place('linux', home, name, { artifact });
     expect(readFileSync(location.executable!, 'utf8')).toBe('first-bytes');
     if (process.platform !== 'win32') expect(statSync(location.executable!).mode & 0o111).toBe(0o111);
-    expect(readFileSync(location.desktop!, 'utf8')).toContain(location.executable);
+    const line = execLine(readFileSync(location.desktop!, 'utf8'));
+    expect(line).toBe(expectedExecLine(location.executable!));
+    expect(line.startsWith('Exec="')).toBe(true);
+    expect(line.endsWith('"')).toBe(true);
+    expect(line).toContain('My Folder');
     writeFileSync(artifact, 'second-bytes');
     place('linux', home, name, { artifact });
     expect(readFileSync(location.executable!, 'utf8')).toBe('second-bytes');
@@ -215,7 +251,25 @@ describe('npm run setup', () => {
     place('linux', home, name, { artifact });
     const location = locate('linux', home, name);
     expect(location.executable).toContain('a\\b');
-    expect(readFileSync(location.desktop!, 'utf8')).toContain(location.executable);
+    expect(execLine(readFileSync(location.desktop!, 'utf8'))).toBe(expectedExecLine(location.executable));
+    expect(expectedExecLine('a\\b"c%d$e`f')).toBe('Exec="a\\\\\\\\b\\\\"c%%d\\\\$e\\\\`f"');
+  });
+
+  it('escapes a home path that contains a backslash, quote, percent, dollar, or backtick', async () => {
+    const { installLocation, placeInstall } = await loadExtras();
+    const locate = required(installLocation, 'installLocation');
+    const place = required(placeInstall, 'placeInstall');
+    // Windows file names cannot contain a quote. The other characters, and backslash separators, still run there.
+    const segment = process.platform === 'win32' ? 'a%b$c`d' : 'a\\b"c%d$e`f';
+    const home = join(tempDir('setup-exec-'), segment);
+    const artifact = join(tempDir('setup-exec-art-'), 'app.AppImage');
+    writeFileSync(artifact, 'bytes');
+    place('linux', home, name, { artifact });
+    const location = locate('linux', home, name);
+    const line = execLine(readFileSync(location.desktop!, 'utf8'));
+    expect(line).toBe(expectedExecLine(location.executable!));
+    expect(line).not.toBe(`Exec="${location.executable}"`);
+    validateDesktopFile(location.desktop!);
   });
 
   it('copies the macOS app into the home Applications folder and replaces the previous bundle', async () => {
@@ -234,6 +288,22 @@ describe('npm run setup', () => {
     place('darwin', home, name, { appBundle: bundle });
     expect(readFileSync(join(installed, 'Contents', 'MacOS', name), 'utf8')).toBe('second-mach-o');
     expect(existsSync(join(installed, 'stale.txt'))).toBe(false);
+  });
+
+  it('leaves the previous macOS app in place when the copy fails', async () => {
+    const { placeInstall } = await loadExtras();
+    const place = required(placeInstall, 'placeInstall');
+    const home = join(tempDir('setup-mac-fail-'), 'My Folder');
+    const bundle = join(tempDir('setup-mac-fail-src-'), `${name}.app`);
+    const binary = join(bundle, 'Contents', 'MacOS', name);
+    mkdirSync(join(bundle, 'Contents', 'MacOS'), { recursive: true });
+    writeFileSync(binary, 'keep-me');
+    place('darwin', home, name, { appBundle: bundle });
+    const installed = join(home, 'Applications', `${name}.app`);
+    expect(() =>
+      place('darwin', home, name, { appBundle: join(tempDir('setup-mac-missing-'), 'missing.app') }),
+    ).toThrow();
+    expect(readFileSync(join(installed, 'Contents', 'MacOS', name), 'utf8')).toBe('keep-me');
   });
 
   it('does not write an install when a step fails or the packed file is missing', async () => {
@@ -315,13 +385,46 @@ describe('npm run setup', () => {
     expect(result.code).toBe(0);
     expect(result.opened).toBe(true);
     expect(readFileSync(executable, 'utf8')).toBe('appimage-bytes');
-    expect(readFileSync(join(home, '.local', 'share', 'applications', `${name}.desktop`), 'utf8')).toContain(
-      executable,
+    expect(execLine(readFileSync(join(home, '.local', 'share', 'applications', `${name}.desktop`), 'utf8'))).toBe(
+      expectedExecLine(executable),
     );
     if (process.platform !== 'win32') expect(statSync(executable).mode & 0o111).toBe(0o111);
     expect(opened.map((call) => [call.command, call.args])).toEqual([[executable, []]]);
     expect(opened[0].options.detached).toBe(true);
     expect(opened[0].options.env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
+  });
+
+  it('prints one line when installing throws, and does not dump a stack', async () => {
+    const { performSetup, installLocation } = await loadExtras();
+    const run = required(performSetup, 'performSetup');
+    const locate = required(installLocation, 'installLocation');
+    const cwd = tempDir('setup-throw-');
+    const home = join(tempDir('setup-throw-home-'), 'My Folder');
+    mkdirSync(join(cwd, 'release'), { recursive: true });
+    writeFileSync(join(cwd, installerPath('9.8.7', pkg.build, 'x64', 'linux')), 'kept-bytes');
+    const desktop = locate('linux', home, name).desktop;
+    if (!desktop) throw new Error('linux install has no desktop path');
+    mkdirSync(desktop, { recursive: true });
+    const result = run({
+      platform: 'linux',
+      arch: 'x64',
+      nodeVersion: '24.22.1',
+      version: '9.8.7',
+      build: pkg.build,
+      productName: name,
+      env: { HOWDUNNIT_SETUP_NO_OPEN: '1' },
+      home,
+      cwd,
+      spawnSync: () => ({ status: 0 }),
+      spawn: () => {
+        throw new Error('spawn should not be called');
+      },
+    });
+    expect(result.code).toBe(1);
+    expect(result.installError).toMatch(/^Installing failed: .+\. The new AppImage may already be in place\.$/);
+    expect(result.installError).not.toMatch(/\n/);
+    expect(result.installError).not.toContain('setup.mjs');
+    expect(readFileSync(locate('linux', home, name).executable!, 'utf8')).toBe('kept-bytes');
   });
 
   it('installs without opening the app when launch is turned off', async () => {
