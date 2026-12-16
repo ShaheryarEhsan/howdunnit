@@ -68,6 +68,8 @@ const windowsArm64Vectors = [
   'e2ca89586e99881619718e0d3f1adc82f894d22401c2365eca5ba60cc7325de2',
   '80135137decc43e85d8eab52ddf49864ac94c964b993e31a1aff931300e9fa9c',
 ];
+// No saved list on macOS or linux/arm64: those vectors were not recorded, and they can differ the way Windows arm64 does.
+// The determinism tests above still run there. This skip is only the hash comparison.
 const savedVectors =
   process.platform === 'win32' && process.arch === 'arm64'
     ? windowsArm64Vectors

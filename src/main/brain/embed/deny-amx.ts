@@ -60,12 +60,21 @@ NAPI_MODULE_INIT() {
 
 let installed = false;
 
+/** Reason code when the prebuilt guard cannot be loaded. Callers match this, not a sentence. */
+export const AMX_GUARD_MISSING = 'amx-guard-missing';
+
+export interface AmxGuardStandIn {
+  platform: NodeJS.Platform;
+  arch: string;
+  addonPath: string;
+}
+
 /**
  * On Linux, stop ONNX Runtime enabling AMX before it is imported.
  * A preempted AMX tile register changes the vector for the same text. The AVX path does not.
  * No-op on every other system, and safe to call twice.
  */
-export function denyAmxForEmbedder(): void {
+export function denyAmxForEmbedder(_standIn?: AmxGuardStandIn): void {
   if (process.platform !== 'linux' || installed) return;
   const dir = mkdtempSync(join(tmpdir(), 'howdunnit-amx-'));
   const cFile = join(dir, 'deny-amx.c');
