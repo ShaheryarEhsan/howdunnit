@@ -63,6 +63,9 @@
     "directories": {
       "output": "release"
     },
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
     "win": {
       "icon": "build/icon.ico",
       "target": [

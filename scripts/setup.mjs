@@ -1,21 +1,41 @@
-// npm run setup: build howdunnit on this PC and install it for the current user.
+// npm run setup: build howdunnit on this computer and install it for the current user.
 //
-// The installer is made here, from the cloned source, and run from here. Nothing is downloaded through a browser, so Windows
-// gives the file no "downloaded from the internet" mark and SmartScreen has nothing to warn about. The result is the same
-// installed app a downloaded installer would give: Start Menu entry, icon, and an uninstall entry in Windows Settings.
+// The package is made here, from the cloned source, and installed from here. Nothing is downloaded through a browser.
+// Windows gets the same installed app a downloaded installer would give: Start Menu entry, icon, and an uninstall entry.
+// Linux copies an AppImage into ~/.local/bin and a desktop file into ~/.local/share/applications.
+// macOS copies the app bundle into ~/Applications. macOS builds are Apple Silicon (arm64) only.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Why this PC cannot run the setup, or null when it can. */
+/** The oldest Node the build accepts: the floor of package.json `engines`, which is the version in .nvmrc. */
+export const NODE_FLOOR = /^>=(\d+)\.(\d+)\.(\d+)/
+  .exec(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).engines.node)
+  .slice(1)
+  .map(Number);
+
+/** Architectures setup will pack. macOS is arm64 only: onnxruntime-node ships no darwin/x64 binary. */
+const SUPPORTED_ARCH = {
+  win32: ['x64', 'arm64'],
+  linux: ['x64', 'arm64'],
+  darwin: ['arm64'],
+};
+
+/** Why this computer cannot run the setup, or null when it can. */
 export function hostProblem(platform, nodeVersion, arch) {
-  if (platform !== 'win32') return 'howdunnit runs on Windows 10 and 11 only.';
-  // The installer is packed for this PC: x64 or arm64. ia32 and every other architecture are refused.
-  if (arch !== 'x64' && arch !== 'arm64')
-    return `howdunnit is built for 64-bit Windows (x64 and arm64); this PC reports ${arch}.`;
+  const arches = SUPPORTED_ARCH[platform];
+  if (!arches) return `howdunnit runs on Windows, Linux, and macOS (Apple Silicon); this system reports ${platform}.`;
+  if (!arches.includes(arch)) {
+    // The Windows sentence stays as it was: existing tests and the Windows message depend on this wording.
+    if (platform === 'win32') return `howdunnit is built for 64-bit Windows (x64 and arm64); this PC reports ${arch}.`;
+    if (platform === 'darwin')
+      return `howdunnit on macOS is built for Apple Silicon (arm64) only; this Mac reports ${arch}.`;
+    return `howdunnit is built for 64-bit Linux (x64 and arm64); this PC reports ${arch}.`;
+  }
   // The app runs on the Node inside Electron 45, which is Node 24, so the build uses the same major. Development and CI
   // pin the exact version in .nvmrc; a user building from source needs that version or a later 24, the range package.json
   // `engines` names.
@@ -26,41 +46,90 @@ export function hostProblem(platform, nodeVersion, arch) {
   return null;
 }
 
-/** The oldest Node the build accepts: the floor of package.json `engines`, which is the version in .nvmrc. */
-export const NODE_FLOOR = /^>=(\d+)\.(\d+)\.(\d+)/
-  .exec(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).engines.node)
-  .slice(1)
-  .map(Number);
-
-function requirePackArch(arch) {
+function requirePackArch(platform, arch) {
+  if (platform === 'darwin') {
+    if (arch !== 'arm64') throw new Error(`setup packs macOS for Apple Silicon (arm64) only; got ${arch}.`);
+    return;
+  }
   if (arch !== 'x64' && arch !== 'arm64') throw new Error(`setup packs x64 or arm64; got ${arch}.`);
 }
 
-/** Where electron-builder writes the installer: the `build` config of package.json says the folder and the file name. */
-export function installerPath(version, build, arch) {
-  requirePackArch(arch);
+/** electron-builder names an x64 AppImage `x86_64`. Every other artifact uses the Node arch name. */
+function artifactArch(platform, arch) {
+  if (platform === 'linux' && arch === 'x64') return 'x86_64';
+  return arch;
+}
+
+function artifactExt(platform) {
+  if (platform === 'linux') return 'AppImage';
+  if (platform === 'darwin') return 'zip';
+  return 'exe';
+}
+
+/** Where electron-builder writes the packed file: the `build` config of package.json says the folder and the file name. */
+export function installerPath(version, build, arch, platform = 'win32') {
+  requirePackArch(platform, arch);
   if (!build?.artifactName)
     throw new Error('package.json build.artifactName is missing, so setup cannot tell which installer was packed.');
   // electron-builder's own default output folder, used when the config names none.
   const output = build.directories?.output ?? 'dist';
   return join(
     output,
-    build.artifactName.replaceAll('${version}', version).replaceAll('${arch}', arch).replaceAll('${ext}', 'exe'),
+    build.artifactName
+      .replaceAll('${version}', version)
+      .replaceAll('${arch}', artifactArch(platform, arch))
+      .replaceAll('${ext}', artifactExt(platform)),
   );
 }
 
-/** The commands, in order: build, pack the installer for `arch`, run it silently (per user, no admin prompt). */
-export function setupSteps(version, build, arch) {
-  requirePackArch(arch);
+/** The unpacked macOS bundle electron-builder writes next to the zip. `defaultArch` is unset, so arm64 lands in mac-arm64. */
+export function packedMacApp(build, productName, arch) {
+  const output = build?.directories?.output ?? 'dist';
+  return join(output, `mac-${arch}`, `${productName}.app`);
+}
+
+/** The commands, in order. Windows builds, packs NSIS, and runs it. Linux and macOS build and pack; install is a file copy. */
+export function setupSteps(version, build, arch, platform = 'win32') {
+  requirePackArch(platform, arch);
+  const buildStep = { label: 'Building the app', command: 'npm', args: ['run', 'build'], shell: true };
+  if (platform === 'linux') {
+    return [
+      buildStep,
+      {
+        label: 'Packing the AppImage',
+        command: 'npx',
+        args: ['electron-builder', '--linux', 'AppImage', `--${arch}`, '--publish', 'never'],
+        shell: true,
+      },
+    ];
+  }
+  if (platform === 'darwin') {
+    return [
+      buildStep,
+      {
+        label: 'Packing the app',
+        command: 'npx',
+        // No signing identity: the build stays unsigned and setup does not prompt for a keychain password.
+        args: ['electron-builder', '--mac', 'zip', '--arm64', '--publish', 'never'],
+        shell: true,
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' },
+      },
+    ];
+  }
   return [
-    { label: 'Building the app', command: 'npm', args: ['run', 'build'], shell: true },
+    buildStep,
     {
       label: 'Packing the installer',
       command: 'npx',
       args: ['electron-builder', '--win', 'nsis', `--${arch}`, '--publish', 'never'],
       shell: true,
     },
-    { label: 'Installing for your user', command: installerPath(version, build, arch), args: ['/S'], shell: false },
+    {
+      label: 'Installing for your user',
+      command: installerPath(version, build, arch, 'win32'),
+      args: ['/S'],
+      shell: false,
+    },
   ];
 }
 
@@ -69,40 +138,170 @@ export function startMenuShortcut(appData) {
   return join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'howdunnit.lnk');
 }
 
+/** Where the current user's install goes. A space in `home` stays inside one path segment. */
+export function installLocation(platform, home, productName) {
+  if (platform === 'linux') {
+    return {
+      executable: join(home, '.local', 'bin', `${productName}.AppImage`),
+      desktop: join(home, '.local', 'share', 'applications', `${productName}.desktop`),
+    };
+  }
+  if (platform === 'darwin') return { app: join(home, 'Applications', `${productName}.app`) };
+  throw new Error(`installLocation does not support ${platform}.`);
+}
+
+function desktopEntry(productName, exec) {
+  // Quote the path so a space in the home folder still points at the AppImage. The Exec value is not a shell script.
+  const quoted = `"${String(exec).replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${quoted}\nTerminal=false\nCategories=Development;\n`;
+}
+
+/** Copy the packed file into the user install location, replacing anything already there. */
+export function placeInstall(platform, home, productName, source) {
+  const location = installLocation(platform, home, productName);
+  if (platform === 'linux') {
+    mkdirSync(dirname(location.executable), { recursive: true });
+    mkdirSync(dirname(location.desktop), { recursive: true });
+    copyFileSync(source.artifact, location.executable);
+    chmodSync(location.executable, 0o755);
+    writeFileSync(location.desktop, desktopEntry(productName, location.executable));
+    return;
+  }
+  if (platform === 'darwin') {
+    rmSync(location.app, { recursive: true, force: true });
+    mkdirSync(dirname(location.app), { recursive: true });
+    cpSync(source.appBundle, location.app, { recursive: true });
+    return;
+  }
+  throw new Error(`placeInstall does not support ${platform}.`);
+}
+
+function openCommand(platform, target) {
+  if (platform === 'win32') {
+    return { command: 'cmd.exe', args: ['/d', '/c', 'start', '""', `"${target}"`], windowsVerbatimArguments: true };
+  }
+  if (platform === 'darwin') return { command: 'open', args: [target] };
+  return { command: target, args: [] };
+}
+
+function launchEnv(env) {
+  const next = { ...env };
+  delete next.ELECTRON_RUN_AS_NODE;
+  return next;
+}
+
+function fileExists(ctx, target) {
+  return ctx.exists ? ctx.exists(target) : existsSync(target);
+}
+
+export function runSteps(steps, spawnSyncImpl, cwd, log = () => {}) {
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    log(`\n[${i + 1}/${steps.length}] ${step.label}...`);
+    const result = spawnSyncImpl(step.command, step.args, {
+      cwd,
+      stdio: 'inherit',
+      shell: step.shell,
+      env: step.env ? { ...process.env, ...step.env } : undefined,
+    });
+    if (result.status !== 0) return { ok: false, failedAt: i, status: result.status, error: result.error };
+  }
+  return { ok: true };
+}
+
+function launch(ctx, platform, target) {
+  const open = openCommand(platform, target);
+  const child = ctx.spawn(open.command, open.args, {
+    detached: true,
+    stdio: 'ignore',
+    env: launchEnv(ctx.env),
+    windowsVerbatimArguments: open.windowsVerbatimArguments === true,
+  });
+  child.unref();
+}
+
+/**
+ * Build, pack, and install. Returns an exit code. A failed step or a missing packed file does not write the install.
+ * `env.HOWDUNNIT_SETUP_NO_OPEN=1` installs without launching the app (no display, sound device, or admin prompt).
+ */
+export function performSetup(ctx) {
+  const problem = hostProblem(ctx.platform, ctx.nodeVersion, ctx.arch);
+  if (problem) return { code: 1, problem, changed: false, opened: false };
+  const steps = setupSteps(ctx.version, ctx.build, ctx.arch, ctx.platform);
+  const run = runSteps(steps, ctx.spawnSync, ctx.cwd, ctx.log ?? (() => {}));
+  if (!run.ok) return { code: 1, failedStep: steps[run.failedAt], run, changed: false, opened: false };
+
+  const open = ctx.env.HOWDUNNIT_SETUP_NO_OPEN !== '1';
+  if (ctx.platform === 'win32') {
+    const appData = ctx.appData ?? '';
+    const shortcut = startMenuShortcut(appData);
+    if (appData && fileExists(ctx, shortcut) && open) {
+      launch(ctx, 'win32', shortcut);
+      return { code: 0, changed: true, opened: true };
+    }
+    return { code: 0, changed: true, opened: false };
+  }
+
+  const artifact = join(ctx.cwd, installerPath(ctx.version, ctx.build, ctx.arch, ctx.platform));
+  const bundle =
+    ctx.platform === 'darwin' ? join(ctx.cwd, packedMacApp(ctx.build, ctx.productName, ctx.arch)) : undefined;
+  if (!fileExists(ctx, artifact) || (bundle && !fileExists(ctx, bundle))) {
+    return { code: 1, changed: false, opened: false, missing: true };
+  }
+  placeInstall(ctx.platform, ctx.home, ctx.productName, { artifact, appBundle: bundle });
+  if (!open) return { code: 0, changed: true, opened: false };
+  const location = installLocation(ctx.platform, ctx.home, ctx.productName);
+  launch(ctx, ctx.platform, ctx.platform === 'linux' ? location.executable : location.app);
+  return { code: 0, changed: true, opened: true };
+}
+
 function main() {
-  const problem = hostProblem(process.platform, process.versions.node, process.arch);
-  if (problem) {
-    console.error(problem);
+  const { version, build } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const result = performSetup({
+    platform: process.platform,
+    arch: process.arch,
+    nodeVersion: process.versions.node,
+    version,
+    build,
+    productName: build.productName,
+    env: process.env,
+    appData: process.env.APPDATA ?? '',
+    home: homedir(),
+    cwd: root,
+    log: (line) => console.log(line),
+    spawnSync,
+    spawn,
+  });
+  if (result.problem) {
+    console.error(result.problem);
     process.exit(1);
   }
-  const { version, build } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const steps = setupSteps(version, build, process.arch);
-  steps.forEach((step, i) => {
-    console.log(`\n[${i + 1}/${steps.length}] ${step.label}...`);
-    const r = spawnSync(step.command, step.args, { cwd: root, stdio: 'inherit', shell: step.shell });
-    if (r.status !== 0) {
+  if (result.code !== 0) {
+    if (result.failedStep) {
+      const run = result.run;
       console.error(
-        `\n${step.label} failed${r.error ? `: ${r.error.message}` : ` (exit code ${r.status})`}. Nothing else was changed.`,
+        `\n${result.failedStep.label} failed${run.error ? `: ${run.error.message}` : ` (exit code ${run.status})`}. Nothing else was changed.`,
       );
-      process.exit(1);
+    } else {
+      console.error('\nThe packed file is missing. Nothing else was changed.');
     }
-  });
-  const shortcut = startMenuShortcut(process.env.APPDATA ?? '');
-  if (process.env.APPDATA && existsSync(shortcut)) {
-    // cmd's start opens the shortcut from this process, not through Explorer. A path holds no quote character on Windows,
-    // so quoting it by hand is safe. ELECTRON_RUN_AS_NODE (set by some editor terminals) would make the app run as plain Node.
-    const env = { ...process.env };
-    delete env.ELECTRON_RUN_AS_NODE;
-    spawn('cmd.exe', ['/d', '/c', 'start', '""', `"${shortcut}"`], {
-      detached: true,
-      stdio: 'ignore',
-      env,
-      windowsVerbatimArguments: true,
-    }).unref();
-    console.log(`\nhowdunnit ${version} is installed and opening. Next time, open it from the Start Menu.`);
-  } else {
-    console.log(`\nhowdunnit ${version} is installed. Open it from the Start Menu.`);
+    process.exit(1);
   }
+  if (process.platform === 'win32') {
+    console.log(
+      result.opened
+        ? `\nhowdunnit ${version} is installed and opening. Next time, open it from the Start Menu.`
+        : `\nhowdunnit ${version} is installed. Open it from the Start Menu.`,
+    );
+    return;
+  }
+  const location = installLocation(process.platform, homedir(), build.productName);
+  const where = process.platform === 'linux' ? location.executable : location.app;
+  console.log(
+    result.opened
+      ? `\nhowdunnit ${version} is installed and opening from ${where}.`
+      : `\nhowdunnit ${version} is installed at ${where}.`,
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

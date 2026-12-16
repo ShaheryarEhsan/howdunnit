@@ -151,6 +151,8 @@ describe('npm run setup', () => {
         join('release', `howdunnit-Setup-9.8.7-${artifactArch}.AppImage`),
       );
     }
+    // electron-builder's default AppImage runtime (toolset 0.0.0) dlopens libfuse.so.2, which Ubuntu 24.04 does not ship.
+    expect(pkg.build.toolsets.appimage).toBe('1.0.3');
   });
 
   it('packs an Apple Silicon macOS zip and refuses an Intel Mac', () => {

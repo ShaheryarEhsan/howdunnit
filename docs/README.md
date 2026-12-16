@@ -2,7 +2,7 @@
 
 ## Use Howdunnit
 
-- [Install on Windows](../README.md#install-on-windows)
+- [Install](../README.md#install)
 - [Getting started: first answer, meetings, troubleshooting](getting-started.md)
 - [Providers, models and costs](providers.md)
 - [Privacy and consent: what is sent, kept and removed](privacy-and-consent.md)
