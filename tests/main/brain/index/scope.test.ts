@@ -313,7 +313,8 @@ describe('POSIX absolute paths', () => {
     const root = join(work, 'example_app', 'sub');
     expect(await sharedNames([root])).toEqual([]);
     mkdirSync(join(work, 'example-app', 'sub'));
-    expect(await sharedNames([root])).toEqual([encodeProjectPath(root)]);
+    const encoded = encodeProjectPath(root);
+    expect(await sharedNames([root])).toEqual([process.platform === 'win32' ? encoded.toLowerCase() : encoded]);
   });
 
   it('keeps program folders under /usr/local and /opt/homebrew, and leaves their data folders outside', () => {
