@@ -110,6 +110,11 @@ const api = {
   /** The page now draws the tile (true) or the bar (false); main sets the window's size to match. The bar only. */
   overlayCollapse: (collapsed: boolean): Promise<void> => ipcRenderer.invoke(IPC.overlayCollapse, collapsed),
   appInfo: (): Promise<AppInfo> => ipcRenderer.invoke(IPC.appInfo),
+  /** The system the app is running on. Unknown systems are reported as Linux, the row that promises the least. */
+  hostPlatform: (): string => {
+    const platform = process.platform;
+    return platform === 'win32' || platform === 'darwin' ? platform : 'linux';
+  },
 
   onAnswerDelta: (cb: (e: AnswerEvent<{ text: string }>) => void) => listen(IPC.evAnswerDelta, cb),
   onAnswerReference: (cb: (e: AnswerEvent<{ reference: Reference }>) => void) => listen(IPC.evAnswerReference, cb),

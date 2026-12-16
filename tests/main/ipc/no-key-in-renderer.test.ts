@@ -142,6 +142,7 @@ const NO_ARGS = new Set([
   'meetingStatus',
   'meetingCaptureFailed',
   'showMain',
+  'hostPlatform',
 ]);
 const NO_DATA = new Set(['meetingStop', 'sendMeetingAudio']);
 

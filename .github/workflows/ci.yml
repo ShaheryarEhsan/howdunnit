@@ -59,6 +59,72 @@ jobs:
         env:
           HOWDUNNIT_REQUIRE_KEYSTORE: '1'
 
+  # Stand-in for the ubuntu-24.04 job in fork issues #47 and #49 until feat/47-49-ci-linux-macos
+  # defines it. Same checkout and Node setup as the Windows jobs. No continue-on-error.
+  ubuntu-24-04:
+    name: ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      # npm test exits non-zero for the known Linux failures in #46 and #48. The checker
+      # fails the job for anything else. It is a stand-in for scripts/check-known-failures.mjs.
+      - name: unit tests
+        run: |
+          set +e
+          npm test -- --reporter=json --outputFile=/tmp/unit-results.json
+          set -e
+          node scripts/stand-in-known-failures.mjs /tmp/unit-results.json
+      - run: npm run build
+      - run: npm run test:built
+      # The two #78 minimizable checks stay as minimizable: false and fail on Linux.
+      # This stand-in accepts only those two failures. The #51 screen-share tests must pass.
+      # Dropped when the official ubuntu job lands.
+      - name: e2e
+        run: |
+          set +e
+          xvfb-run -a npx playwright test --reporter=json > /tmp/e2e-results.json
+          set -e
+          node scripts/stand-in-linux-e2e.mjs /tmp/e2e-results.json
+
+  # Stand-in for the macos-15 job in fork issues #47 and #49. Apple Silicon only: the job fails when uname is not arm64.
+  macos-15:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Apple Silicon
+        run: |
+          uname -m
+          test "$(uname -m)" = "arm64"
+      - run: npm ci
+      - run: npm run typecheck
+      # Same known-failure stand-in as ubuntu: a macOS run may hit the POSIX failures in #46.
+      # A failure outside that list still fails the job.
+      - name: unit tests
+        run: |
+          set +e
+          npm test -- --reporter=json --outputFile=/tmp/unit-results.json
+          set -e
+          node scripts/stand-in-known-failures.mjs /tmp/unit-results.json
+      - run: npm run build
+      - run: npm run test:built
+      - run: npm run test:e2e
+
   secrets:
     runs-on: ubuntu-latest
     steps:
