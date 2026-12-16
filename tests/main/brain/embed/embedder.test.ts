@@ -115,9 +115,70 @@ describe('embedder', () => {
   it('does not throw for empty text or a lone surrogate', async () => {
     expect(await embedder.embed('', 'query')).toHaveLength(EMBED_DIM);
     expect(await embedder.embed('', 'passage')).toHaveLength(EMBED_DIM);
+    expect(await embedder.embed('a', 'passage')).toHaveLength(EMBED_DIM);
     expect(await embedder.embed('\ud800', 'passage')).toHaveLength(EMBED_DIM);
     expect(await embedder.embed('abc\udc00def', 'query')).toHaveLength(EMBED_DIM);
   });
+
+  it('gives different vectors for different texts', async () => {
+    const alpha = Array.from(await embedder.embed('alpha', 'passage'));
+    const beta = Array.from(await embedder.embed('beta', 'passage'));
+    expect(alpha).not.toEqual(beta);
+  });
+
+  // Twenty fixed passages. A second session must match the first byte for byte.
+  const fixedPassages = [
+    'The nightly export runs at two in the morning.',
+    'retry the failed upload',
+    'When a background task errors out it is attempted again up to three times with a growing wait.',
+    'The settings window lets the user pick a colour theme and a font size.',
+    'how do we retry a job that failed',
+    'A queue worker writes one row and then acknowledges the message.',
+    'The backup keeps seven daily copies and one monthly copy.',
+    'Users sign in with a short code sent to their mailbox.',
+    'The report groups invoices by the month they were issued.',
+    'An empty folder is skipped and a warning is written to the log.',
+    'The cache expires after fifteen minutes of no requests.',
+    'A failed payment is recorded and the order stays unpaid.',
+    'The editor stores a draft locally before it is sent.',
+    'Search ranks a note by how close its vector is to the question.',
+    'The installer copies the program files for the current user.',
+    'A meeting can be paused and resumed without losing the transcript.',
+    'The index rebuilds when the notes folder changes.',
+    'Colours come from tokens so both themes stay in range.',
+    'The clock on the bar shows the meeting length.',
+    'A long passage keeps its opening sentence and drops the tail.',
+  ];
+
+  it('embeds the same text identically twenty times in one session', async () => {
+    const long = `${'the scheduler hands work to a pool of workers. '.repeat(500)}closing remark about invoices`;
+    const first = Array.from(await embedder.embed(long, 'passage'));
+    for (let i = 0; i < 19; i++) {
+      expect(Array.from(await embedder.embed(long, 'passage'))).toEqual(first);
+    }
+    const short = Array.from(await embedder.embed('retry the failed upload', 'query'));
+    for (let i = 0; i < 19; i++) {
+      expect(Array.from(await embedder.embed('retry the failed upload', 'query'))).toEqual(short);
+    }
+  }, 60_000);
+
+  it('embeds the same text identically across sessions', async () => {
+    const other = await loadEmbedder(modelDir);
+    try {
+      expect(fixedPassages).toHaveLength(20);
+      for (const passage of fixedPassages) {
+        expect(Array.from(await other.embed(passage, 'passage'))).toEqual(
+          Array.from(await embedder.embed(passage, 'passage')),
+        );
+      }
+      const long = 'a'.repeat(20_000);
+      expect(Array.from(await other.embed(long, 'passage'))).toEqual(Array.from(await embedder.embed(long, 'passage')));
+      expect(Array.from(await other.embed('', 'query'))).toEqual(Array.from(await embedder.embed('', 'query')));
+      expect(Array.from(await other.embed('a', 'query'))).toEqual(Array.from(await embedder.embed('a', 'query')));
+    } finally {
+      await other.close();
+    }
+  }, 60_000);
 
   it('rejects when the model folder does not exist', async () => {
     await expect(loadEmbedder(join(modelDir, 'no-such-folder'))).rejects.toThrow();
