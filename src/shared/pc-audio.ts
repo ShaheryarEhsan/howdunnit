@@ -68,18 +68,20 @@ export function decidePcAudio(platform: string, probe: PcAudioProbe = {}): PcAud
   return { mode: 'unavailable', reason: linuxReason(probe) };
 }
 
-export function pcAudioMode(platform: string, probe: PcAudioProbe = {}): PcAudioMode {
-  return decidePcAudio(platform, probe).mode;
+export function pcAudioMode(platform: string, osVersion: string, arch: string): PcAudioMode {
+  void osVersion;
+  void arch;
+  return decidePcAudio(platform).mode;
 }
 
 /** The query the audio-check page reads. Empty when this platform uses loopback. */
 export function pcAudioQuery(platform: string): string {
-  return pcAudioMode(platform) === 'loopback' ? '' : 'pc=0';
+  return pcAudioMode(platform, '', '') === 'loopback' ? '' : 'pc=0';
 }
 
 /** The capture source a meeting uses when no end-to-end override is set. */
 export function defaultCaptureSource(platform: string): 'loopback' | 'unavailable' {
-  return pcAudioMode(platform) === 'loopback' ? 'loopback' : 'unavailable';
+  return pcAudioMode(platform, '', '') === 'loopback' ? 'loopback' : 'unavailable';
 }
 
 function thrownKind(err: unknown): 'permission-denied' | 'cancelled' | 'error' | 'rejected' {

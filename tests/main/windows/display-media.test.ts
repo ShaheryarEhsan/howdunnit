@@ -40,6 +40,12 @@ describe('display media handler', () => {
     expect(electronDisplayMedia(() => false, pages, 'freebsd').loopback).toBe(false);
   });
 
+  it('refuses without a screen lookup when audioMode is unavailable', async () => {
+    const screen = vi.fn(async () => SCREEN);
+    expect(await setup({ audioMode: () => 'unavailable', screen } as Partial<DisplayMediaDeps>).run()).toBeNull();
+    expect(screen).not.toHaveBeenCalled();
+  });
+
   it('refuses without looking up the screen when loopback is off', async () => {
     const screen = vi.fn(async () => SCREEN);
     expect(await setup({ loopback: false, screen } as Partial<DisplayMediaDeps>).run()).toBeNull();

@@ -70,7 +70,7 @@ export function electronDisplayMedia(
     trusted: (frame) =>
       !!frame && typeof frame.url === 'string' && isTrustedFrame({ url: frame.url, parent: frame.parent }, pages),
     ownerOf: (frame) => (frame ? (webContents.fromFrame(frame as WebFrameMain)?.id ?? null) : null),
-    loopback: pcAudioMode(platform) === 'loopback',
+    loopback: pcAudioMode(platform, '', '') === 'loopback',
     screen: async () =>
       (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }))[0],
   };
