@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { ClaudeCodeSource } from '../../../../../src/main/brain/index/sources/claude-code';
 import type { SessionFile } from '../../../../../src/main/brain/index/sources/types';
 import { SECRET_MARK } from '../../../../../src/main/brain/index/sources/constants';
+import { OUTSIDE_MARK } from '../../../../../src/main/brain/index/sources/exchanges';
 
 const P = 'C:\\work\\example';
 let n = 0;
@@ -625,5 +626,59 @@ describe('ClaudeCodeSource.parse', () => {
       inProjectDir: true,
     });
     expect(p.docs.map((d) => d.text)).toEqual(['Assistant: Checked.']);
+  });
+});
+
+describe('POSIX tool paths', () => {
+  const root = '/home/someone/project-A';
+  const line = (uuid: string, body: Record<string, unknown>): string =>
+    JSON.stringify({ cwd: root, timestamp: '2026-10-01T10:00:00Z', uuid, ...body });
+  const use = (id: string, name: string, input: Record<string, unknown>): string =>
+    line(id, { type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
+  const result = (id: string, content: string): string =>
+    line(`${id}r`, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+
+  it('reduces a Read, an MCP file URI and a Users file URI outside the project', async () => {
+    const { docs } = await new ClaudeCodeSource(tempDir('cc-posix-')).parse(
+      file([
+        use('m1', 'mcp__fs__read_text_file', { uri: 'file:///home/someone/other/x.md' }),
+        result('m1', 'OTHER-MCP'),
+        use('u1', 'Read', { file_path: 'file:///Users/someone/other/x.txt' }),
+        result('u1', 'OTHER-USERS'),
+        use('r1', 'Read', { file_path: '/home/someone/other/notes.txt' }),
+        result('r1', 'OTHER-READ'),
+        use('i1', 'Read', { file_path: 'file:///home/someone/project-A/src/a.ts' }),
+        result('i1', 'INSIDE-READ'),
+      ]),
+      [root],
+    );
+    const texts = docs.filter((d) => d.kind === 'action').map((d) => d.text);
+    expect(texts[0]).toBe(`mcp__fs__read_text_file\n${OUTSIDE_MARK}`);
+    expect(texts[1]).toBe(`Read\n${OUTSIDE_MARK}`);
+    expect(texts[2]).toBe(`Read\n${OUTSIDE_MARK}`);
+    expect(texts.join('\n')).not.toContain('OTHER-MCP');
+    expect(texts.join('\n')).not.toContain('OTHER-USERS');
+    expect(texts.join('\n')).not.toContain('OTHER-READ');
+    expect(texts[3]).toContain('INSIDE-READ');
+  });
+
+  it('reduces a localhost file URI and a URI whose host is not localhost', async () => {
+    const { docs } = await new ClaudeCodeSource(tempDir('cc-host-')).parse(
+      file([
+        use('l1', 'Read', { file_path: 'file://localhost/home/someone/other/x.md' }),
+        result('l1', 'OTHER-LOCALHOST'),
+        use('h1', 'mcp__fs__read_text_file', { uri: 'file://server/share/x.md' }),
+        result('h1', 'OTHER-HOST'),
+        use('i1', 'Read', { file_path: 'file://Localhost/home/someone/project-A/src/a.ts' }),
+        result('i1', 'INSIDE-LOCALHOST'),
+      ]),
+      [root],
+    );
+    const texts = docs.filter((d) => d.kind === 'action').map((d) => d.text);
+    expect(texts[0]).toBe(`Read\n${OUTSIDE_MARK}`);
+    expect(texts[1]).toBe(`mcp__fs__read_text_file\n${OUTSIDE_MARK}`);
+    expect(texts.join('\n')).not.toContain('OTHER-LOCALHOST');
+    expect(texts.join('\n')).not.toContain('OTHER-HOST');
+    expect(texts[2]).toContain('INSIDE-LOCALHOST');
   });
 });

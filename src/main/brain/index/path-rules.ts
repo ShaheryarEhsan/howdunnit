@@ -77,3 +77,8 @@ export const posixRules: PathRules = {
 export function rulesFor(platform: NodeJS.Platform): PathRules {
   return platform === 'win32' ? win32Rules : posixRules;
 }
+
+/** A drive path or a UNC path. A slash path, including Git Bash `/c/...`, is not this shape. */
+export function isWin32Shaped(p: string): boolean {
+  return /^(?:[A-Za-z]:[\\/]|\\\\[^\\]|\/\/[^/])/.test(p);
+}

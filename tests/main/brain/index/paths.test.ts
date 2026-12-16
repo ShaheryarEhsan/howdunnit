@@ -57,6 +57,11 @@ describe('pathKey / isInside (Windows rules)', () => {
     expect(isInside('C:\\work\\example\\scripts\\research\\.cache', 'C:\\work\\example')).toBe(true);
   });
 
+  it('does not treat a UNC path as inside a slash root', () => {
+    expect(isInside('//server/share/a', '/server/share')).toBe(false);
+    expect(isInside('/work/example/src', 'C:\\work\\example')).toBe(false);
+  });
+
   it('rejects siblings sharing a name prefix, parent folders and other drives', () => {
     expect(isInside('C:\\work\\example2', 'C:\\work\\example')).toBe(false);
     expect(isInside('C:\\work\\example-old', 'C:\\work\\example')).toBe(false);
