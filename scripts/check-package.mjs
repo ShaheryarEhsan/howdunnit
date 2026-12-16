@@ -1,6 +1,7 @@
 // Checks the unpacked app that electron-builder makes (release/win-unpacked for x64,
 // release/win-arm64-unpacked for arm64): what must be in the package and what must not.
 // Usage: node scripts/check-package.mjs [<unpacked app folder>] [--arch=x64|arm64]
+import { asarLeakProblems, listAsarEntries } from './mac-package.mjs';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -90,6 +91,8 @@ export function checkPackage(dir, arch) {
         );
     }
   }
+  const asar = join(dir, 'resources', 'app.asar');
+  if (existsSync(asar)) problems.push(...asarLeakProblems(listAsarEntries(asar)));
   const onnx = join(dir, ONNX);
   if (existsSync(onnx)) {
     const otherArch = resolved == null ? null : WINDOWS_ARCHS.find((candidate) => candidate !== resolved);

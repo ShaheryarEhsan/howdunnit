@@ -72,6 +72,100 @@ jobs:
           tar -xz -f gitleaks.tar.gz gitleaks
           ./gitleaks git --redact --verbose --exit-code 1 .
 
+  # Stand-in for the ubuntu-24.04 job (fork #47) until that definition is on this branch. It runs the mac package
+  # checks. It does not run the full suite: the known Linux failures are not this job's to allow or to fix.
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: ONNXRUNTIME_NODE_INSTALL=skip npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npx vitest run tests/scripts/mac-package.test.ts
+      - run: npm run build
+
+  # Stand-in for the macos-15 job (fork #49), plus the unsigned arm64 dmg and zip. No Intel runner.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Apple silicon only
+        run: |
+          sw_vers
+          arch=$(uname -m)
+          echo "uname -m $arch"
+          test "$arch" = "arm64"
+          node -p "process.arch" | grep -qx arm64
+      - run: npm ci
+      - run: npx vitest run tests/scripts/mac-package.test.ts
+      - run: npm run build
+      - name: Pack the unsigned arm64 dmg and zip
+        run: npx electron-builder --mac dmg zip --arm64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - run: node scripts/mac-package.mjs release
+      - name: An x64 or universal Mac build fails and adds no artifact
+        run: |
+          refuse() {
+            local flag="$1"
+            local expect="$2"
+            set +e
+            npx electron-builder --mac "--${flag}" --publish never > "$RUNNER_TEMP/mac-${flag}.log" 2>&1
+            local code=$?
+            set -e
+            cat "$RUNNER_TEMP/mac-${flag}.log"
+            test "$code" -ne 0
+            grep -F "macOS packages are arm64 only; refusing ${expect}" "$RUNNER_TEMP/mac-${flag}.log"
+          }
+          # A universal build packs an x64 slice first, so beforePack is asked for x64, not universal.
+          refuse x64 x64
+          refuse universal x64
+          node scripts/mac-package.mjs release
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: The app shows a window
+        run: |
+          app=$(find release -type d -name 'howdunnit.app' | head -1)
+          test -n "$app"
+          lipo -archs "$app/Contents/MacOS/howdunnit"
+          plutil -p "$app/Contents/Info.plist" | grep -F NSAudioCaptureUsageDescription
+          plutil -p "$app/Contents/Info.plist" | grep -F NSMicrophoneUsageDescription
+          "$app/Contents/MacOS/howdunnit" >/tmp/howdunnit-launch.log 2>&1 &
+          pid=$!
+          shown=0
+          for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            sleep 2
+            count=$(osascript -e 'tell application "System Events" to count windows of process "howdunnit"' 2>/dev/null || true)
+            count=${count:-0}
+            echo "windows=$count"
+            if [ "$count" -ge 1 ]; then
+              shown=1
+              break
+            fi
+          done
+          echo "--- launch log ---"
+          cat /tmp/howdunnit-launch.log || true
+          kill "$pid" >/dev/null 2>&1 || true
+          test "$shown" -eq 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: howdunnit-macos-arm64
+          path: |
+            release/howdunnit-*-arm64.dmg
+            release/howdunnit-*-arm64.zip
+          if-no-files-found: error
+
   # Fails a pull request that brings in a dependency with a known high or critical advisory. It looks only at what the
   # pull request changes; the audit step above covers what is already shipped.
   dependency-review:
