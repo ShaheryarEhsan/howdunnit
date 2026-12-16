@@ -128,8 +128,9 @@ jobs:
             test "$code" -ne 0
             grep -F "macOS packages are arm64 only; refusing ${expect}" "$RUNNER_TEMP/mac-${flag}.log"
           }
+          # A universal build packs an x64 slice first, so beforePack is asked for x64, not universal.
           refuse x64 x64
-          refuse universal universal
+          refuse universal x64
           node scripts/mac-package.mjs release
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
