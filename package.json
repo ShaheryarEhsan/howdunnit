@@ -68,9 +68,6 @@
     "toolsets": {
       "appimage": "1.0.3"
     },
-    "mac": {
-      "icon": "build/icon-512.png"
-    },
     "win": {
       "icon": "build/icon.ico",
       "target": [
