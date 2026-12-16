@@ -1,4 +1,5 @@
 import type { BrowserWindow } from 'electron';
+import { pcAudioQuery, systemVersionOf } from '../../shared/pc-audio';
 import { audioTest, type AudioTestOptions } from './audio-test';
 import { createSecureWindow } from './secure-window';
 
@@ -13,9 +14,15 @@ export function audioTestWindowId(): number | null {
 }
 
 /** The fragment the page reads its options from. Built here, from values the schema has already bounded; the page treats it as untrusted anyway. */
-export function audioTestFragment(options: AudioTestOptions): string {
+export function audioTestFragment(
+  options: AudioTestOptions,
+  platform: string = process.platform,
+  host: { osVersion?: string; arch?: string } = {},
+): string {
   const parts = [`mic=${options.microphone ? '1' : '0'}`];
   if (options.microphone && options.micDeviceId) parts.push(`dev=${encodeURIComponent(options.micDeviceId)}`);
+  const pc = pcAudioQuery(platform, host.osVersion ?? systemVersionOf(process), host.arch ?? process.arch);
+  if (pc) parts.push(pc);
   return parts.join('&');
 }
 

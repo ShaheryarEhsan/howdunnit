@@ -14,6 +14,8 @@ export interface AudioTestReport {
   pcError: boolean;
   /** The microphone chosen could not be opened and the default one is open instead. */
   micFellBack?: boolean;
+  /** PC audio is not available on this system. The check did not request loopback. */
+  pcUnavailable?: boolean;
 }
 
 /** Pushed to the main window while a test runs, and once when it ends by itself. `testId` names the test the message belongs to. */

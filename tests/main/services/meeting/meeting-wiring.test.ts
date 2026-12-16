@@ -12,6 +12,27 @@ import { MEETING_ENDED } from '../../../../src/main/services/meeting/meeting-ask
 import { MSG_NOTHING_HEARD } from '../../../../src/main/services/meeting/meeting-types';
 
 type Fn = Mock<(...a: unknown[]) => unknown>;
+
+const savedHost = {
+  platform: Object.getOwnPropertyDescriptor(process, 'platform'),
+  arch: Object.getOwnPropertyDescriptor(process, 'arch'),
+  getSystemVersion: Object.getOwnPropertyDescriptor(process, 'getSystemVersion'),
+};
+
+function asHost(platform: string, arch: string, version: string): void {
+  const proc = process as NodeJS.Process & { getSystemVersion?: () => string };
+  Object.defineProperty(proc, 'platform', { configurable: true, value: platform });
+  Object.defineProperty(proc, 'arch', { configurable: true, value: arch });
+  Object.defineProperty(proc, 'getSystemVersion', { configurable: true, value: () => version });
+}
+
+function restoreHost(): void {
+  const proc = process as NodeJS.Process & { getSystemVersion?: () => string };
+  if (savedHost.platform) Object.defineProperty(proc, 'platform', savedHost.platform);
+  if (savedHost.arch) Object.defineProperty(proc, 'arch', savedHost.arch);
+  if (savedHost.getSystemVersion) Object.defineProperty(proc, 'getSystemVersion', savedHost.getSystemVersion);
+  else Reflect.deleteProperty(proc, 'getSystemVersion');
+}
 const h = vi.hoisted(() => ({
   on: new Map<string, (e: unknown, ...a: unknown[]) => void>(),
   handle: new Map<string, (e: unknown, ...a: unknown[]) => Promise<unknown>>(),
@@ -252,11 +273,16 @@ describe('the real meeting wiring (getMeeting)', () => {
     registerMeetingIpc();
     await agree();
     expect(h.openBar).toHaveBeenCalledOnce();
-    await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({
-      ok: true,
-      source: 'loopback',
-      microphone: true,
-    });
+    asHost('win32', 'x64', '10.0.22631');
+    try {
+      await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({
+        ok: true,
+        source: 'loopback',
+        microphone: true,
+      });
+    } finally {
+      restoreHost();
+    }
     expect(getMeeting().status()).toMatchObject({ state: 'listening', microphone: true, autoAnswer: true });
     expect(h.opens).toBe(2);
     expect([...new Set(h.providerIds)]).toEqual(['deepgram']);
@@ -350,7 +376,12 @@ describe('the real meeting wiring (getMeeting)', () => {
     await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({ ok: false });
     h.win = null;
     await agree();
-    await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({ ok: true, source: 'loopback' });
+    asHost('win32', 'x64', '10.0.22631');
+    try {
+      await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({ ok: true, source: 'loopback' });
+    } finally {
+      restoreHost();
+    }
     expect([...new Set(h.providerIds)]).toEqual(['deepgram']);
   });
 

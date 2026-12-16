@@ -4,16 +4,19 @@ import { matchMicrophone, type DeviceInfo, type SavedMicrophone } from '../../co
 import { useOverlayStore } from '../store';
 import { nextLevel, peakOf } from '../../common/level';
 import { openLoopback, openMicrophone, toAudioOnly } from '../../common/audio-capture';
+import { watchPcAudio, type PcTrackWatch } from '../../common/pc-track-watch';
 import { startPcmCapture, type PcmCapture } from '../../common/pcm-capture';
 
 /** What is running for one source: its worklets and its streams. `gen` is bumped by every start and stop of that source. */
 interface Part {
   captures: PcmCapture[];
   streams: MediaStream[];
+  /** Watches on system-audio tracks. Stopped before the tracks, so our own stop is not reported as a failure. */
+  watches: PcTrackWatch[];
   gen: number;
 }
 
-const newPart = (): Part => ({ captures: [], streams: [], gen: 0 });
+const newPart = (): Part => ({ captures: [], streams: [], watches: [], gen: 0 });
 const parts: Record<SourceName, Part> = { pc: newPart(), mic: newPart() };
 /** Bumped by every `endCapture`, so `beginCapture` can tell the meeting was ended while its PC audio was starting. */
 let generation = 0;
@@ -25,9 +28,10 @@ const stopTracks = (stream: MediaStream): void => {
 /** Stops every worklet and every track of one source, and makes anything of that source still starting stale. Rethrows the first failure after stopping all. */
 function stopPart(part: Part): void {
   part.gen++;
-  const { captures, streams } = part;
+  const { captures, streams, watches } = part;
   part.captures = []; // cleared first: a stop() that throws must not leave a dead capture to be stopped again
   part.streams = [];
+  part.watches = [];
   let failure: unknown;
   let failed = false;
   const attempt = (fn: () => void): void => {
@@ -38,6 +42,7 @@ function stopPart(part: Part): void {
       failed = true;
     }
   };
+  for (const w of watches) attempt(() => w.stop()); // before the tracks: their `ended` is then our own stop
   for (const c of captures) attempt(() => c.stop());
   for (const s of streams) attempt(() => stopTracks(s));
   if (failed) throw failure;
@@ -66,11 +71,12 @@ function frameSender(tag: AudioSourceTag): (frame: ArrayBuffer) => void {
   };
 }
 
-/** Opens the PC's audio (the real loopback, or an end-to-end source). Resolves true when it is running, false when it was superseded; rejects when it cannot be had. */
-async function openPc(source: CaptureSource): Promise<boolean> {
+/** Opens the PC's audio (the real loopback, or an end-to-end source). Resolves true when it is running, false when it was superseded or the system-audio track died; rejects when it cannot be had. */
+async function openPc(source: CaptureSource, onUnavailable?: () => void): Promise<boolean> {
   const part = parts.pc;
   const mine = ++part.gen;
   const send = frameSender('others');
+  if (source === 'unavailable') throw new Error('pc-unavailable');
   if (source !== 'loopback')
     return adopt(part, mine, await startPcmCapture({ kind: source === 'silent' ? 'silence' : 'tone' }, send));
   const stream = await openLoopback(navigator.mediaDevices);
@@ -78,11 +84,51 @@ async function openPc(source: CaptureSource): Promise<boolean> {
     stopTracks(stream);
     return false;
   }
+  let lost = false;
+  let watch: PcTrackWatch | null = null;
+  const lose = (): void => {
+    if (lost) return;
+    lost = true;
+    if (mine !== part.gen) {
+      watch?.stop();
+      return;
+    }
+    try {
+      stopPart(part); // disarms the watch first, so this stop is not reported again
+    } catch {
+      // the tracks are stopped even when one stop throws; the notice still goes out
+    }
+    onUnavailable?.();
+  };
+  // A stream from a test may have no getAudioTracks. Production always does. Missing means there is nothing to watch.
+  const audio = stream.getAudioTracks?.()?.[0];
+  if (audio && typeof audio.addEventListener === 'function') {
+    watch = watchPcAudio(audio, lose);
+    if (!lost) part.watches.push(watch);
+  }
+  const sendWatched = (frame: ArrayBuffer): void => {
+    if (!lost) send(frame);
+  };
   try {
-    return adopt(part, mine, await startPcmCapture({ kind: 'stream', stream }, send), stream);
+    const capture = await startPcmCapture({ kind: 'stream', stream }, sendWatched);
+    if (lost || mine !== part.gen) {
+      watch?.stop();
+      try {
+        capture.stop();
+      } catch {
+        // already stopped, or stopping failed after the track was lost
+      }
+      stopTracks(stream);
+      return false;
+    }
+    const ok = adopt(part, mine, capture, stream);
+    if (!ok) watch?.stop();
+    return ok;
   } catch (err) {
+    watch?.stop();
     // The system-audio track is live until someone stops it, and nothing else holds a reference to it.
-    stopTracks(stream);
+    if (!lost) stopTracks(stream);
+    if (lost) return false; // the notice already went out; rejecting would report it twice
     throw err;
   }
 }
@@ -145,6 +191,8 @@ export interface BeginOptions {
   micDevice?: SavedMicrophone | null;
   /** Called, once, if the microphone could not be opened. The PC audio and the meeting go on. */
   onMicFailed?: () => void;
+  /** Called when the system-audio track ends after it opened. The meeting goes on; typed questions still work. */
+  onPcUnavailable?: () => void;
 }
 
 /**
@@ -161,14 +209,19 @@ export async function beginCapture(source: CaptureSource, opts: BeginOptions = {
   let pcFailed = false;
   let pcError: unknown;
   try {
-    await openPc(source);
+    await openPc(source, opts.onPcUnavailable);
   } catch (err) {
     pcFailed = true;
     pcError = err;
   }
   // The PC's audio could not be captured, and the meeting goes on: the microphone, when the meeting has it, is still opened. An End
   // during the worklet start must not open the microphone, and neither must a microphone switched off on the bar meanwhile.
-  if (opts.microphone !== false && source === 'loopback' && mine === generation && micGeneration === parts.mic.gen) {
+  if (
+    opts.microphone !== false &&
+    (source === 'loopback' || source === 'unavailable') &&
+    mine === generation &&
+    micGeneration === parts.mic.gen
+  ) {
     try {
       await openMic({ saved: opts.micDevice ?? null });
     } catch {
@@ -184,7 +237,12 @@ export async function beginCapture(source: CaptureSource, opts: BeginOptions = {
  */
 export async function startSource(
   name: SourceName,
-  opts: { source?: CaptureSource; deviceId?: string; micDevice?: SavedMicrophone | null } = {},
+  opts: {
+    source?: CaptureSource;
+    deviceId?: string;
+    micDevice?: SavedMicrophone | null;
+    onPcUnavailable?: () => void;
+  } = {},
 ): Promise<boolean> {
   try {
     stopPart(parts[name]);
@@ -192,7 +250,7 @@ export async function startSource(
     // a stop that threw has still stopped the rest; the new start goes on
   }
   return name === 'pc'
-    ? openPc(opts.source ?? 'loopback')
+    ? openPc(opts.source ?? 'loopback', opts.onPcUnavailable)
     : openMic({ deviceId: opts.deviceId, saved: opts.micDevice ?? null });
 }
 

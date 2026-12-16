@@ -82,6 +82,18 @@ describe('the audio check, as the main window sees it', () => {
     expect(m.calls).toEqual([[true, false, null]]);
   });
 
+  it('a report that PC audio is not available is its own state, and the microphone stays live', async () => {
+    const m = make();
+    await m.t.start({ microphone: true, micDeviceId: null });
+    m.push(running(1, { pc: null, mic: 1, pcUnavailable: true }));
+    expect(m.t.state.pc).toMatchObject({ status: 'unavailable', error: 'unavailable', level: 0 });
+    expect(m.t.state.mic).toMatchObject({ status: 'live', level: 1, error: null });
+    expect(m.t.state.phase).toBe('testing');
+    m.t.stop();
+    expect(m.t.state.pc).toMatchObject({ status: 'unavailable', error: 'unavailable' });
+    expect(m.t.state.phase).toBe('idle');
+  });
+
   it('shows one error per source that could not be opened, and keeps the other running', async () => {
     const m = make();
     await m.t.start({ microphone: true, micDeviceId: null });
@@ -422,6 +434,18 @@ describe('the block, drawn', () => {
     expect(
       has(draw({ phase: 'testing', mic: live(0), pc: live(1, true), pcChimeMissed: true }), 'audio-heard-pc'),
     ).toBe(true);
+  });
+
+  it('PC audio that is not available on this system is that state on the row', () => {
+    const html = draw({
+      phase: 'testing',
+      pc: { status: 'unavailable', level: 0, heard: false, error: 'unavailable' },
+      mic: live(1),
+    });
+    expect(html).toMatch(/data-testid="audio-check-pc" data-status="unavailable"/);
+    const shown = /data-testid="audio-error-pc"[\s\S]*?<span>([^<]*)<\/span>/.exec(html)?.[1] ?? '';
+    expect(shown).toBe('PC audio is not available on this system.');
+    expect(has(html, 'audio-hint-pc')).toBe(false);
   });
 
   it('one error alert per source that could not be opened, in place of its hint', () => {

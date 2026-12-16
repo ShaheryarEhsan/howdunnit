@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Settings } from '../../../src/shared/types';
 
 const h = vi.hoisted(() => ({ dir: '' }));
@@ -48,10 +48,42 @@ const unused = {
 // Each wiring takes an override when one is given and the real thing when it is not.
 beforeEach(() => vi.resetModules());
 
+const savedHost = {
+  platform: Object.getOwnPropertyDescriptor(process, 'platform'),
+  arch: Object.getOwnPropertyDescriptor(process, 'arch'),
+  getSystemVersion: Object.getOwnPropertyDescriptor(process, 'getSystemVersion'),
+};
+
+function asHost(platform: string, arch: string, version: string): void {
+  const proc = process as NodeJS.Process & { getSystemVersion?: () => string };
+  Object.defineProperty(proc, 'platform', { configurable: true, value: platform });
+  Object.defineProperty(proc, 'arch', { configurable: true, value: arch });
+  Object.defineProperty(proc, 'getSystemVersion', { configurable: true, value: () => version });
+}
+
+function restoreHost(): void {
+  const proc = process as NodeJS.Process & { getSystemVersion?: () => string };
+  if (savedHost.platform) Object.defineProperty(proc, 'platform', savedHost.platform);
+  if (savedHost.arch) Object.defineProperty(proc, 'arch', savedHost.arch);
+  if (savedHost.getSystemVersion) Object.defineProperty(proc, 'getSystemVersion', savedHost.getSystemVersion);
+  else Reflect.deleteProperty(proc, 'getSystemVersion');
+}
+
 describe('the meeting wiring takes its capture source from the overrides', () => {
-  it('is loopback by default, and the override when one is given', async () => {
+  afterEach(() => restoreHost());
+
+  it.each([
+    ['arm64', '14.2.1', 'loopback'],
+    ['arm64', '14.1', 'unavailable'],
+    ['x64', '14.2.1', 'unavailable'],
+  ] as const)('darwin %s %s is %s', async (arch, version, source) => {
+    asHost('darwin', arch, version);
     const { realMeetingDeps } = await import('../../../src/main/services/meeting/meeting-wiring');
-    expect(realMeetingDeps(unused).captureSource()).toBe('loopback');
+    expect(realMeetingDeps(unused).captureSource()).toBe(source);
+  });
+
+  it('uses the override when one is given', async () => {
+    const { realMeetingDeps } = await import('../../../src/main/services/meeting/meeting-wiring');
     expect(realMeetingDeps(unused, { captureSource: 'silent' }).captureSource()).toBe('silent');
   });
 });

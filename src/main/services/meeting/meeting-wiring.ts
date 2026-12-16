@@ -1,5 +1,6 @@
 import { IPC } from '../../../shared/ipc-contract';
 import { isMeetingRunning } from '../../../shared/meeting-state';
+import { defaultCaptureSource, systemVersionOf } from '../../../shared/pc-audio';
 import type { CaptureSource, MeetingEnded } from '../../../shared/types';
 import { getMainWindow, hideMainWindow } from '../../windows/main-window';
 import { closeBar, createBar, type BarWatch } from '../../windows/open-overlay';
@@ -138,7 +139,8 @@ export function realMeetingDeps(
       agreements.clear();
       meetingEndHook(windows)(end);
     },
-    captureSource: () => o.captureSource ?? 'loopback',
+    captureSource: () =>
+      o.captureSource ?? defaultCaptureSource(process.platform, systemVersionOf(process), process.arch),
     windowChars: () => settings().get().transcript.windowChars,
     emitState: (s) => sendToOverlay(IPC.evMeetingState, s),
     emitTranscript: (t) => sendToOverlay(IPC.evMeetingTranscript, t),
