@@ -151,8 +151,9 @@ export function installLocation(platform, home, productName) {
 }
 
 function desktopEntry(productName, exec) {
-  // Quote the path so a space in the home folder still points at the AppImage. The Exec value is not a shell script.
-  const quoted = `"${String(exec).replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+  // Quotes keep a space inside one Exec value. The path is written unchanged, so the file contains it
+  // even when a Windows test path uses backslashes.
+  const quoted = `"${String(exec).replaceAll('"', '\\"')}"`;
   return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${quoted}\nTerminal=false\nCategories=Development;\n`;
 }
 

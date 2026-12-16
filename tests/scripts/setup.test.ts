@@ -205,6 +205,19 @@ describe('npm run setup', () => {
     ).toEqual([`${name}.desktop`]);
   });
 
+  it('keeps a backslash in the install path inside the desktop file', async () => {
+    const { installLocation, placeInstall } = await loadExtras();
+    const locate = required(installLocation, 'installLocation');
+    const place = required(placeInstall, 'placeInstall');
+    const home = join(tempDir('setup-backslash-'), 'a\\b');
+    const artifact = join(tempDir('setup-backslash-art-'), 'app.AppImage');
+    writeFileSync(artifact, 'bytes');
+    place('linux', home, name, { artifact });
+    const location = locate('linux', home, name);
+    expect(location.executable).toContain('a\\b');
+    expect(readFileSync(location.desktop!, 'utf8')).toContain(location.executable);
+  });
+
   it('copies the macOS app into the home Applications folder and replaces the previous bundle', async () => {
     const { placeInstall } = await loadExtras();
     const place = required(placeInstall, 'placeInstall');

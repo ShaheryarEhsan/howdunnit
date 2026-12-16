@@ -57,4 +57,11 @@ describe('committed icon files', () => {
     expect(png.readUInt32BE(16)).toBe(256);
     expect(png.readUInt32BE(20)).toBe(256);
   });
+
+  it('build/icon-512.png is a 512 by 512 PNG for the macOS pack', () => {
+    const png = readFileSync(join(ROOT, 'build', 'icon-512.png'));
+    expect(png.subarray(0, 8).equals(SIG)).toBe(true);
+    expect(png.readUInt32BE(16)).toBe(512);
+    expect(png.readUInt32BE(20)).toBe(512);
+  });
 });
