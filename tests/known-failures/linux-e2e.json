@@ -1,0 +1,24 @@
+{
+  "tests": [
+    {
+      "file": "tests/e2e/bar-collapse.spec.ts",
+      "name": "the bar collapses to a tile collapse, expand, collapse again; an answer brings the bar back; the key lives only while the bar does",
+      "issue": "#78"
+    },
+    {
+      "file": "tests/e2e/meeting-flow.spec.ts",
+      "name": "meeting path windows, frames, injection, End, and the ends that come from the bar",
+      "issue": "#78"
+    },
+    {
+      "file": "tests/e2e/meeting-flow.spec.ts",
+      "name": "meeting path the before-you-start screen shows three switches, all off, and the map; the bar shows in screen shares",
+      "issue": "#51"
+    },
+    {
+      "file": "tests/e2e/meeting-flow.spec.ts",
+      "name": "meeting path changing the screen-share choice during a meeting is refused; the next meeting has the new choice",
+      "issue": "#51"
+    }
+  ]
+}

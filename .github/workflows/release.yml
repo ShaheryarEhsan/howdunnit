@@ -1,34 +1,52 @@
 name: release
+# A pushed v* tag can draft a release. workflow_dispatch is a dry run: the pack jobs build
+# and the draft job checks the notes, and creating a release is impossible on that path.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check only. Never creates a release.
+        type: boolean
+        default: true
+        required: true
+      fail_pack:
+        description: Dry run only. Fail one pack job so the draft job is skipped.
+        type: choice
+        default: none
+        options:
+          - none
+          - windows
+          - linux
+          - macos
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-latest
-    # Only this job drafts the release, so only it may write.
+  guard:
+    runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      - name: Guard the tag (matches package.json, is on main)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          if ($env:GITHUB_REF_NAME -ne "v$($pkg.version)") {
-            Write-Error "Tag $env:GITHUB_REF_NAME does not match package.json version v$($pkg.version). Refusing to release."
-            exit 1
-          }
-          git fetch --no-tags origin main
-          if ($LASTEXITCODE -ne 0) { Write-Error "Could not fetch origin/main."; exit 1 }
-          git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE -ne 0) {
-            Write-Error "The tagged commit is not on main. Refusing to release."
-            exit 1
-          }
+      - name: Guard the tag
+        env:
+          # False on a tag push, so the tag checks still run. True only for a dry-run dispatch.
+          RELEASE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: node scripts/release-guard.mjs
+
+  windows:
+    needs: [guard]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Dry-run pack failure
+        if: github.event_name == 'workflow_dispatch' && inputs.fail_pack == 'windows'
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .nvmrc, cache: npm }
       - run: npm ci
@@ -56,16 +74,118 @@ jobs:
       # Loading the packed binding on ARM is the windows-11-arm CI job, not this release job.
       - run: npx electron-builder --win nsis --arm64 --publish never
       - run: node scripts/check-package.mjs --arch=arm64 release/win-arm64-unpacked
-      # A draft release: the title and the notes are that version's section of CHANGELOG.md (the step fails when there is none),
-      # and only a version with a "-" in it (an alpha, say) is marked a pre-release.
-      - shell: pwsh
-        env: { GH_TOKEN: '${{ github.token }}' }
+
+  linux:
+    needs: [guard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Dry-run pack failure
+        if: github.event_name == 'workflow_dispatch' && inputs.fail_pack == 'linux'
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm }
+      - name: Install Xvfb when the image has none
         run: |
-          $ErrorActionPreference = "Stop"
-          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          $OutputEncoding = [System.Text.Encoding]::UTF8
-          $title = node scripts/release-notes.mjs $env:GITHUB_REF_NAME --out release-notes.md
-          if ($LASTEXITCODE -ne 0) { Write-Error "CHANGELOG.md has no section for $env:GITHUB_REF_NAME."; exit 1 }
-          $flags = @()
-          if ($env:GITHUB_REF_NAME.Contains("-")) { $flags += "--prerelease" }
-          gh release create "$env:GITHUB_REF_NAME" --draft @flags --title "$title" --notes-file release-notes.md
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb
+          fi
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y libfuse2 gnome-keyring dbus-x11 libsecret-1-0
+      - name: Pack AppImage and deb
+        run: npx electron-builder --linux AppImage deb --x64 --publish never
+        env:
+          # appimagetool is itself an AppImage. This runs it without libfuse when the runner has none.
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+      - run: node scripts/check-package.mjs --platform=linux release/linux-unpacked
+      - name: Smoke packed native modules
+        run: scripts/ci-linux-smoke.sh release/linux-unpacked
+
+  macos:
+    needs: [guard]
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Dry-run pack failure
+        if: github.event_name == 'workflow_dispatch' && inputs.fail_pack == 'macos'
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm }
+      - name: Require arm64
+        run: |
+          uname -m
+          node -p "process.arch"
+          test "$(uname -m)" = "arm64"
+      - run: npm ci
+      - run: npm run build
+      - name: Pack the arm64 dmg and zip
+        run: npx electron-builder --mac dmg zip --arm64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: Check the unpacked package
+        run: |
+          set -- release/mac*/howdunnit.app/Contents
+          test "$#" -eq 1
+          test -d "$1"
+          node scripts/check-package.mjs --platform=darwin "$1"
+      - run: node scripts/mac-package.mjs release
+      - name: An x64 or universal Mac build fails and adds no artifact
+        run: |
+          refuse() {
+            set +e
+            npx electron-builder --mac "--$1" --publish never > "$RUNNER_TEMP/mac-$1.log" 2>&1
+            code=$?
+            set -e
+            cat "$RUNNER_TEMP/mac-$1.log"
+            test "$code" -ne 0
+          }
+          # A universal build asks beforePack for x64. The hook refuses it, and the script checks no artifact was added.
+          refuse x64
+          refuse universal
+          node scripts/mac-package.mjs release
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+  draft:
+    needs: [guard, windows, linux, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm }
+      # The title and the notes are that version's section of CHANGELOG.md. This step runs on a dry run too.
+      # On a tag push the tag is the version; on a dispatch the package version is checked and nothing is published.
+      - name: Check the release notes
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v$(node -p "require('./package.json').version")"
+          fi
+          node scripts/release-notes.mjs "$tag" --out release-notes.md
+      # Only a pushed v tag creates the draft. A workflow dispatch cannot, whatever its inputs say.
+      # A version with a "-" in it (an alpha, say) is marked a pre-release.
+      - name: Create the draft release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          case "$GITHUB_REF_NAME" in
+            *-*) flags+=(--prerelease) ;;
+          esac
+          title=$(node scripts/release-notes.mjs "$GITHUB_REF_NAME" --out release-notes.md)
+          gh release create "$GITHUB_REF_NAME" --draft "${flags[@]}" --title "$title" --notes-file release-notes.md

@@ -143,7 +143,7 @@ Enforced in `.github/workflows/ci.yml`, `.github/dependabot.yml` and `scripts/li
 
 ### T17. A tampered installer
 
-No installer is downloaded. `npm run setup` builds the installer on the user's own PC from the source they cloned, after `npm ci` installs the dependencies the lockfile pins, and runs it from there. The release workflow packs the x64 and arm64 installers only to prove they still pack and attaches neither to the release.
+No installer is downloaded. `npm run setup` builds the installer on the user's own PC from the source they cloned, after `npm ci` installs the dependencies the lockfile pins, and runs it from there. The release workflow packs a Windows x64 installer, a Windows arm64 installer, a Linux AppImage and deb, and an Apple silicon disk image and zip, only to prove they still pack, and attaches none to the release.
 
 Enforced in `scripts/setup.mjs` and `.github/workflows/release.yml`.
 
@@ -189,7 +189,7 @@ Enforced in `src/main/services/notes/decision-mining.ts` and `src/main/brain/und
 
 The model runs in main on the CPU through `onnxruntime-node`, with no network code in the path; no dependency downloads models. Text is only tokenised, cut to a fixed length and turned into numbers that order topics the app already holds. Vectors of speech and questions are never stored or logged. The model files ship in the installer, pinned by SHA-256 in a test. Every use has a time bound and falls back to keywords, and a model that fails to load is reported once.
 
-Enforced in `src/main/brain/embed/embedder.ts` and `src/main/services/notes/semantic.ts`; `scripts/check-package.mjs`, run by the release workflow, checks that only the Windows CPU runtime of the architecture being packed is packaged.
+Enforced in `src/main/brain/embed/embedder.ts` and `src/main/services/notes/semantic.ts`; `scripts/check-package.mjs`, run by the release workflow, checks that the unpacked app holds only the CPU runtime for the operating system and architecture being packed.
 
 ### T25. A compromised main-window page gives consent for the user
 

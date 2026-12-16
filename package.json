@@ -36,8 +36,6 @@
       "out/**",
       "!out/THIRD_PARTY_NOTICES.txt",
       "!out/main/testing/**",
-      "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
-      "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/!(${arch})${/*}",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/DirectML.dll",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxcompiler.dll",
@@ -63,10 +61,69 @@
     "directories": {
       "output": "release"
     },
+    "beforePack": "./scripts/mac-package.mjs",
     "win": {
       "icon": "build/icon.ico",
       "target": [
         "nsis"
+      ],
+      "files": [
+        "out/**",
+        "!out/THIRD_PARTY_NOTICES.txt",
+        "!out/main/testing/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}"
+      ]
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Development",
+      "maintainer": "howdunnit contributors <howdunnit@example.com>",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "files": [
+        "out/**",
+        "!out/THIRD_PARTY_NOTICES.txt",
+        "!out/main/testing/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux/!(${arch})${/*}"
+      ]
+    },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "design-system/assets/Logo/app-icon.svg",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "defaultArch": "arm64",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "NSAudioCaptureUsageDescription": "Howdunnit listens to audio playing on this Mac during a meeting you start, to transcribe what other people say.",
+        "NSMicrophoneUsageDescription": "Howdunnit uses the microphone during a meeting you start, when you turn the microphone on, to transcribe what you say."
+      },
+      "files": [
+        "out/**",
+        "!out/THIRD_PARTY_NOTICES.txt",
+        "!out/main/testing/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin/!(${arch})${/*}"
       ]
     },
     "nsis": {
