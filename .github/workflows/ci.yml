@@ -115,15 +115,21 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
       - run: node scripts/mac-package.mjs release
-      - name: An x64 Mac build fails and adds no artifact
+      - name: An x64 or universal Mac build fails and adds no artifact
         run: |
-          set +e
-          npx electron-builder --mac --x64 --publish never > "$RUNNER_TEMP/mac-x64.log" 2>&1
-          code=$?
-          set -e
-          cat "$RUNNER_TEMP/mac-x64.log"
-          test "$code" -ne 0
-          grep -F "macOS packages are arm64 only; refusing x64" "$RUNNER_TEMP/mac-x64.log"
+          refuse() {
+            local flag="$1"
+            local expect="$2"
+            set +e
+            npx electron-builder --mac "--${flag}" --publish never > "$RUNNER_TEMP/mac-${flag}.log" 2>&1
+            local code=$?
+            set -e
+            cat "$RUNNER_TEMP/mac-${flag}.log"
+            test "$code" -ne 0
+            grep -F "macOS packages are arm64 only; refusing ${expect}" "$RUNNER_TEMP/mac-${flag}.log"
+          }
+          refuse x64 x64
+          refuse universal universal
           node scripts/mac-package.mjs release
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
