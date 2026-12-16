@@ -57,5 +57,4 @@ describe('committed icon files', () => {
     expect(png.readUInt32BE(16)).toBe(256);
     expect(png.readUInt32BE(20)).toBe(256);
   });
-
 });
