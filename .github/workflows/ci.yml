@@ -92,6 +92,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      - run: node scripts/build-deny-amx.mjs
+      - run: xvfb-run -a npx vitest run tests/main/brain/embed/deny-amx.test.ts tests/main/brain/embed/semantic-on-electron.test.ts
       - name: Embedder tests, 20 runs
         run: |
           set -euo pipefail
