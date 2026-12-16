@@ -293,3 +293,185 @@ describe('check-package command line', () => {
     expect(result.stderr).toMatch(/--arch=/);
   });
 });
+
+/** An unpacked app whose runtime folder is `platform`/`arch`, named the way electron-builder names that tree. */
+function platformApp(platform: 'linux' | 'darwin', arch: 'x64' | 'arm64', runtimeFiles: string[]): string {
+  const folder = platform === 'linux' ? (arch === 'arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked') : `mac-${arch}`;
+  const dir = join(tempDir('check-package-'), folder);
+  const runtime = join(
+    dir,
+    'resources',
+    'app.asar.unpacked',
+    'node_modules',
+    'onnxruntime-node',
+    'bin',
+    'napi-v6',
+    platform,
+    arch,
+  );
+  mkdirSync(runtime, { recursive: true });
+  for (const file of runtimeFiles) writeFileSync(join(runtime, file), 'x');
+  mkdirSync(join(dir, 'resources', 'models', 'model'), { recursive: true });
+  writeFileSync(join(dir, 'resources', 'models', 'model', 'model.onnx'), 'x');
+  writeFileSync(join(dir, 'resources', 'LICENSE.txt'), 'MIT');
+  return dir;
+}
+
+const LINUX_RUNTIME = ['libonnxruntime.so.1', 'onnxruntime_binding.node'];
+const DARWIN_RUNTIME = ['libonnxruntime.dylib', 'onnxruntime_binding.node'];
+
+describe('check-package on linux and darwin', () => {
+  const script = fromRoot('scripts/check-package.mjs');
+  const run = (args: string[]): { status: number; stderr: string } => {
+    try {
+      execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: 'pipe' });
+      return { status: 0, stderr: '' };
+    } catch (error) {
+      const failed = error as { status?: number; stderr?: string };
+      return { status: failed.status ?? 1, stderr: failed.stderr ?? '' };
+    }
+  };
+
+  it('reads --platform=', () => {
+    expect(parseArgs(['--platform=linux', 'release/linux-unpacked'])).toEqual({
+      folder: 'release/linux-unpacked',
+      arch: undefined,
+      platform: 'linux',
+    });
+    expect(parseArgs(['--platform=win32'])).toEqual({ folder: undefined, arch: undefined, platform: 'win32' });
+  });
+
+  it('accepts a linux x64 package and names a missing libonnxruntime.so', () => {
+    expect(run(['--platform=linux', platformApp('linux', 'x64', LINUX_RUNTIME)]).status).toBe(0);
+    const missing = run(['--platform=linux', platformApp('linux', 'x64', ['onnxruntime_binding.node'])]);
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toMatch(/libonnxruntime\.so/);
+  });
+
+  it('names a missing linux binding', () => {
+    const missing = run(['--platform=linux', platformApp('linux', 'x64', ['libonnxruntime.so.1'])]);
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toMatch(/onnxruntime_binding\.node/);
+  });
+
+  it('rejects another operating system and the other Linux arch', () => {
+    const withWin = platformApp('linux', 'x64', LINUX_RUNTIME);
+    const win = join(
+      withWin,
+      'resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'win32',
+      'x64',
+    );
+    mkdirSync(win, { recursive: true });
+    writeFileSync(join(win, 'onnxruntime.dll'), 'x');
+    const foreign = run(['--platform=linux', withWin]);
+    expect(foreign.status).not.toBe(0);
+    expect(foreign.stderr).toMatch(/win32/);
+
+    const withArm = platformApp('linux', 'x64', LINUX_RUNTIME);
+    const arm = join(
+      withArm,
+      'resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'linux',
+      'arm64',
+    );
+    mkdirSync(arm, { recursive: true });
+    writeFileSync(join(arm, 'libonnxruntime.so.1'), 'x');
+    const otherArch = run(['--platform=linux', withArm]);
+    expect(otherArch.status).not.toBe(0);
+    expect(otherArch.stderr).toMatch(/linux\/arm64/);
+  });
+
+  it('accepts a darwin arm64 package and rejects one that also holds win32', () => {
+    expect(run(['--platform=darwin', platformApp('darwin', 'arm64', DARWIN_RUNTIME)]).status).toBe(0);
+    const dir = platformApp('darwin', 'arm64', DARWIN_RUNTIME);
+    const win = join(
+      dir,
+      'resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'win32',
+      'arm64',
+    );
+    mkdirSync(win, { recursive: true });
+    writeFileSync(join(win, 'onnxruntime.dll'), 'x');
+    const result = run(['--platform=darwin', dir]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/win32/);
+  });
+
+  it('rejects darwin/x64 on its own and beside darwin/arm64', () => {
+    const onlyX64 = run(['--platform=darwin', platformApp('darwin', 'x64', DARWIN_RUNTIME)]);
+    expect(onlyX64.status).not.toBe(0);
+    expect(onlyX64.stderr).toMatch(/darwin\/x64/);
+
+    const both = platformApp('darwin', 'arm64', DARWIN_RUNTIME);
+    const x64 = join(
+      both,
+      'resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'darwin',
+      'x64',
+    );
+    mkdirSync(x64, { recursive: true });
+    writeFileSync(join(x64, 'libonnxruntime.dylib'), 'x');
+    const result = run(['--platform=darwin', both]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/darwin\/x64/);
+  });
+
+  it('gives --platform=win32 the same result as a Windows package', () => {
+    expect(run(['--platform=win32', unpackedApp('x64')]).status).toBe(0);
+    const missing = run(['--platform=win32', unpackedApp('x64', [])]);
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toMatch(/onnxruntime\.dll/);
+  });
+
+  it('reads linux from a linux-unpacked folder when --platform is omitted', () => {
+    expect(run([platformApp('linux', 'x64', LINUX_RUNTIME)]).status).toBe(0);
+  });
+
+  it('still rejects a linux runtime inside a win-unpacked folder', () => {
+    const dir = unpackedApp('x64');
+    const linux = join(
+      dir,
+      'resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'linux',
+      'x64',
+    );
+    mkdirSync(linux, { recursive: true });
+    writeFileSync(join(linux, 'libonnxruntime.so.1'), 'x');
+    const result = run([dir]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/linux/);
+  });
+
+  it('refuses an unknown platform with the usage text and a non-zero status', () => {
+    const result = run(['--platform=freebsd', unpackedApp('x64')]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/Usage:/);
+    expect(result.stderr).toMatch(/freebsd/);
+  });
+});
