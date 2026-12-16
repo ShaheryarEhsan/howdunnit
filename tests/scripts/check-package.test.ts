@@ -482,3 +482,66 @@ describe('check-package on linux and darwin', () => {
     expect(result.stderr).toMatch(/freebsd/);
   });
 });
+
+/** A tiny asar whose header lists `paths`. The bytes match Electron's pickle header. */
+function writeAsar(dir: string, paths: string[]): void {
+  const root: { files: Record<string, unknown> } = { files: {} };
+  for (const path of paths) {
+    const parts = path.split('/');
+    let node = root;
+    for (let i = 0; i < parts.length; i++) {
+      const name = parts[i] ?? '';
+      const files = node.files;
+      if (i === parts.length - 1) files[name] = { size: 1, offset: '0' };
+      else {
+        const next = files[name];
+        if (next == null || typeof next !== 'object' || !('files' in next)) files[name] = { files: {} };
+        node = files[name] as { files: Record<string, unknown> };
+      }
+    }
+  }
+  const body = Buffer.from(JSON.stringify(root), 'utf8');
+  const payload = 4 + body.length + ((4 - (body.length % 4)) % 4);
+  const header = Buffer.alloc(4 + payload);
+  header.writeUInt32LE(payload, 0);
+  header.writeInt32LE(body.length, 4);
+  body.copy(header, 8);
+  const size = Buffer.alloc(8);
+  size.writeUInt32LE(4, 0);
+  size.writeUInt32LE(header.length, 4);
+  writeFileSync(join(dir, 'resources', 'app.asar'), Buffer.concat([size, header]));
+}
+
+describe('app.asar contents', () => {
+  it('accepts an archive that holds only the built app', () => {
+    const dir = goodApp();
+    writeAsar(dir, ['package.json', 'out/main/index.js']);
+    expect(checkPackage(dir)).toEqual([]);
+  });
+
+  it('names source, tests, scripts, test-only build output, env files and a packed resources copy', () => {
+    const leaked = [
+      'src/main/index.ts',
+      'tests/scripts/check-package.test.ts',
+      'scripts/check-package.mjs',
+      'out/main/testing/install.js',
+      '.env',
+      '.env.local',
+      '.env.example',
+      'resources/models/model.onnx',
+    ];
+    for (const path of leaked) {
+      const dir = goodApp();
+      writeAsar(dir, ['out/main/index.js', path]);
+      const problems = checkPackage(dir).join('\n');
+      expect(problems, path).toMatch(/app\.asar/);
+      expect(problems, path).toContain(path);
+    }
+  });
+
+  it('names an archive whose header cannot be read', () => {
+    const dir = goodApp();
+    writeFileSync(join(dir, 'resources', 'app.asar'), Buffer.from('not an asar'));
+    expect(checkPackage(dir).join('\n')).toMatch(/app\.asar/);
+  });
+});
