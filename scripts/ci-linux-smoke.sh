@@ -18,9 +18,13 @@ eval "$(echo 'keyring' | gnome-keyring-daemon --replace --unlock --components=se
 export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-GNOME}"
 export DESKTOP_SESSION="${DESKTOP_SESSION:-gnome}"
 unset ELECTRON_RUN_AS_NODE
-
-if [ -n "${DISPLAY:-}" ]; then
-  npx electron scripts/smoke-native-modules.mjs --unpacked="$unpacked"
-else
-  xvfb-run -a npx electron scripts/smoke-native-modules.mjs --unpacked="$unpacked"
-fi
+# The repo's Electron aborts on GitHub's Ubuntu image unless the sandbox helper is setuid.
+# This process only loads the packed binding. It is not the installed app.
+launch() {
+  if [ -n "${DISPLAY:-}" ]; then
+    npx electron --no-sandbox scripts/smoke-native-modules.mjs --unpacked="$unpacked"
+  else
+    xvfb-run -a npx electron --no-sandbox scripts/smoke-native-modules.mjs --unpacked="$unpacked"
+  fi
+}
+launch
