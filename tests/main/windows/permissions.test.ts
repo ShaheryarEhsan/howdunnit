@@ -1,5 +1,14 @@
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { builtPage } from '../../helpers/built-page';
 import { installPermissionPolicy } from '../../../src/main/windows/permissions';
+
+const rendererDir = resolve('/app/out/renderer');
+const pagePolicy = { devOrigin: null, rendererDir };
+const overlayPage = builtPage(rendererDir, 'overlay/index.html').pageUrl;
+const appPage = builtPage(rendererDir, 'app/index.html').pageUrl;
+const elsewherePage = builtPage(resolve('/elsewhere'), 'page.html').pageUrl;
+const siblingPage = builtPage(resolve('/app/out/renderer-evil'), 'index.html').pageUrl;
 
 function fakeSession() {
   const s = {
@@ -58,8 +67,8 @@ describe('permission policy', () => {
 describe('permission policy with the meeting capture gate', () => {
   const OVERLAY = 5;
   const gate = (open: { value: boolean }) => ({ allowed: (id: number | null) => open.value && id === OVERLAY });
-  const policy = { devOrigin: null, rendererDir: String.raw`C:\app\out\renderer` };
-  const PAGE = 'file:///C:/app/out/renderer/overlay/index.html';
+  const policy = pagePolicy;
+  const PAGE = overlayPage;
   const top = { isMainFrame: true, requestingUrl: PAGE, securityOrigin: 'file:///' };
 
   it("grants display capture to the overlay's top frame while the gate is open, and to nothing else", () => {
@@ -81,8 +90,8 @@ describe('permission policy with the meeting capture gate', () => {
         'display-capture',
         { ...top, requestingUrl: 'https://example.com/overlay/index.html', securityOrigin: 'https://example.com' },
       ],
-      [{ id: OVERLAY }, 'display-capture', { ...top, requestingUrl: 'file:///C:/elsewhere/page.html' }],
-      [{ id: OVERLAY }, 'display-capture', { ...top, requestingUrl: 'file:///C:/app/out/renderer-evil/index.html' }], // sibling folder with a matching prefix
+      [{ id: OVERLAY }, 'display-capture', { ...top, requestingUrl: elsewherePage }],
+      [{ id: OVERLAY }, 'display-capture', { ...top, requestingUrl: siblingPage }], // sibling folder with a matching prefix
       [{ id: OVERLAY }, 'display-capture', { ...top, securityOrigin: 'https://example.com' }],
       [{ id: OVERLAY }, 'display-capture', { isMainFrame: true }], // no URL at all
     ] as const) {
@@ -119,8 +128,8 @@ describe('permission policy with the meeting capture gate', () => {
 
 describe('permission policy: microphone', () => {
   const OVERLAY = 5;
-  const policy = { devOrigin: null, rendererDir: String.raw`C:\app\out\renderer` };
-  const PAGE = 'file:///C:/app/out/renderer/overlay/index.html';
+  const policy = pagePolicy;
+  const PAGE = overlayPage;
   const top = { isMainFrame: true, requestingUrl: PAGE, securityOrigin: 'file:///' };
   const make = (open: { value: boolean }) => {
     const ses = fakeSession();
@@ -167,7 +176,7 @@ describe('permission policy: microphone', () => {
           securityOrigin: 'https://example.com',
         },
       ],
-      [{ id: OVERLAY }, { ...top, ...audio, requestingUrl: 'file:///C:/elsewhere/page.html' }],
+      [{ id: OVERLAY }, { ...top, ...audio, requestingUrl: elsewherePage }],
       [{ id: OVERLAY }, { ...audio, isMainFrame: true }],
     ] as const) {
       expect(asked(ses, wc, details), JSON.stringify([wc, details])).toBe(false);
@@ -195,7 +204,7 @@ describe('permission policy without a page policy', () => {
     const cb = vi.fn();
     ses.request!({ id: 5 }, 'display-capture', cb, {
       isMainFrame: true,
-      requestingUrl: 'file:///C:/app/out/renderer/overlay/index.html',
+      requestingUrl: overlayPage,
     } as never);
     expect(cb).toHaveBeenCalledWith(false);
   });
@@ -203,8 +212,8 @@ describe('permission policy without a page policy', () => {
 
 describe('permission policy: device names for the main window', () => {
   const MAIN = 7;
-  const policy = { devOrigin: null, rendererDir: String.raw`C:\app\out\renderer` };
-  const PAGE = 'file:///C:/app/out/renderer/app/index.html';
+  const policy = pagePolicy;
+  const PAGE = appPage;
   const top = { isMainFrame: true, requestingUrl: PAGE, securityOrigin: 'file:///' };
   const make = (mainId: number | null = MAIN) => {
     const ses = fakeSession();

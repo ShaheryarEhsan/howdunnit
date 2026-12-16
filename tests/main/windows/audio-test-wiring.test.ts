@@ -1,4 +1,6 @@
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { builtPage } from '../../helpers/built-page';
 import { AudioTestGate, captureGate } from '../../../src/main/windows/audio-test';
 import { installDisplayMediaHandler } from '../../../src/main/windows/display-media';
 import { installPermissionPolicy } from '../../../src/main/windows/permissions';
@@ -10,10 +12,12 @@ import { INVOKE_ARGS, IPC, CHANNEL_AUDIENCE } from '../../../src/shared/ipc-cont
 const MAIN = 10;
 const BAR = 20;
 const TEST = 30;
-const policy = { devOrigin: null, rendererDir: String.raw`C:\app\out\renderer` };
-const APP_PAGE = 'file:///C:/app/out/renderer/app/index.html';
-const TEST_PAGE = 'file:///C:/app/out/renderer/audio-test/index.html';
-const BAR_PAGE = 'file:///C:/app/out/renderer/overlay/index.html';
+const rendererDir = resolve('/app/out/renderer');
+const policy = { devOrigin: null, rendererDir };
+const APP_PAGE = builtPage(rendererDir, 'app/index.html').pageUrl;
+const TEST_PAGE = builtPage(rendererDir, 'audio-test/index.html').pageUrl;
+const BAR_PAGE = builtPage(rendererDir, 'overlay/index.html').pageUrl;
+const elsewherePage = builtPage(resolve('/elsewhere'), 'index.html').pageUrl;
 const top = (url = TEST_PAGE) => ({ isMainFrame: true, requestingUrl: url, securityOrigin: 'file:///' });
 
 function setup() {
@@ -114,7 +118,7 @@ describe('who may capture while the audio test runs', () => {
       [{ id: BAR }, top()], // the bar, with no meeting
       [null, top()],
       [{ id: TEST }, top('https://example.com/audio-test/index.html')],
-      [{ id: TEST }, top('file:///C:/elsewhere/index.html')],
+      [{ id: TEST }, top(elsewherePage)],
       [{ id: TEST }, { ...top(), securityOrigin: 'https://example.com' }],
       [{ id: TEST }, { isMainFrame: true }],
     ] as const) {

@@ -1,0 +1,22 @@
+{
+  "tests": [
+    {
+      "file": "tests/main/brain/embed/embedder.test.ts",
+      "name": "embedder gives the same vector for the same text twice",
+      "issue": "#48",
+      "allowPass": true
+    },
+    {
+      "file": "tests/main/brain/embed/embedder.test.ts",
+      "name": "embedder embeds 20,000 characters of either kind, and a long query keeps its end, not its start",
+      "issue": "#48",
+      "allowPass": true
+    },
+    {
+      "file": "tests/main/brain/embed/embedder.test.ts",
+      "name": "embedder drops the tail of a long passage",
+      "issue": "#48",
+      "allowPass": true
+    }
+  ]
+}
