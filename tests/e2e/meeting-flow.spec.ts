@@ -333,6 +333,8 @@ test.describe('meeting path', () => {
         await openStartScreen(main);
         await expect(main.getByTestId('meeting-hide-from-share')).toHaveCount(0);
         bar = await agreeAndListen(app, main);
+        // On Linux isContentProtected() is always false, so this is not proof the call was skipped.
+        // overlay-platform.test.ts:98-107 is the guard that setContentProtection is not called.
         expect(await protectedNow()).toBe(false);
       } else {
         await openStartScreen(main);
@@ -342,12 +344,11 @@ test.describe('meeting path', () => {
         expect((await main.evaluate(() => window.howdunnit.settingsGet())).meeting.hideFromScreenShare).toBe(true);
         bar = await agreeAndListen(app, main);
         expect(await protectedNow()).toBe(true);
-        // The bar cannot change it: its settings patch is refused, and the window keeps the agreed value.
-        await expect(
-          bar.evaluate(() => window.howdunnit.settingsSet({ meeting: { hideFromScreenShare: false } } as never)),
-        ).rejects.toThrow();
-        expect(await protectedNow()).toBe(true);
       }
+      // The bar's page cannot change the screen-share setting. Same refusal on every system.
+      await expect(
+        bar.evaluate(() => window.howdunnit.settingsSet({ meeting: { hideFromScreenShare: false } } as never)),
+      ).rejects.toThrow();
       await pressEnd(bar);
       await expectMeetingOver(app, main);
     } finally {
@@ -443,11 +444,15 @@ test.describe('meeting path', () => {
       expect(await write(true)).toBe('written');
       expect(await hideChoice()).toBe(true);
       bar = await startMeeting(app, main);
+      // On Linux isContentProtected() is always false, so this is not proof the call was skipped.
+      // overlay-platform.test.ts:98-107 is the guard that setContentProtection is not called.
       expect(await protectedNow()).toBe(hiding !== 'unavailable');
 
       // Refused during the meeting: the stored choice stays, and so does the protection this system applied.
       expect(await write(false)).not.toBe('written');
       expect(await hideChoice()).toBe(true);
+      // On Linux isContentProtected() is always false, so this is not proof the call was skipped.
+      // overlay-platform.test.ts:98-107 is the guard that setContentProtection is not called.
       expect(await protectedNow()).toBe(hiding !== 'unavailable');
       await pressEnd(bar);
       await expectMeetingOver(app, main);

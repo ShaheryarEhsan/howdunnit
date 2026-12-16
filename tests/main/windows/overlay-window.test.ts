@@ -1,4 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// This file locks the Windows call sequence and does not take a platform.
+// It runs as win32 here, on every system. Linux and macOS calls are in overlay-platform.test.ts.
+const windowsPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+beforeAll(() => {
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+});
+afterAll(() => {
+  if (windowsPlatform) Object.defineProperty(process, 'platform', windowsPlatform);
+});
 
 const h = vi.hoisted(() => {
   const state = {

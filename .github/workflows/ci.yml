@@ -87,7 +87,15 @@ jobs:
           node scripts/stand-in-known-failures.mjs /tmp/unit-results.json
       - run: npm run build
       - run: npm run test:built
-      - run: xvfb-run -a npm run test:e2e
+      # The two #78 minimizable checks stay as minimizable: false and fail on Linux.
+      # This stand-in accepts only those two failures. The #51 screen-share tests must pass.
+      # Dropped when the official ubuntu job lands.
+      - name: e2e
+        run: |
+          set +e
+          xvfb-run -a npx playwright test --reporter=json > /tmp/e2e-results.json
+          set -e
+          node scripts/stand-in-linux-e2e.mjs /tmp/e2e-results.json
 
   # Stand-in for the macos-15 job in fork issues #47 and #49. Apple Silicon only: the job fails when uname is not arm64.
   macos-15:
