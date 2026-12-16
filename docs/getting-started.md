@@ -1,6 +1,6 @@
 # Getting started
 
-[Install Howdunnit on Windows](../README.md#install-on-windows), then open it from the Start Menu.
+[Install Howdunnit](../README.md#install), then open it from the Start Menu on Windows, the application menu on Linux, or Applications on macOS.
 
 ## First-time setup
 
@@ -59,8 +59,10 @@ The meeting bar is not hidden from screen shares unless you turn on **Hide the m
 
 ## Update or uninstall
 
-- **Update.** In the clone, run `git fetch --tags`, check out the new release tag, then run `npm ci` and `npm run setup`.
-- **Uninstall.** Find Howdunnit under **Apps** in Windows Settings and select **Uninstall**. Your settings, keys and project indexes stay in `%APPDATA%\howdunnit`. To remove them too, quit the app and delete that folder. [Data layout](data-layout.md)
+- **Update.** In the clone, run `git fetch --tags`, check out the new release tag, then run `npm ci` and `npm run setup`. Setup replaces the previous install.
+- **Uninstall on Windows.** Find Howdunnit under **Apps** in Windows Settings and select **Uninstall**. Your settings, keys and project indexes stay in `%APPDATA%\howdunnit`. To remove them too, quit the app and delete that folder. [Data layout](data-layout.md)
+- **Uninstall on Linux.** Delete `~/.local/bin/howdunnit.AppImage` and `~/.local/share/applications/howdunnit.desktop`. Your settings, keys and project indexes stay in `$XDG_CONFIG_HOME/howdunnit`, or `~/.config/howdunnit` when that variable is unset. Quit the app before deleting that folder.
+- **Uninstall on macOS.** Move `~/Applications/howdunnit.app` to the Trash. Your settings, keys and project indexes stay in `~/Library/Application Support/howdunnit`. Quit the app before deleting that folder.
 
 ## Troubleshooting
 
@@ -68,7 +70,7 @@ The meeting bar is not hidden from screen shares unless you turn on **Hide the m
 |---|---|
 | PowerShell says running scripts is disabled | Use `npm.cmd` for each command: `npm.cmd ci`, `npm.cmd run setup`. |
 | `npm ci` or setup refuses your Node version | Install Node 24.22.1 or a later 24 from <https://nodejs.org/dist/latest-v24.x/>. Newer lines are refused because Electron 45 runs on Node 24. Open a new terminal and check `node --version`. |
-| Setup says the PC reports an architecture Howdunnit is not built for | Howdunnit builds for 64-bit Windows, x64 and arm64. Setup reads the architecture from Node: check `node -p "process.arch"` and install the x64 or ARM64 build of Node 24. |
+| Setup says this computer's architecture is not supported | Windows and Linux build for x64 and arm64. macOS builds for Apple Silicon (arm64) only. Setup reads the architecture from Node: check `node -p "process.arch"` and install that build of Node 24. |
 | Build, packaging or installation fails | Read the lines above the failing step. If installing failed, close any open copy of Howdunnit and run setup again. |
 | Windows or antivirus blocks the unsigned build | Check the protection tool's history and put the exact message in a bug report. |
 | "Add an API key for _provider_ to use your projects." or "Choose a model for _provider_ to use your projects." | Open **Settings → Answers**, enter and test the key, or choose a model. |
