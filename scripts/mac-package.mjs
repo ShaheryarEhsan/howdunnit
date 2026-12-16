@@ -1,8 +1,8 @@
 // The unsigned Apple silicon package: arm64 dmg and zip only.
-// electron-builder copies node_modules from exclusion patterns (`!...`) and will not put a
-// folder back once a root pattern has removed it. The darwin exclusion therefore lives on
-// `win.files` and `linux.files`, not on the root list, so a Mac build can keep darwin/arm64
-// while a Windows or Linux build still ships neither darwin nor the other system's runtime.
+// electron-builder stacks each platform's `files` exclusions on the root list (a packed Linux
+// dir and a packed Windows dir both showed that). The root list only drops the other Windows
+// arch and the DirectML DLLs. Each platform list drops the other systems, so a Mac build keeps
+// darwin/${arch} and a Windows build keeps only win32/${arch}.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -135,11 +135,11 @@ export function macConfigProblems(build, dir = root) {
   problems.push(...iconProblems(mac?.icon, dir));
   for (const problem of [
     keptProblem(build, 'mac', 'mac', 'arm64', ['darwin/arm64']),
-    keptProblem(build, 'mac', 'mac', 'x64', ['darwin/arm64']),
+    keptProblem(build, 'mac', 'mac', 'x64', ['darwin/x64']),
     keptProblem(build, 'win', 'win', 'x64', ['win32/x64']),
     keptProblem(build, 'win', 'win', 'arm64', ['win32/arm64']),
-    keptProblem(build, 'linux', 'linux', 'x64', ['win32/x64']),
-    keptProblem(build, 'linux', 'linux', 'arm64', ['win32/arm64']),
+    keptProblem(build, 'linux', 'linux', 'x64', ['linux/x64']),
+    keptProblem(build, 'linux', 'linux', 'arm64', ['linux/arm64']),
   ]) {
     if (problem) problems.push(problem);
   }
@@ -236,8 +236,35 @@ function walk(dir, base = dir) {
 }
 
 /** Why an unpacked `napi-v6` tree is not a darwin arm64 runtime. Empty when it is only that runtime. */
-export function darwinOnnxProblems() {
-  throw new Error('darwin onnx check is not in place');
+export function darwinOnnxProblems(napiDir) {
+  const problems = [];
+  if (!existsSync(napiDir)) {
+    problems.push('napi-v6 is missing');
+    return problems;
+  }
+  for (const name of readdirSync(napiDir)) {
+    if (name !== 'darwin') problems.push(`${name} is in the package, and is for another platform`);
+  }
+  const darwin = join(napiDir, 'darwin');
+  if (!existsSync(darwin)) {
+    problems.push('darwin/arm64 is missing');
+    return problems;
+  }
+  for (const name of readdirSync(darwin)) {
+    if (name !== 'arm64') problems.push(`darwin/${name} is in the package, and is not arm64`);
+  }
+  const arm = join(darwin, 'arm64');
+  if (!existsSync(join(arm, 'onnxruntime_binding.node')))
+    problems.push('darwin/arm64/onnxruntime_binding.node is missing');
+  const dylibs = existsSync(arm) ? readdirSync(arm).filter((name) => /^libonnxruntime.*\.dylib$/.test(name)) : [];
+  if (dylibs.length === 0) problems.push('darwin/arm64/libonnxruntime*.dylib is missing');
+  return problems;
+}
+
+/** Files under an unpacked napi-v6 tree, relative to it. */
+export function onnxFiles(napiDir) {
+  if (!existsSync(napiDir)) return [];
+  return walk(napiDir).filter((rel) => statSync(join(napiDir, rel)).isFile());
 }
 
 /** What is wrong with an unpacked `howdunnit.app`: resources, and darwin/arm64 only. */
@@ -252,26 +279,25 @@ export function macAppProblems(appDir) {
   const macos = join(appDir, 'Contents', 'MacOS');
   if (!existsSync(macos) || readdirSync(macos).length === 0) problems.push('Contents/MacOS has no binary');
   const napi = join(resources, 'app.asar.unpacked', 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6');
-  if (!existsSync(napi)) {
-    problems.push('napi-v6 is missing');
-    return problems;
-  }
-  for (const name of readdirSync(napi)) {
-    if (name !== 'darwin') problems.push(`${name} is in the package, and is for another platform`);
-  }
-  const darwin = join(napi, 'darwin');
-  if (!existsSync(darwin)) problems.push('darwin/arm64 is missing');
-  else {
-    for (const name of readdirSync(darwin)) {
-      if (name !== 'arm64') problems.push(`darwin/${name} is in the package, and is not arm64`);
-    }
-    const arm = join(darwin, 'arm64');
-    if (!existsSync(join(arm, 'onnxruntime_binding.node')))
-      problems.push('darwin/arm64/onnxruntime_binding.node is missing');
-    const dylibs = existsSync(arm) ? readdirSync(arm).filter((name) => /^libonnxruntime.*\.dylib$/.test(name)) : [];
-    if (dylibs.length === 0) problems.push('darwin/arm64/libonnxruntime*.dylib is missing');
-  }
+  problems.push(...darwinOnnxProblems(napi));
   return problems;
+}
+
+/** Print the onnx files inside an unpacked Mac app. The macOS job log is the record of what shipped. */
+export function logOnnx(appDir) {
+  const napi = join(
+    appDir,
+    'Contents',
+    'Resources',
+    'app.asar.unpacked',
+    'node_modules',
+    'onnxruntime-node',
+    'bin',
+    'napi-v6',
+  );
+  const files = onnxFiles(napi);
+  if (files.length === 0) console.log('onnx (none)');
+  for (const file of files) console.log(`onnx ${file}`);
 }
 
 /**
@@ -340,6 +366,7 @@ export function releaseProblems(dir) {
     const apps = appBundles(unpacked).map((rel) => join(unpacked, rel));
     if (apps.length !== 1) problems.push(`the arm64 zip holds ${apps.length} apps`);
     else {
+      logOnnx(apps[0]);
       problems.push(...macAppProblems(apps[0]));
       problems.push(...plistProblems(join(apps[0], 'Contents', 'Info.plist')));
       problems.push(...binaryArchProblems(apps[0]));
@@ -384,6 +411,7 @@ function main() {
   }
   const problems = [];
   if (parsed.app) {
+    logOnnx(parsed.app);
     problems.push(...macAppProblems(parsed.app));
     problems.push(...plistProblems(join(parsed.app, 'Contents', 'Info.plist')));
     problems.push(...binaryArchProblems(parsed.app));

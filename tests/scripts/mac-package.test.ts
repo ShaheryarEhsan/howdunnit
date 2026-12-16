@@ -24,13 +24,14 @@ import { tempDir } from '../helpers/temp';
 const ONNX = '!node_modules/onnxruntime-node/bin/napi-v6/';
 const dropDarwin = [`${ONNX}darwin\${/*}`];
 const globalOnnx = [
-  `${ONNX}linux\${/*}`,
   `${ONNX}win32/!(${'${arch}'})\${/*}`,
   `${ONNX}win32/\${arch}/DirectML.dll`,
   `${ONNX}win32/\${arch}/dxcompiler.dll`,
   `${ONNX}win32/\${arch}/dxil.dll`,
 ];
-const macOnnx = [`${ONNX}darwin/!(arm64)\${/*}`, `${ONNX}win32\${/*}`];
+const macOnnx = [`${ONNX}linux\${/*}`, `${ONNX}win32\${/*}`, `${ONNX}darwin/!(${'${arch}'})\${/*}`];
+const linuxOnnx = [`${ONNX}darwin\${/*}`, `${ONNX}win32\${/*}`, `${ONNX}linux/!(${'${arch}'})\${/*}`];
+const winOnnx = [`${ONNX}darwin\${/*}`, `${ONNX}linux\${/*}`];
 
 const usage = {
   NSAudioCaptureUsageDescription: 'Listens to audio playing on this Mac during a meeting you start.',
@@ -44,8 +45,8 @@ function goodBuild() {
     beforePack: './scripts/mac-package.mjs',
     files: [...globalOnnx],
     extraResources: [{ to: 'models' }, { to: 'LICENSE.txt' }, { to: 'THIRD_PARTY_NOTICES.txt' }],
-    win: { target: ['nsis'], files: [...dropDarwin] },
-    linux: { files: [...dropDarwin] },
+    win: { target: ['nsis'], files: [...winOnnx] },
+    linux: { files: [...linuxOnnx] },
     mac: {
       category: 'public.app-category.developer-tools',
       icon: 'icon.svg',
@@ -71,10 +72,12 @@ function png(dir: string, name: string, width: number, height: number): void {
 }
 
 describe('runtimeFoldersKept', () => {
-  it('keeps darwin/arm64 when every other runtime is excluded, including a request for x64', () => {
+  it('keeps only the requested darwin arch and drops the other systems', () => {
     const patterns = [...globalOnnx, ...macOnnx];
     expect(runtimeFoldersKept(patterns, 'mac', 'arm64')).toEqual(['darwin/arm64']);
-    expect(runtimeFoldersKept(patterns, 'mac', 'x64')).toEqual(['darwin/arm64']);
+    expect(runtimeFoldersKept(patterns, 'mac', 'x64')).toEqual(['darwin/x64']);
+    expect(runtimeFoldersKept([...globalOnnx, ...linuxOnnx], 'linux', 'x64')).toEqual(['linux/x64']);
+    expect(runtimeFoldersKept([...globalOnnx, ...winOnnx], 'win', 'arm64')).toEqual(['win32/arm64']);
   });
 
   it('drops a whole platform, and drops one arch inside a platform', () => {

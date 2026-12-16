@@ -24,6 +24,10 @@ export function artifactProblems(names: readonly string[]): string[];
 export function foreignOutputProblems(dir: string): string[];
 /** Why an unpacked `napi-v6` tree is not a darwin arm64 runtime. Empty when it is only that runtime. */
 export function darwinOnnxProblems(napiDir: string): string[];
+/** Files under an unpacked napi-v6 tree, relative to it. */
+export function onnxFiles(napiDir: string): string[];
+/** Print the onnx files inside an unpacked Mac app. */
+export function logOnnx(appDir: string): void;
 /** What is wrong with an unpacked `.app`. */
 export function macAppProblems(appDir: string): string[];
 /** `.app` directories under `dir`. */

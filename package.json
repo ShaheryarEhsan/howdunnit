@@ -36,7 +36,6 @@
       "out/**",
       "!out/THIRD_PARTY_NOTICES.txt",
       "!out/main/testing/**",
-      "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/!(${arch})${/*}",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/DirectML.dll",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxcompiler.dll",
@@ -69,12 +68,15 @@
         "nsis"
       ],
       "files": [
-        "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}"
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}"
       ]
     },
     "linux": {
       "files": [
-        "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}"
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux/!(${arch})${/*}"
       ]
     },
     "mac": {
@@ -103,8 +105,9 @@
         "NSMicrophoneUsageDescription": "Howdunnit uses the microphone during a meeting you start, when you turn the microphone on, to transcribe what you say."
       },
       "files": [
-        "!node_modules/onnxruntime-node/bin/napi-v6/darwin/!(arm64)${/*}",
-        "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}"
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin/!(${arch})${/*}"
       ]
     },
     "nsis": {
