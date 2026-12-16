@@ -1,5 +1,5 @@
+import { pcAudioMode, systemVersionOf, type PcAudioMode } from '../../shared/pc-audio';
 import { isTrustedFrame, type SenderPolicy } from '../trusted-frame';
-import { pcAudioMode } from '../../shared/pc-audio';
 import {
   desktopCapturer,
   webContents,
@@ -13,6 +13,7 @@ import {
 // as that source (the overlay stops and removes the video track at once; no thumbnail is ever taken here) plus
 // `audio: 'loopback'`, and only for the top-level frame of the overlay (while a meeting listens) or of the audio test window (while it exists), while the gate is open. The gate is checked again
 // after the one await, so a meeting stopped in between gets no stream. Every other request is refused with `null`.
+// Loopback is asked for only when `audioMode` says so. Anything else is refused with `null`. Missing means loopback, so a caller that does not set a mode stays on the Windows path.
 
 export interface DisplayMediaDeps {
   allowed(webContentsId: number | null): boolean;
@@ -21,8 +22,8 @@ export interface DisplayMediaDeps {
   /** Whether the frame is the top-level frame of one of our own pages (by URL). */
   trusted(frame: { parent: unknown | null; url?: string } | null | undefined): boolean;
   screen(): Promise<unknown | undefined>;
-  /** When false, the request is refused and the screen is not looked up. Omitted means loopback, the Windows request. */
-  loopback?: boolean;
+  /** `loopback` asks for system audio. Missing means loopback, so existing callers stay on the Windows path. */
+  audioMode?(): PcAudioMode;
 }
 
 export function installDisplayMediaHandler(
@@ -47,7 +48,13 @@ export function installDisplayMediaHandler(
           const frame = request.frame;
           if (!frame || frame.parent !== null || !deps.trusted(frame) || !deps.allowed(deps.ownerOf(frame)))
             return answer(null);
-          if (deps.loopback === false) return answer(null);
+          let mode: PcAudioMode;
+          try {
+            mode = deps.audioMode ? deps.audioMode() : 'loopback';
+          } catch {
+            return answer(null);
+          }
+          if (mode !== 'loopback') return answer(null);
           const video = await deps.screen();
           if (!video || !deps.allowed(deps.ownerOf(frame))) return answer(null);
           answer({ video: video as DesktopCapturerSource, audio: 'loopback' });
@@ -60,18 +67,14 @@ export function installDisplayMediaHandler(
   );
 }
 
-export function electronDisplayMedia(
-  allowed: (id: number | null) => boolean,
-  pages: SenderPolicy,
-  platform: string = process.platform,
-): DisplayMediaDeps {
+export function electronDisplayMedia(allowed: (id: number | null) => boolean, pages: SenderPolicy): DisplayMediaDeps {
   return {
     allowed,
     trusted: (frame) =>
       !!frame && typeof frame.url === 'string' && isTrustedFrame({ url: frame.url, parent: frame.parent }, pages),
     ownerOf: (frame) => (frame ? (webContents.fromFrame(frame as WebFrameMain)?.id ?? null) : null),
-    loopback: pcAudioMode(platform, '', '') === 'loopback',
     screen: async () =>
       (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }))[0],
+    audioMode: () => pcAudioMode(process.platform, systemVersionOf(process), process.arch),
   };
 }

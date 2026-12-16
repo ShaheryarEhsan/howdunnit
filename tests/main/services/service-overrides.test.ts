@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { pcAudioMode, systemVersionOf } from '../../../src/shared/pc-audio';
 import type { Settings } from '../../../src/shared/types';
 
 const h = vi.hoisted(() => ({ dir: '' }));
@@ -51,7 +52,8 @@ beforeEach(() => vi.resetModules());
 describe('the meeting wiring takes its capture source from the overrides', () => {
   it('follows the platform when no override is given, and the override when one is given', async () => {
     const { realMeetingDeps } = await import('../../../src/main/services/meeting/meeting-wiring');
-    const expected = process.platform === 'win32' || process.platform === 'darwin' ? 'loopback' : 'unavailable';
+    const expected =
+      pcAudioMode(process.platform, systemVersionOf(process), process.arch) === 'loopback' ? 'loopback' : 'unavailable';
     expect(realMeetingDeps(unused).captureSource()).toBe(expected);
     expect(realMeetingDeps(unused, { captureSource: 'silent' }).captureSource()).toBe('silent');
   });

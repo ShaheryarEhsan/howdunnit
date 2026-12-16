@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { pcAudioMode, systemVersionOf } from '../../../src/shared/pc-audio';
 import {
   electronDisplayMedia,
   installDisplayMediaHandler,
@@ -32,23 +33,29 @@ describe('display media handler', () => {
     expect(await run()).toEqual({ video: SCREEN, audio: 'loopback' });
   });
 
-  it('offers loopback on windows and mac, and not on linux', () => {
+  it('uses the shared mode, and a missing mode is still loopback', () => {
     const pages = { devOrigin: null, rendererDir: 'renderer' };
-    expect(electronDisplayMedia(() => false, pages, 'win32').loopback).toBe(true);
-    expect(electronDisplayMedia(() => false, pages, 'darwin').loopback).toBe(true);
-    expect(electronDisplayMedia(() => false, pages, 'linux').loopback).toBe(false);
-    expect(electronDisplayMedia(() => false, pages, 'freebsd').loopback).toBe(false);
+    expect(electronDisplayMedia(() => false, pages).audioMode?.()).toBe(
+      pcAudioMode(process.platform, systemVersionOf(process), process.arch),
+    );
   });
 
   it('refuses without a screen lookup when audioMode is unavailable', async () => {
     const screen = vi.fn(async () => SCREEN);
-    expect(await setup({ audioMode: () => 'unavailable', screen } as Partial<DisplayMediaDeps>).run()).toBeNull();
+    expect(await setup({ audioMode: () => 'unavailable', screen }).run()).toBeNull();
     expect(screen).not.toHaveBeenCalled();
   });
 
-  it('refuses without looking up the screen when loopback is off', async () => {
+  it('refuses without a screen lookup when audioMode throws', async () => {
     const screen = vi.fn(async () => SCREEN);
-    expect(await setup({ loopback: false, screen } as Partial<DisplayMediaDeps>).run()).toBeNull();
+    expect(
+      await setup({
+        audioMode: () => {
+          throw new Error('no version');
+        },
+        screen,
+      }).run(),
+    ).toBeNull();
     expect(screen).not.toHaveBeenCalled();
   });
 

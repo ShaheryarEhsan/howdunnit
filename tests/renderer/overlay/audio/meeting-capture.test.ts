@@ -460,6 +460,17 @@ describe('meeting capture', () => {
     });
   });
 
+  it('a silent loopback frame stays on the capture', async () => {
+    mocks.openLoopback.mockResolvedValue(streamOf([track()]));
+    const stop = vi.fn();
+    mocks.startPcmCapture.mockResolvedValue({ stop });
+    await beginCapture('loopback', { microphone: false });
+    const quiet = new Int16Array(1280).buffer;
+    mocks.startPcmCapture.mock.calls[0][1](quiet);
+    expect(sendMeetingAudio).toHaveBeenCalledWith(quiet, 'others');
+    expect(stop).not.toHaveBeenCalled();
+  });
+
   describe('when PC audio is unavailable', () => {
     const unavailable = 'unavailable' as CaptureSource;
 

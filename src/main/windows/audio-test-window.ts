@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import { pcAudioQuery } from '../../shared/pc-audio';
+import { pcAudioMode } from '../../shared/pc-audio';
 import { audioTest, type AudioTestOptions } from './audio-test';
 import { createSecureWindow } from './secure-window';
 
@@ -17,8 +17,7 @@ export function audioTestWindowId(): number | null {
 export function audioTestFragment(options: AudioTestOptions, platform: string = process.platform): string {
   const parts = [`mic=${options.microphone ? '1' : '0'}`];
   if (options.microphone && options.micDeviceId) parts.push(`dev=${encodeURIComponent(options.micDeviceId)}`);
-  const pc = pcAudioQuery(platform);
-  if (pc) parts.push(pc);
+  if (pcAudioMode(platform, '', '') !== 'loopback') parts.push('pc=0');
   return parts.join('&');
 }
 

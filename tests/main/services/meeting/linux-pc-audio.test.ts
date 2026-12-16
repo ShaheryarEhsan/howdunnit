@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CaptureSource } from '../../../../src/shared/types';
-import { defaultCaptureSource } from '../../../../src/shared/pc-audio';
+import { pcAudioMode } from '../../../../src/shared/pc-audio';
 import { askProject } from '../../../../src/main/ipc/ask';
 import { OVERLAY, frame, note, setup } from '../../../helpers/meeting-service';
 
@@ -20,8 +20,8 @@ vi.mock('electron', () => ({
 
 describe('linux PC audio is unavailable and the meeting goes on', () => {
   it('starts, shows pc-unavailable once, keeps the microphone, and still answers a typed question', async () => {
-    const source = defaultCaptureSource('linux');
-    expect(source).toBe('unavailable');
+    expect(pcAudioMode('linux', '6.8.0', 'x64')).toBe('unavailable');
+    const source = 'unavailable' as CaptureSource;
     const sessions: Array<{ sendAudio: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = [];
     const s = setup(
       {
