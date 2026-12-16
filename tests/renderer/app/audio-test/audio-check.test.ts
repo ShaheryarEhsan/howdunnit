@@ -82,6 +82,18 @@ describe('the audio check, as the main window sees it', () => {
     expect(m.calls).toEqual([[true, false, null]]);
   });
 
+  it('a report that PC audio is not available is its own state, and the microphone stays live', async () => {
+    const m = make();
+    await m.t.start({ microphone: true, micDeviceId: null });
+    m.push({ ...running(1, { pc: null, mic: 1 }), pcUnavailable: true } as unknown as AudioTestStatus);
+    expect(m.t.state.pc).toMatchObject({ status: 'unavailable', error: 'unavailable', level: 0 });
+    expect(m.t.state.mic).toMatchObject({ status: 'live', level: 1, error: null });
+    expect(m.t.state.phase).toBe('testing');
+    m.t.stop();
+    expect(m.t.state.pc).toMatchObject({ status: 'unavailable', error: 'unavailable' });
+    expect(m.t.state.phase).toBe('idle');
+  });
+
   it('shows one error per source that could not be opened, and keeps the other running', async () => {
     const m = make();
     await m.t.start({ microphone: true, micDeviceId: null });

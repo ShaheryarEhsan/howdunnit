@@ -28,6 +28,12 @@ describe('display media handler', () => {
     expect(await run()).toEqual({ video: SCREEN, audio: 'loopback' });
   });
 
+  it('refuses without looking up the screen when loopback is off', async () => {
+    const screen = vi.fn(async () => SCREEN);
+    expect(await setup({ loopback: false, screen } as Partial<DisplayMediaDeps>).run()).toBeNull();
+    expect(screen).not.toHaveBeenCalled();
+  });
+
   it('asks Electron not to show the system picker', () => {
     const { ses } = setup();
     expect(ses.setDisplayMediaRequestHandler.mock.calls[0][1]).toEqual({ useSystemPicker: false });

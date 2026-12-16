@@ -49,9 +49,10 @@ const unused = {
 beforeEach(() => vi.resetModules());
 
 describe('the meeting wiring takes its capture source from the overrides', () => {
-  it('is loopback by default, and the override when one is given', async () => {
+  it('follows the platform when no override is given, and the override when one is given', async () => {
     const { realMeetingDeps } = await import('../../../src/main/services/meeting/meeting-wiring');
-    expect(realMeetingDeps(unused).captureSource()).toBe('loopback');
+    const expected = process.platform === 'win32' || process.platform === 'darwin' ? 'loopback' : 'unavailable';
+    expect(realMeetingDeps(unused).captureSource()).toBe(expected);
     expect(realMeetingDeps(unused, { captureSource: 'silent' }).captureSource()).toBe('silent');
   });
 });

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { parseOptions, REPORT_GAP_MS, runAudioTestPage, type PageDeps } from '../../../src/renderer/audio-test/page';
+import {
+  parseOptions,
+  REPORT_GAP_MS,
+  runAudioTestPage,
+  type PageDeps,
+  type PageOptions,
+} from '../../../src/renderer/audio-test/page';
 import type { AudioTestReport } from '../../../src/shared/types';
 
 class Track {
@@ -78,6 +84,13 @@ describe('the options in the page address', () => {
     expect(parseOptions('#mic=1&dev=abc%20d')).toEqual({ microphone: true, micDeviceId: 'abc d' });
     expect(parseOptions('mic=1')).toEqual({ microphone: true, micDeviceId: null });
     expect(parseOptions('#mic=0&dev=abc')).toEqual({ microphone: false, micDeviceId: null });
+  });
+
+  it('reads pc=0 as PC audio unavailable, and anything else as loopback', () => {
+    expect((parseOptions('#mic=1&pc=0') as PageOptions & { pcAudio?: string }).pcAudio).toBe('unavailable');
+    expect((parseOptions('#pc=0') as PageOptions & { pcAudio?: string }).pcAudio).toBe('unavailable');
+    expect((parseOptions('#mic=1') as PageOptions & { pcAudio?: string }).pcAudio).toBe('loopback');
+    expect((parseOptions('#pc=1') as PageOptions & { pcAudio?: string }).pcAudio).toBe('loopback');
   });
 
   it('treats anything else as PC audio only', () => {
@@ -201,6 +214,20 @@ describe('the audio test page', () => {
     s.meters[1].onPeak(30000);
     for (const r of s.reports)
       expect(Object.keys(r).every((k) => ['mic', 'pc', 'micError', 'pcError', 'micFellBack'].includes(k))).toBe(true);
+  });
+
+  it('skips the loopback request when PC audio is unavailable, and still opens the microphone', async () => {
+    const s = setup();
+    await runAudioTestPage({ microphone: true, micDeviceId: null, pcAudio: 'unavailable' } as PageOptions, s.deps);
+    expect(s.media.getDisplayMedia).not.toHaveBeenCalled();
+    expect(s.media.enumerateDevices).not.toHaveBeenCalled();
+    expect(s.chimes.count).toBe(0);
+    expect(s.media.getUserMedia).toHaveBeenCalledTimes(1);
+    const report = s.reports.at(-1);
+    expect(report).toMatchObject({ mic: 0, pc: null, micError: false, pcError: false, pcUnavailable: true });
+    expect(
+      Object.keys(report ?? {}).every((k) => ['mic', 'pc', 'micError', 'pcError', 'pcUnavailable'].includes(k)),
+    ).toBe(true);
   });
 
   it('stop ends every meter and every track, and nothing is reported after it', async () => {
