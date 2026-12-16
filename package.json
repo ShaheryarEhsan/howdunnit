@@ -36,8 +36,6 @@
       "out/**",
       "!out/THIRD_PARTY_NOTICES.txt",
       "!out/main/testing/**",
-      "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
-      "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/!(${arch})${/*}",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/DirectML.dll",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxcompiler.dll",
@@ -67,6 +65,31 @@
       "icon": "build/icon.ico",
       "target": [
         "nsis"
+      ],
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}"
+      ]
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Development",
+      "maintainer": "howdunnit contributors <howdunnit@example.com>",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux/!(${arch})${/*}"
+      ]
+    },
+    "mac": {
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin/x64${/*}"
       ]
     },
     "nsis": {
