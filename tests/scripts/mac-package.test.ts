@@ -1,0 +1,344 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  archProblems,
+  artifactProblems,
+  assertMacPack,
+  beforePack,
+  expandPackPattern,
+  iconProblems,
+  macAppProblems,
+  macConfigProblems,
+  parseMacArgs,
+  runtimeFoldersKept,
+  usageProblems,
+} from '../../scripts/mac-package.mjs';
+import pkg from '../../package.json';
+import { fromRoot } from '../helpers/paths';
+import { tempDir } from '../helpers/temp';
+
+const ONNX = '!node_modules/onnxruntime-node/bin/napi-v6/';
+const dropDarwin = [`${ONNX}darwin\${/*}`];
+const globalOnnx = [
+  `${ONNX}linux\${/*}`,
+  `${ONNX}win32/!(${'${arch}'})\${/*}`,
+  `${ONNX}win32/\${arch}/DirectML.dll`,
+  `${ONNX}win32/\${arch}/dxcompiler.dll`,
+  `${ONNX}win32/\${arch}/dxil.dll`,
+];
+const macOnnx = [`${ONNX}darwin/!(arm64)\${/*}`, `${ONNX}win32\${/*}`];
+
+const usage = {
+  NSAudioCaptureUsageDescription: 'Listens to audio playing on this Mac during a meeting you start.',
+  NSMicrophoneUsageDescription: 'Uses the microphone during a meeting you start, when you turn it on.',
+};
+
+/** A build config that ships an unsigned arm64 dmg and zip and leaves the other systems' runtimes where they are. */
+function goodBuild() {
+  return {
+    artifactName: 'howdunnit-Setup-${version}-${arch}.${ext}',
+    beforePack: './scripts/mac-package.mjs',
+    files: [...globalOnnx],
+    extraResources: [{ to: 'models' }, { to: 'LICENSE.txt' }, { to: 'THIRD_PARTY_NOTICES.txt' }],
+    win: { target: ['nsis'], files: [...dropDarwin] },
+    linux: { files: [...dropDarwin] },
+    mac: {
+      category: 'public.app-category.developer-tools',
+      icon: 'icon.svg',
+      identity: null,
+      hardenedRuntime: false,
+      gatekeeperAssess: false,
+      defaultArch: 'arm64',
+      extendInfo: { ...usage } as Record<string, string>,
+      target: [
+        { target: 'dmg', arch: ['arm64'] },
+        { target: 'zip', arch: ['arm64'] },
+      ],
+      files: macOnnx,
+    },
+  };
+}
+
+function png(dir: string, name: string, width: number, height: number): void {
+  const buf = Buffer.alloc(24);
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  writeFileSync(join(dir, name), buf);
+}
+
+describe('runtimeFoldersKept', () => {
+  it('keeps darwin/arm64 when every other runtime is excluded, including a request for x64', () => {
+    const patterns = [...globalOnnx, ...macOnnx];
+    expect(runtimeFoldersKept(patterns, 'mac', 'arm64')).toEqual(['darwin/arm64']);
+    expect(runtimeFoldersKept(patterns, 'mac', 'x64')).toEqual(['darwin/arm64']);
+  });
+
+  it('drops a whole platform, and drops one arch inside a platform', () => {
+    expect(runtimeFoldersKept(dropDarwin, 'win', 'x64')).not.toContain('darwin/arm64');
+    expect(runtimeFoldersKept([`${ONNX}darwin/!(arm64)\${/*}`], 'mac', 'arm64')).toContain('darwin/arm64');
+    expect(runtimeFoldersKept([`${ONNX}darwin/!(arm64)\${/*}`], 'mac', 'arm64')).not.toContain('darwin/x64');
+  });
+
+  it('keeps the Windows folder when only the closed DirectML file is excluded', () => {
+    const patterns = [`${ONNX}win32/\${arch}/DirectML.dll`, `${ONNX}win32/!(${'${arch}'})\${/*}`];
+    expect(runtimeFoldersKept(patterns, 'win', 'arm64')).toEqual([
+      'darwin/arm64',
+      'darwin/x64',
+      'linux/x64',
+      'linux/arm64',
+      'win32/arm64',
+    ]);
+  });
+
+  it('refuses a macro it cannot expand and a pattern that is not a string', () => {
+    expect(() => expandPackPattern('!x/${missing}', 'mac', 'arm64')).toThrow(/missing/);
+    expect(() => runtimeFoldersKept([{}], 'mac', 'arm64')).toThrow(/string/);
+  });
+});
+
+describe('mac package config', () => {
+  it('accepts an unsigned arm64 dmg and zip that keeps only darwin/arm64', () => {
+    const dir = tempDir('mac-config-');
+    writeFileSync(join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    expect(macConfigProblems(goodBuild(), dir)).toEqual([]);
+  });
+
+  it('names a missing usage string, a non-arm64 target and another operating system runtime', () => {
+    const dir = tempDir('mac-config-bad-');
+    writeFileSync(join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const build = goodBuild();
+    build.mac.extendInfo = { NSAudioCaptureUsageDescription: usage.NSAudioCaptureUsageDescription };
+    build.mac.target = [
+      { target: 'dmg', arch: ['arm64'] },
+      { target: 'zip', arch: ['x64'] },
+      { target: 'pkg', arch: ['universal'] },
+    ];
+    build.mac.files = [`${ONNX}darwin/!(arm64)\${/*}`];
+    const problems = macConfigProblems(build, dir).join('\n');
+    expect(problems).toMatch(/NSMicrophoneUsageDescription/);
+    expect(problems).toMatch(/zip/);
+    expect(problems).toMatch(/pkg/);
+    expect(problems).toMatch(/win32/);
+  });
+
+  it('names an empty usage string and an icon that is too small for an icns', () => {
+    const dir = tempDir('mac-config-icon-');
+    png(dir, 'icon.png', 256, 256);
+    const build = goodBuild();
+    build.mac.icon = 'icon.png';
+    build.mac.extendInfo = { ...usage, NSAudioCaptureUsageDescription: '   ' };
+    const problems = macConfigProblems(build, dir).join('\n');
+    expect(problems).toMatch(/NSAudioCaptureUsageDescription/);
+    expect(problems).toMatch(/512/);
+    png(dir, 'icon.png', 512, 512);
+    build.mac.extendInfo = usage;
+    expect(iconProblems('icon.png', dir)).toEqual([]);
+  });
+
+  it('names a Windows or Linux build that would pick up another runtime', () => {
+    const dir = tempDir('mac-config-win-');
+    writeFileSync(join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const build = goodBuild();
+    build.win.files = [];
+    build.linux.files = [];
+    const problems = macConfigProblems(build, dir).join('\n');
+    expect(problems).toMatch(/win arm64 keeps \[.*darwin\/arm64/);
+    expect(problems).toMatch(/linux x64 keeps \[.*darwin\/arm64/);
+  });
+
+  it('the repository build config ships that package', () => {
+    expect(macConfigProblems(pkg.build)).toEqual([]);
+  });
+});
+
+describe('assertMacPack', () => {
+  it('refuses x64, universal and any other Mac arch, and names it', () => {
+    expect(() => assertMacPack('darwin', 'x64')).toThrow(/arm64 only; refusing x64/);
+    expect(() => assertMacPack('darwin', 'universal')).toThrow(/refusing universal/);
+    expect(() => assertMacPack('darwin', 'ia32')).toThrow(/refusing ia32/);
+    expect(() => assertMacPack('darwin', 1)).toThrow(/refusing x64/);
+    expect(() => assertMacPack('darwin', 4)).toThrow(/refusing universal/);
+  });
+
+  it('allows arm64 and does nothing for Windows or Linux', () => {
+    expect(() => assertMacPack('darwin', 'arm64')).not.toThrow();
+    expect(() => assertMacPack('darwin', 3)).not.toThrow();
+    expect(() => assertMacPack('win32', 'x64')).not.toThrow();
+    expect(() => assertMacPack('win32', 3)).not.toThrow();
+    expect(() => assertMacPack('linux', 'x64')).not.toThrow();
+  });
+
+  it('refuses a missing platform or arch', () => {
+    expect(() => assertMacPack(undefined, 'arm64')).toThrow(/platform/);
+    expect(() => assertMacPack('darwin', undefined)).toThrow(/missing arch/);
+    expect(() => assertMacPack('darwin', 9)).toThrow(/unknown arch 9/);
+  });
+
+  it('the packager hook uses the same rule', async () => {
+    await expect(beforePack({ electronPlatformName: 'darwin', arch: 1 })).rejects.toThrow(/refusing x64/);
+    await expect(beforePack({ electronPlatformName: 'win32', arch: 1 })).resolves.toBeUndefined();
+  });
+});
+
+describe('usage and arch checks', () => {
+  const plist = (body: string): string => `<?xml version="1.0" encoding="UTF-8"?>\n<plist><dict>${body}</dict></plist>`;
+  const pair = (audio: string, mic: string): string =>
+    `<key>NSAudioCaptureUsageDescription</key><string>${audio}</string><key>NSMicrophoneUsageDescription</key><string>${mic}</string>`;
+
+  it('reads both usage strings from a plist and from plutil output', () => {
+    expect(usageProblems(plist(pair('hears the call', 'hears the room')))).toEqual([]);
+    const printed =
+      '"NSAudioCaptureUsageDescription" => "hears the call"\n"NSMicrophoneUsageDescription" => "hears the room"';
+    expect(usageProblems(printed)).toEqual([]);
+  });
+
+  it('names a missing or blank usage string', () => {
+    expect(
+      usageProblems(plist('<key>NSAudioCaptureUsageDescription</key><string>hears the call</string>')).join('\n'),
+    ).toMatch(/NSMicrophoneUsageDescription is missing/);
+    expect(usageProblems(plist(pair('hears the call', '   '))).join('\n')).toMatch(
+      /NSMicrophoneUsageDescription is empty/,
+    );
+    expect(usageProblems('').join('\n')).toMatch(/NSAudioCaptureUsageDescription is missing/);
+  });
+
+  it('accepts arm64 and rejects intel or a universal binary', () => {
+    expect(archProblems('arm64')).toEqual([]);
+    expect(archProblems('Mach-O 64-bit executable arm64')).toEqual([]);
+    expect(archProblems('x86_64').join('\n')).toMatch(/x86_64/);
+    expect(archProblems('arm64 x86_64').join('\n')).toMatch(/arm64 x86_64/);
+    expect(archProblems('').join('\n')).toMatch(/empty/);
+  });
+});
+
+describe('artifact names', () => {
+  it('accepts one arm64 dmg and one arm64 zip', () => {
+    expect(
+      artifactProblems(['howdunnit-Setup-0.3.0-arm64.dmg', 'howdunnit-Setup-0.3.0-arm64.zip', 'mac-arm64']),
+    ).toEqual([]);
+  });
+
+  it('names an x64 or universal product and a missing zip', () => {
+    const problems = artifactProblems([
+      'howdunnit-Setup-0.3.0-arm64.dmg',
+      'howdunnit-Setup-0.3.0-x64.dmg',
+      'howdunnit-Setup-0.3.0-universal.zip',
+      'mac',
+    ]).join('\n');
+    expect(problems).toMatch(/x64\.dmg/);
+    expect(problems).toMatch(/universal\.zip/);
+    expect(problems).toMatch(/^mac /m);
+    expect(problems).toMatch(/expected one arm64 zip, found 0/);
+  });
+});
+
+function appFixture(options?: { skip?: string; extra?: string }): string {
+  const dir = join(tempDir('mac-app-'), 'howdunnit.app');
+  const arm = join(
+    dir,
+    'Contents',
+    'Resources',
+    'app.asar.unpacked',
+    'node_modules',
+    'onnxruntime-node',
+    'bin',
+    'napi-v6',
+    'darwin',
+    'arm64',
+  );
+  mkdirSync(arm, { recursive: true });
+  mkdirSync(join(dir, 'Contents', 'MacOS'), { recursive: true });
+  writeFileSync(join(dir, 'Contents', 'MacOS', 'howdunnit'), 'not a real binary');
+  if (options?.skip !== 'binding') writeFileSync(join(arm, 'onnxruntime_binding.node'), 'x');
+  if (options?.skip !== 'dylib') writeFileSync(join(arm, 'libonnxruntime.1.dylib'), 'x');
+  if (options?.skip !== 'models') {
+    mkdirSync(join(dir, 'Contents', 'Resources', 'models', 'model'), { recursive: true });
+    writeFileSync(join(dir, 'Contents', 'Resources', 'models', 'model', 'model.onnx'), 'x');
+  }
+  if (options?.skip !== 'license') writeFileSync(join(dir, 'Contents', 'Resources', 'LICENSE.txt'), 'MIT');
+  if (options?.skip !== 'notices')
+    writeFileSync(join(dir, 'Contents', 'Resources', 'THIRD_PARTY_NOTICES.txt'), 'notices');
+  const audio = 'Hears the call.';
+  const mic = options?.skip === 'mic' ? '' : 'Hears the room.';
+  const body =
+    options?.skip === 'mic-key'
+      ? '<key>NSAudioCaptureUsageDescription</key><string>Hears the call.</string>'
+      : `<key>NSAudioCaptureUsageDescription</key><string>${audio}</string><key>NSMicrophoneUsageDescription</key><string>${mic}</string>`;
+  writeFileSync(join(dir, 'Contents', 'Info.plist'), `<?xml version="1.0"?><plist><dict>${body}</dict></plist>`);
+  if (options?.extra) mkdirSync(join(arm, '..', '..', options.extra), { recursive: true });
+  return dir;
+}
+
+describe('macAppProblems', () => {
+  it('accepts an app with the model, the licence, the notices and darwin/arm64', () => {
+    expect(macAppProblems(appFixture())).toEqual([]);
+  });
+
+  it('names a missing model, licence, notices, binding and dylib', () => {
+    const problems = macAppProblems(appFixture({ skip: 'models' })).join('\n');
+    expect(problems).toMatch(/models/);
+    const bare = macAppProblems(appFixture({ skip: 'license' })).join('\n');
+    expect(bare).toMatch(/LICENSE\.txt/);
+    expect(macAppProblems(appFixture({ skip: 'notices' })).join('\n')).toMatch(/THIRD_PARTY_NOTICES\.txt/);
+    expect(macAppProblems(appFixture({ skip: 'binding' })).join('\n')).toMatch(/onnxruntime_binding\.node/);
+    expect(macAppProblems(appFixture({ skip: 'dylib' })).join('\n')).toMatch(/libonnxruntime/);
+  });
+
+  it('names another platform and a non-arm64 darwin folder', () => {
+    const win = appFixture({ extra: 'win32' });
+    expect(macAppProblems(win).join('\n')).toMatch(/win32/);
+    const intel = appFixture();
+    mkdirSync(
+      join(
+        intel,
+        'Contents',
+        'Resources',
+        'app.asar.unpacked',
+        'node_modules',
+        'onnxruntime-node',
+        'bin',
+        'napi-v6',
+        'darwin',
+        'x64',
+      ),
+      { recursive: true },
+    );
+    expect(macAppProblems(intel).join('\n')).toMatch(/darwin\/x64/);
+  });
+});
+
+describe('mac-package command line', () => {
+  const script = fromRoot('scripts/mac-package.mjs');
+  const run = (args: string[]): { status: number; stderr: string; stdout: string } => {
+    try {
+      const stdout = execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: 'pipe' });
+      return { status: 0, stderr: '', stdout };
+    } catch (error) {
+      const failed = error as { status?: number; stderr?: string; stdout?: string };
+      return { status: failed.status ?? 1, stderr: failed.stderr ?? '', stdout: failed.stdout ?? '' };
+    }
+  };
+
+  it('checks an app directory', () => {
+    expect(run(['--app', appFixture()]).status).toBe(0);
+  });
+
+  it('fails when a usage string is missing and names the key', () => {
+    const result = run(['--app', appFixture({ skip: 'mic-key' })]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/NSMicrophoneUsageDescription/);
+  });
+
+  it('refuses an unknown flag and a missing --app path', () => {
+    expect(parseMacArgs(['--app', 'Foo.app'])).toEqual({ app: 'Foo.app', release: undefined });
+    expect(parseMacArgs(['release'])).toEqual({ app: undefined, release: 'release' });
+    expect(() => parseMacArgs(['--nope'])).toThrow(/--nope/);
+    expect(() => parseMacArgs(['--app'])).toThrow(/--app needs/);
+    expect(() => parseMacArgs(['--app', 'Foo.app', 'release'])).toThrow(/not both/);
+    const result = run(['--nope']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/--nope/);
+  });
+});
