@@ -444,6 +444,30 @@ describe('file URIs in tool inputs', () => {
     expect(touchesOutside('Read', { uri: 'file://server/share/x.md' }, posixRoot, [posixRoot], {})).toBe(true);
   });
 
+  it.each([
+    'file://localhost',
+    'file://localhost/',
+    'FILE://localhost',
+    'file://localhostx/home/someone/project-A/src/a.ts',
+    'file://localhost.evil/home/someone/project-A/src/a.ts',
+    'file://localhost:80/home/someone/project-A/src/a.ts',
+    'file://127.0.0.1/home/someone/project-A/src/a.ts',
+  ])('treats %s as outside the project', (uri) => {
+    expect(touchesOutside('Read', { file_path: uri }, posixRoot, [posixRoot], {})).toBe(true);
+  });
+
+  it.each([
+    'file:///home/me/other#/../app/x',
+    'file:///home/me/other?/../app/x',
+    'file:///home/me/app/..%2F..%2Fother/x',
+    'file:///home/me/app/%2e%2e/other/x',
+    'file:///home/me/app/x%',
+    'file:///home/me/app/%GG',
+  ])('treats %s as outside the project', (uri) => {
+    const root = '/home/me/app';
+    expect(touchesOutside('Read', { file_path: uri }, root, [root], {})).toBe(true);
+  });
+
   it('reduces a stored localhost file URI outside the project', () => {
     const doc = stored('Read\n{"file_path":"file://localhost/home/someone/other/x.md"}\n→ OTHER-LOCALHOST');
     expect(restrictStoredDoc(doc, posixRoot, [posixRoot])?.text).toBe(`Read\n${OUTSIDE_MARK}`);

@@ -16,9 +16,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 import { isInside } from '../../../../../src/main/brain/index/paths';
-import { CursorSource } from '../../../../../src/main/brain/index/sources/cursor';
+import { CursorSource, cursorUserDir } from '../../../../../src/main/brain/index/sources/cursor';
 import type { SessionFile } from '../../../../../src/main/brain/index/sources/types';
-import { writeCursorHome } from '../../../../helpers/cursor-db';
+import { posixFolderUri, writeCursorHome } from '../../../../helpers/cursor-db';
+import { createCursorFixture, cursorFolderUri } from '../../../../helpers/cursor-fixture';
 import { tempDir } from '../../../../helpers/temp';
 
 const PROJ = 'C:\\proj';
@@ -1105,5 +1106,284 @@ describe('CursorSource surface', () => {
     expect(src.owns(file(found.files, 'proj-chat').path)).toBe(true);
     expect(src.owns(home.dbPath)).toBe(true);
     expect(src.owns(join(tempDir('cursor-other-'), 'state.vscdb', 'proj-chat'))).toBe(false);
+  });
+});
+
+describe('cursorUserDir', () => {
+  const winHome = 'C:\\Users\\someone';
+  const winAppData = 'C:\\Users\\someone\\AppData\\Roaming';
+  const macHome = '/Users/someone';
+  const linuxHome = '/home/someone';
+
+  it.each([
+    {
+      name: 'win32 with APPDATA set',
+      platform: 'win32' as const,
+      env: { APPDATA: winAppData },
+      home: winHome,
+      expected: `${winAppData}\\Cursor\\User`,
+    },
+    {
+      name: 'win32 with APPDATA unset',
+      platform: 'win32' as const,
+      env: {},
+      home: winHome,
+      expected: `${winHome}\\AppData\\Roaming\\Cursor\\User`,
+    },
+    {
+      name: 'win32 with APPDATA empty',
+      platform: 'win32' as const,
+      env: { APPDATA: '' },
+      home: winHome,
+      expected: `${winHome}\\AppData\\Roaming\\Cursor\\User`,
+    },
+    {
+      name: 'darwin with env set',
+      platform: 'darwin' as const,
+      env: { APPDATA: winAppData, XDG_CONFIG_HOME: '/ignored' },
+      home: macHome,
+      expected: `${macHome}/Library/Application Support/Cursor/User`,
+    },
+    {
+      name: 'darwin with env unset',
+      platform: 'darwin' as const,
+      env: {},
+      home: macHome,
+      expected: `${macHome}/Library/Application Support/Cursor/User`,
+    },
+    {
+      name: 'linux with XDG_CONFIG_HOME unset',
+      platform: 'linux' as const,
+      env: { APPDATA: '/ignored' },
+      home: linuxHome,
+      expected: `${linuxHome}/.config/Cursor/User`,
+    },
+    {
+      name: 'linux with an absolute XDG_CONFIG_HOME',
+      platform: 'linux' as const,
+      env: { XDG_CONFIG_HOME: '/home/someone/cfg' },
+      home: linuxHome,
+      expected: '/home/someone/cfg/Cursor/User',
+    },
+    {
+      name: 'linux with a relative XDG_CONFIG_HOME',
+      platform: 'linux' as const,
+      env: { XDG_CONFIG_HOME: 'relative/cfg' },
+      home: linuxHome,
+      expected: `${linuxHome}/.config/Cursor/User`,
+    },
+    {
+      name: 'linux with an empty XDG_CONFIG_HOME',
+      platform: 'linux' as const,
+      env: { XDG_CONFIG_HOME: '' },
+      home: linuxHome,
+      expected: `${linuxHome}/.config/Cursor/User`,
+    },
+  ])('$name', ({ platform, env, home, expected }) => {
+    expect(cursorUserDir(platform, env, home)).toBe(expected);
+  });
+});
+
+describe('folderFromUri and fsPath', () => {
+  const validUris: Array<{ uri: string; folder: string }> = [
+    { uri: 'file:///home/me/app', folder: '/home/me/app' },
+    { uri: 'FILE:///home/me/app', folder: '/home/me/app' },
+    { uri: 'file:///Users/me/app', folder: '/Users/me/app' },
+    { uri: 'file:///Users/me/My%20App', folder: '/Users/me/My App' },
+    { uri: 'file:///Users/me/My%23App', folder: '/Users/me/My#App' },
+    { uri: 'file:///c%3A/Users/me/app', folder: 'c:\\Users\\me\\app' },
+    { uri: 'file://localhost/home/me/app', folder: '/home/me/app' },
+    { uri: 'file://LOCALHOST/home/me/app', folder: '/home/me/app' },
+    { uri: 'file://LocalHost/home/me/app', folder: '/home/me/app' },
+    { uri: 'file://localhost/c%3A/proj', folder: 'c:\\proj' },
+    { uri: 'file://LOCALHOST/c%3A/proj', folder: 'c:\\proj' },
+    { uri: 'file://LocalHost/c%3A/proj', folder: 'c:\\proj' },
+  ];
+
+  const skippedUris = [
+    'file://server/share/x',
+    'file://Server/share/x',
+    'file://localhost',
+    'file://localhost/',
+    'FILE://localhost',
+    'file://localhostx/home/me/app',
+    'file://localhost.evil/home/me/app',
+    'file://localhost:80/home/me/app',
+    'file://127.0.0.1/home/me/app',
+    'file:///',
+    'file:///c%3A',
+    'file:///x?y',
+    'file:///x#y',
+    'file:///x%',
+    'vscode-remote://ssh-remote+host/x',
+    'http://x',
+  ];
+
+  async function folderRecorded(uri: string): Promise<{ found: string[]; cwd?: string; unreadable: string[] }> {
+    const user = tempDir('cursor-uri-');
+    const home = writeCursorHome(user, {
+      headers: [{ composerId: 'chat', workspaceId: 'w' }],
+      data: [{ composerId: 'chat', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: uri } }],
+    });
+    const src = new CursorSource(user);
+    const discovered = await src.discover([
+      '/home/me/app',
+      '/Users/me/app',
+      '/Users/me/My App',
+      '/Users/me/My#App',
+      'c:\\Users\\me\\app',
+      'c:\\proj',
+    ]);
+    const parsed = await src.parse(
+      {
+        path: join(home.dbPath, 'chat'),
+        sessionId: 'chat',
+        inProjectDir: false,
+        size: 0,
+        mtimeMs: 0,
+      },
+      ['/home/me/app'],
+    );
+    return { found: ids(discovered.files), cwd: parsed.cwds[0], unreadable: discovered.unreadable };
+  }
+
+  it.each(validUris)('$uri is $folder', async ({ uri, folder }) => {
+    const user = tempDir('cursor-uri-ok-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'chat', workspaceId: 'w' }],
+      data: [{ composerId: 'chat', workspaceId: 'w' }],
+      workspaces: [{ id: 'w', json: { folder: uri } }],
+    });
+    const src = new CursorSource(user);
+    const found = await src.discover([folder]);
+    expect(ids(found.files)).toEqual(['chat']);
+    expect(found.unreadable).toEqual([]);
+    const parsed = await src.parse(file(found.files, 'chat'), [folder]);
+    expect(parsed.cwds).toEqual([folder]);
+  });
+
+  it.each(skippedUris)('skips %s and does not throw', async (uri) => {
+    const recorded = await folderRecorded(uri);
+    expect(recorded.found).toEqual([]);
+    expect(recorded.cwd).toBeUndefined();
+    expect(recorded.unreadable).toEqual([]);
+  });
+
+  it('still skips a multi-root workspace', async () => {
+    const user = tempDir('cursor-multi-posix-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'multi', workspaceId: 'w' }],
+      data: [{ composerId: 'multi' }],
+      workspaces: [{ id: 'w', json: { workspace: 'file:///home/me/app/project-A.code-workspace' } }],
+    });
+    const found = await new CursorSource(user).discover(['/home/me/app']);
+    expect(ids(found.files)).toEqual([]);
+    expect(found.unreadable).toEqual([]);
+  });
+
+  it.each([
+    { fsPath: '/home/me/app', root: '/home/me/app' },
+    { fsPath: '/Users/me/app', root: '/Users/me/app' },
+    { fsPath: 'c:\\Users\\me\\app', root: 'c:\\Users\\me\\app' },
+  ])('finds a chat whose only folder is fsPath $fsPath', async ({ fsPath, root }) => {
+    const user = tempDir('cursor-fspath-posix-');
+    const home = writeCursorHome(user, {
+      headersTable: false,
+      data: [{ composerId: 'chat', fsPath }],
+    });
+    const src = new CursorSource(user);
+    const found = await src.discover([root]);
+    expect(ids(found.files)).toEqual(['chat']);
+    const parsed = await src.parse(
+      {
+        path: join(home.dbPath, 'chat'),
+        sessionId: 'chat',
+        inProjectDir: true,
+        size: 0,
+        mtimeMs: 0,
+      },
+      [root],
+    );
+    expect(parsed.cwds).toEqual([root]);
+  });
+
+  it.each(['proj', '\\\\server\\share\\x'])('skips a non-folder fsPath %j', async (fsPath) => {
+    const user = tempDir('cursor-fspath-skip-');
+    const home = writeCursorHome(user, {
+      headersTable: false,
+      data: [{ composerId: 'chat', fsPath }],
+    });
+    const src = new CursorSource(user);
+    expect(ids((await src.discover(['/home/me/app', 'c:\\proj', fsPath])).files)).toEqual([]);
+    const parsed = await src.parse(
+      {
+        path: join(home.dbPath, 'chat'),
+        sessionId: 'chat',
+        inProjectDir: false,
+        size: 0,
+        mtimeMs: 0,
+      },
+      ['/home/me/app'],
+    );
+    expect(parsed.cwds).toEqual([]);
+  });
+});
+
+describe('POSIX project folders', () => {
+  it('writes file:/// addresses and still rejects a drive-less folder in cursorFolderUri', () => {
+    expect(posixFolderUri('/home/me/app')).toBe('file:///home/me/app');
+    expect(posixFolderUri('/Users/me/app')).toBe('file:///Users/me/app');
+    expect(posixFolderUri('/Users/me/My App')).toBe('file:///Users/me/My%20App');
+    expect(posixFolderUri('/home/someone/project-A')).toBe('file:///home/someone/project-A');
+    expect(() => cursorFolderUri('/home/me/app')).toThrow();
+    expect(cursorFolderUri('C:\\Users\\me\\app')).toBe('file:///c%3A/Users/me/app');
+  });
+
+  it.each(['/home/me/app', '/Users/me/app'])('discover returns the chat for %s', async (root) => {
+    const user = tempDir('cursor-posix-root-');
+    writeCursorHome(user, {
+      headers: [{ composerId: 'chat', workspaceId: 'w' }],
+      data: [{ composerId: 'chat' }],
+      workspaces: [{ id: 'w', json: { folder: posixFolderUri(root) } }],
+    });
+    const found = await new CursorSource(user).discover([root]);
+    expect(ids(found.files)).toEqual(['chat']);
+    expect(found.unreadable).toEqual([]);
+  });
+
+  it('indexes a folder inside the project and skips a prefix sibling and a different case', async () => {
+    const user = tempDir('cursor-posix-inside-');
+    writeCursorHome(user, {
+      headers: [
+        { composerId: 'inside', workspaceId: 'in' },
+        { composerId: 'sibling', workspaceId: 'sib' },
+        { composerId: 'upper', workspaceId: 'up' },
+      ],
+      data: [{ composerId: 'inside' }, { composerId: 'sibling' }, { composerId: 'upper' }],
+      workspaces: [
+        { id: 'in', json: { folder: posixFolderUri('/a/app/src') } },
+        { id: 'sib', json: { folder: posixFolderUri('/a/app2') } },
+        { id: 'up', json: { folder: posixFolderUri('/a/App') } },
+      ],
+    });
+    const found = await new CursorSource(user).discover(['/a/app']);
+    expect(ids(found.files)).toEqual(['inside']);
+    expect(found.unreadable).toEqual([]);
+  });
+
+  it('finds a chat createCursorFixture stored for a POSIX project folder', async () => {
+    const root = '/home/me/project-A';
+    const user = tempDir('cursor-fixture-posix-');
+    createCursorFixture(user, [
+      {
+        id: 'chat-posix',
+        name: 'Retry policy',
+        folder: root,
+        bubbles: [{ role: 'user', text: 'Why five retries?', createdAt: '2026-09-15T10:00:00.000Z' }],
+      },
+    ]);
+    const found = await new CursorSource(user).discover([root]);
+    expect(ids(found.files)).toEqual(['chat-posix']);
   });
 });
