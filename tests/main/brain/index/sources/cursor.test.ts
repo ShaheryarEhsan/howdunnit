@@ -1140,6 +1140,13 @@ describe('cursorUserDir', () => {
       expected: `${winHome}\\AppData\\Roaming\\Cursor\\User`,
     },
     {
+      name: 'win32 with APPDATA empty',
+      platform: 'win32' as const,
+      env: { APPDATA: '' },
+      home: winHome,
+      expected: `${winHome}\\AppData\\Roaming\\Cursor\\User`,
+    },
+    {
       name: 'darwin with env set',
       platform: 'darwin' as const,
       env: { APPDATA: winAppData, XDG_CONFIG_HOME: '/ignored' },
@@ -1189,6 +1196,7 @@ describe('cursorUserDir', () => {
 describe('folderFromUri and fsPath', () => {
   const validUris: Array<{ uri: string; folder: string }> = [
     { uri: 'file:///home/me/app', folder: '/home/me/app' },
+    { uri: 'FILE:///home/me/app', folder: '/home/me/app' },
     { uri: 'file:///Users/me/app', folder: '/Users/me/app' },
     { uri: 'file:///Users/me/My%20App', folder: '/Users/me/My App' },
     { uri: 'file:///Users/me/My%23App', folder: '/Users/me/My#App' },
@@ -1204,7 +1212,15 @@ describe('folderFromUri and fsPath', () => {
   const skippedUris = [
     'file://server/share/x',
     'file://Server/share/x',
+    'file://localhost',
+    'file://localhost/',
+    'FILE://localhost',
+    'file://localhostx/home/me/app',
+    'file://localhost.evil/home/me/app',
+    'file://localhost:80/home/me/app',
+    'file://127.0.0.1/home/me/app',
     'file:///',
+    'file:///c%3A',
     'file:///x?y',
     'file:///x#y',
     'file:///x%',

@@ -68,6 +68,19 @@ describe('pathKey / isInside (Windows rules)', () => {
     expect(isInside('/a/App', '/a/app')).toBe(false);
   });
 
+  it('on Windows counts a POSIX folder as inside only when both rule sets agree', () => {
+    const previous = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(isInside('/a/app/src', '/a/app')).toBe(true);
+      expect(isInside('/a/app2', '/a/app')).toBe(false);
+      expect(isInside('/a/App', '/a/app')).toBe(false);
+      expect(isInside('/a/app/..\\other', '/a/app')).toBe(false);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: previous });
+    }
+  });
+
   it('rejects siblings sharing a name prefix, parent folders and other drives', () => {
     expect(isInside('C:\\work\\example2', 'C:\\work\\example')).toBe(false);
     expect(isInside('C:\\work\\example-old', 'C:\\work\\example')).toBe(false);
