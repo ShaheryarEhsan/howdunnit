@@ -160,6 +160,56 @@ jobs:
           tar -xz -f gitleaks.tar.gz gitleaks
           ./gitleaks git --redact --verbose --exit-code 1 .
 
+  # Stand-in for fork issues #47 and #49 until feat/47-49-ci-linux-macos exists.
+  # Proves the embedder change. It does not run the full suite: known Linux failures owned by #46 and the
+  # headless meeting-bar e2e failures would fail this job, and the known-failures list from #47 is not on this branch.
+  # The job id cannot contain a dot. The check name is ubuntu-24.04.
+  ubuntu-24-04:
+    name: ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: node scripts/build-deny-amx.mjs
+      - run: xvfb-run -a npx vitest run tests/main/brain/embed/deny-amx.test.ts tests/main/brain/embed/semantic-on-electron.test.ts
+      - name: Embedder tests, 20 runs
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 20); do
+            npx vitest run tests/main/brain/embed/embedder.test.ts
+          done
+
+  macos-15:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Apple Silicon
+        run: |
+          uname -m
+          test "$(uname -m)" = "arm64"
+      - run: npm ci
+      - name: Embedder tests, 20 runs
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 20); do
+            npx vitest run tests/main/brain/embed/embedder.test.ts
+          done
+
   # Fails a pull request that brings in a dependency with a known high or critical advisory. It looks only at what the
   # pull request changes; the audit step above covers what is already shipped.
   dependency-review:

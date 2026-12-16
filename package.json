@@ -11,7 +11,8 @@
   "scripts": {
     "dev": "electron-vite dev",
     "design:tokens": "node scripts/design-tokens.mjs",
-    "build": "electron-vite build && node scripts/copy-grammars.mjs && node scripts/notices.mjs",
+    "pretest": "node scripts/build-deny-amx.mjs",
+    "build": "electron-vite build && node scripts/copy-grammars.mjs && node scripts/notices.mjs && node scripts/build-deny-amx.mjs",
     "start": "electron-vite preview",
     "dist": "npm run build && electron-builder",
     "setup": "node scripts/setup.mjs",
@@ -44,7 +45,8 @@
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxil.dll"
     ],
     "asarUnpack": [
-      "node_modules/onnxruntime-node/**"
+      "node_modules/onnxruntime-node/**",
+      "out/native/linux-x64/deny-amx.node"
     ],
     "extraResources": [
       {
@@ -111,6 +113,7 @@
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "eslint": "^10.15.0",
+    "node-api-headers": "1.9.0",
     "prettier": "3.10.1",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
