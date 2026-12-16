@@ -295,7 +295,8 @@ export function outsidePath(p: string, cwd: string, roots: string[], o: ScopeOpt
   if (!t || !(PROFILE_TEMP.test(t[1]) || t[1] === pathKey(tmpdir()))) return true;
   const names = [...roots, ...(o.sessionDirs ?? [])].map((r) => encodeProjectPath(r).toLowerCase());
   if (!names.includes(t[2])) return true;
-  // t[2] is already lower case. A POSIX shared name keeps its case, so compare without it.
+  // Windows only: this compare is case-insensitive because the temp-path key is already lower case. A POSIX
+  // temp-folder rule must compare these names with their case kept.
   if (!(o.sharedNames ?? []).some((n) => n.toLowerCase() === t[2])) return false;
   return !(t[3] && (o.sessionIds ?? []).some((id) => id.toLowerCase() === t[3]));
 }

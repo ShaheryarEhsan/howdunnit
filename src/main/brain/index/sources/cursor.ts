@@ -548,16 +548,17 @@ function epoch(value: unknown): number | undefined {
 }
 
 /**
- * `file:///c%3A/...` to a Windows path. Skipped, not reported: a UNC `file://server/...`, `file://localhost/...`,
- * a bare drive (`file:///c%3A` with no slash), a `?query` or `#fragment` in the URI text, a non-empty authority
- * (`file://c%3A/...`), and any scheme other than `file://`. A `%23` in the path is a hash in the folder name.
- * A malformed `%` escape is skipped too.
+ * `file:///c%3A/...` to a Windows path. `file://localhost/...` is the same path: localhost is this machine.
+ * Skipped, not reported: any other host (`file://server/...`), a bare drive (`file:///c%3A` with no slash), a
+ * `?query` or `#fragment` in the URI text, a non-empty authority (`file://c%3A/...`), and any scheme other than
+ * `file://`. A `%23` in the path is a hash in the folder name. A malformed `%` escape is skipped too.
  */
 function folderFromUri(uri: string): string | undefined {
   if (!uri.toLowerCase().startsWith('file://')) return undefined;
   // Before decoding, so a query or fragment is not part of the path and `%23` can still be a folder name.
   if (uri.includes('?') || uri.includes('#')) return undefined;
-  const rest = uri.slice('file://'.length);
+  let rest = uri.slice('file://'.length);
+  if (/^localhost(?=\/)/i.test(rest)) rest = rest.replace(/^localhost/i, '');
   if (!rest.startsWith('/')) return undefined;
   let decoded: string;
   try {
