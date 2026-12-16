@@ -23,7 +23,8 @@ export async function resolveInsideProject(root: string, rel: string): Promise<s
     return null;
   try {
     const realRoot = await realpath(root);
-    const real = await realpath(resolve(realRoot, rel));
+    // Either slash separates segments. On POSIX, resolve would otherwise keep "\" inside a file name.
+    const real = await realpath(resolve(realRoot, rel.replaceAll('\\', '/')));
     if (!isInside(real, realRoot)) return null;
     return (await stat(real)).isFile() ? real : null;
   } catch {

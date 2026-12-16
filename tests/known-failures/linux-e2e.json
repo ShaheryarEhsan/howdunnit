@@ -9,16 +9,6 @@
       "file": "tests/e2e/meeting-flow.spec.ts",
       "name": "meeting path windows, frames, injection, End, and the ends that come from the bar",
       "issue": "#78"
-    },
-    {
-      "file": "tests/e2e/meeting-flow.spec.ts",
-      "name": "meeting path the before-you-start screen shows three switches, all off, and the map; the bar shows in screen shares",
-      "issue": "#51"
-    },
-    {
-      "file": "tests/e2e/meeting-flow.spec.ts",
-      "name": "meeting path changing the screen-share choice during a meeting is refused; the next meeting has the new choice",
-      "issue": "#51"
     }
   ]
 }
