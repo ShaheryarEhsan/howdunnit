@@ -251,7 +251,7 @@ describe('npm run setup', () => {
     place('linux', home, name, { artifact });
     const location = locate('linux', home, name);
     expect(location.executable).toContain('a\\b');
-    expect(execLine(readFileSync(location.desktop!, 'utf8'))).toBe(expectedExecLine(location.executable));
+    expect(execLine(readFileSync(location.desktop!, 'utf8'))).toBe(expectedExecLine(location.executable!));
     expect(expectedExecLine('a\\b"c%d$e`f')).toBe('Exec="a\\\\\\\\b\\\\"c%%d\\\\$e\\\\`f"');
   });
 

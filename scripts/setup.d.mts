@@ -35,6 +35,7 @@ export interface SetupResult {
   opened?: boolean;
   problem?: string;
   missing?: boolean;
+  installError?: string;
 }
 export function performSetup(ctx: {
   platform: string;

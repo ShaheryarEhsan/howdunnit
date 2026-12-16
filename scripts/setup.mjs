@@ -5,7 +5,18 @@
 // Linux copies an AppImage into ~/.local/bin and a desktop file into ~/.local/share/applications.
 // macOS copies the app bundle into ~/Applications. macOS builds are Apple Silicon (arm64) only.
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -150,11 +161,20 @@ export function installLocation(platform, home, productName) {
   throw new Error(`installLocation does not support ${platform}.`);
 }
 
+/** Quoted Exec argument, then key-file encoding. A literal backslash is four backslashes in the file. */
+function escapeExec(exec) {
+  const value = String(exec)
+    .replaceAll('\\', '\\\\')
+    .replaceAll('"', '\\"')
+    .replaceAll('$', '\\$')
+    .replaceAll('`', '\\`')
+    .replaceAll('%', '%%')
+    .replaceAll('\\', '\\\\');
+  return `"${value}"`;
+}
+
 function desktopEntry(productName, exec) {
-  // Quotes keep a space inside one Exec value. The path is written unchanged, so the file contains it
-  // even when a Windows test path uses backslashes.
-  const quoted = `"${String(exec).replaceAll('"', '\\"')}"`;
-  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${quoted}\nTerminal=false\nCategories=Development;\n`;
+  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${escapeExec(exec)}\nTerminal=false\nCategories=Development;\n`;
 }
 
 /** Copy the packed file into the user install location, replacing anything already there. */
@@ -169,9 +189,32 @@ export function placeInstall(platform, home, productName, source) {
     return;
   }
   if (platform === 'darwin') {
-    rmSync(location.app, { recursive: true, force: true });
-    mkdirSync(dirname(location.app), { recursive: true });
-    cpSync(source.appBundle, location.app, { recursive: true });
+    const dest = location.app;
+    const parent = dirname(dest);
+    mkdirSync(parent, { recursive: true });
+    // Same directory as the installed app, so the rename stays on one filesystem.
+    const staging = join(parent, `.${productName}.${randomBytes(6).toString('hex')}.app`);
+    try {
+      cpSync(source.appBundle, staging, { recursive: true });
+    } catch (error) {
+      rmSync(staging, { recursive: true, force: true });
+      throw error;
+    }
+    const backup = join(parent, `.${productName}.previous.app`);
+    rmSync(backup, { recursive: true, force: true });
+    let moved = false;
+    try {
+      if (existsSync(dest)) {
+        renameSync(dest, backup);
+        moved = true;
+      }
+      renameSync(staging, dest);
+    } catch (error) {
+      rmSync(staging, { recursive: true, force: true });
+      if (moved && existsSync(backup) && !existsSync(dest)) renameSync(backup, dest);
+      throw error;
+    }
+    rmSync(backup, { recursive: true, force: true });
     return;
   }
   throw new Error(`placeInstall does not support ${platform}.`);
@@ -249,7 +292,17 @@ export function performSetup(ctx) {
   if (!fileExists(ctx, artifact) || (bundle && !fileExists(ctx, bundle))) {
     return { code: 1, changed: false, opened: false, missing: true };
   }
-  placeInstall(ctx.platform, ctx.home, ctx.productName, { artifact, appBundle: bundle });
+  try {
+    placeInstall(ctx.platform, ctx.home, ctx.productName, { artifact, appBundle: bundle });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      code: 1,
+      changed: true,
+      opened: false,
+      installError: `Installing failed: ${detail}. The new AppImage may already be in place.`,
+    };
+  }
   if (!open) return { code: 0, changed: true, opened: false };
   const location = installLocation(ctx.platform, ctx.home, ctx.productName);
   launch(ctx, ctx.platform, ctx.platform === 'linux' ? location.executable : location.app);
@@ -278,6 +331,10 @@ function main() {
     process.exit(1);
   }
   if (result.code !== 0) {
+    if (result.installError) {
+      console.error(result.installError);
+      process.exit(1);
+    }
     if (result.failedStep) {
       const run = result.run;
       console.error(
