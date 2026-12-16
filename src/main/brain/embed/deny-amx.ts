@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** Reason code when the prebuilt guard cannot be loaded. Callers match this, not a sentence. */
 export const AMX_GUARD_MISSING = 'amx-guard-missing';
@@ -19,10 +20,14 @@ export function amxGuardApplies(platform: NodeJS.Platform, arch: string): boolea
 let installed = false;
 
 function shippedAddonPath(): string {
-  const rel = join('out', 'native', 'linux-x64', 'deny-amx.node');
-  const unpacked = process.resourcesPath ? join(process.resourcesPath, 'app.asar.unpacked', rel) : '';
+  const name = join('native', 'linux-x64', 'deny-amx.node');
+  // Packaged Electron keeps the addon outside the asar. That path does not depend on cwd.
+  const unpacked = process.resourcesPath ? join(process.resourcesPath, 'app.asar.unpacked', 'out', name) : '';
   if (unpacked && existsSync(unpacked)) return unpacked;
-  return join(process.cwd(), rel);
+  // Dev and tsx: this file is src/main/brain/embed. The bundle is out/main/chunks.
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [join(here, '..', '..', '..', '..', 'out', name), join(here, '..', '..', name)];
+  return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0];
 }
 
 /**
