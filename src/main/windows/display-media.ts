@@ -1,3 +1,4 @@
+import { pcAudioMode, systemVersionOf, type PcAudioMode } from '../../shared/pc-audio';
 import { isTrustedFrame, type SenderPolicy } from '../trusted-frame';
 import {
   desktopCapturer,
@@ -12,6 +13,7 @@ import {
 // as that source (the overlay stops and removes the video track at once; no thumbnail is ever taken here) plus
 // `audio: 'loopback'`, and only for the top-level frame of the overlay (while a meeting listens) or of the audio test window (while it exists), while the gate is open. The gate is checked again
 // after the one await, so a meeting stopped in between gets no stream. Every other request is refused with `null`.
+// On Darwin, loopback is asked for only when `audioMode` says so (Apple silicon, macOS 14.2 or later). Anything else is refused with `null`, and the page reports pc-unavailable. Windows is unchanged: no mode means loopback.
 
 export interface DisplayMediaDeps {
   allowed(webContentsId: number | null): boolean;
@@ -20,6 +22,8 @@ export interface DisplayMediaDeps {
   /** Whether the frame is the top-level frame of one of our own pages (by URL). */
   trusted(frame: { parent: unknown | null; url?: string } | null | undefined): boolean;
   screen(): Promise<unknown | undefined>;
+  /** `loopback` asks for system audio. Missing means loopback, so existing callers stay on the Windows path. */
+  audioMode?(): PcAudioMode;
 }
 
 export function installDisplayMediaHandler(
@@ -44,6 +48,13 @@ export function installDisplayMediaHandler(
           const frame = request.frame;
           if (!frame || frame.parent !== null || !deps.trusted(frame) || !deps.allowed(deps.ownerOf(frame)))
             return answer(null);
+          let mode: PcAudioMode;
+          try {
+            mode = deps.audioMode ? deps.audioMode() : 'loopback';
+          } catch {
+            return answer(null);
+          }
+          if (mode !== 'loopback') return answer(null);
           const video = await deps.screen();
           if (!video || !deps.allowed(deps.ownerOf(frame))) return answer(null);
           answer({ video: video as DesktopCapturerSource, audio: 'loopback' });
@@ -64,5 +75,7 @@ export function electronDisplayMedia(allowed: (id: number | null) => boolean, pa
     ownerOf: (frame) => (frame ? (webContents.fromFrame(frame as WebFrameMain)?.id ?? null) : null),
     screen: async () =>
       (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }))[0],
+    // macOS version, not the Darwin kernel. Empty when this process is not Electron: Darwin then fails closed.
+    audioMode: () => pcAudioMode(process.platform, systemVersionOf(process), process.arch),
   };
 }

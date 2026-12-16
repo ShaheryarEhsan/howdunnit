@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { installDisplayMediaHandler, type DisplayMediaDeps } from '../../../src/main/windows/display-media';
+import { pcAudioMode, systemVersionOf } from '../../../src/shared/pc-audio';
+import {
+  electronDisplayMedia,
+  installDisplayMediaHandler,
+  type DisplayMediaDeps,
+} from '../../../src/main/windows/display-media';
 
 const SCREEN = { id: 'screen:0:0', name: 'Screen 1' };
 const OVERLAY = 5;
@@ -58,6 +63,11 @@ describe('display media audio mode', () => {
   it('stays on loopback when no mode is given', async () => {
     const { run } = setup();
     expect(await run()).toEqual({ video: SCREEN, audio: 'loopback' });
+  });
+
+  it('wires the host platform, chip and OS version into the same decision', () => {
+    const mode = electronDisplayMedia(() => false, { devOrigin: null, rendererDir: '/tmp/renderer' }).audioMode?.();
+    expect(mode).toBe(pcAudioMode(process.platform, systemVersionOf(process), process.arch));
   });
 
   it('does not ask for the mode or the screen when the frame is refused', async () => {

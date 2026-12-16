@@ -85,6 +85,12 @@ async function capture(reply: { meetingId: number; source: CaptureSource; microp
         useOverlayStore.getState().setFailed('mic', true);
         void window.howdunnit.meetingSetSource('mic', false).catch(ignore);
       },
+      // The system-audio track ended or stayed silent. Same notice as a capture that never started; the meeting stays up.
+      onPcUnavailable: () => {
+        if (mine !== captureGen || pressedOff.pc) return;
+        useOverlayStore.getState().setFailed('pc', true);
+        void window.howdunnit.meetingCaptureFailed().catch(ignore);
+      },
     });
   } catch {
     // Replaced or ended meanwhile: whatever did that owns the meeting now, this failure is stale.
@@ -190,6 +196,14 @@ async function switchOn(name: SourceName, deviceId?: string): Promise<void> {
       source,
       deviceId: wanted,
       micDevice: store.settings?.meeting?.micDevice ?? null,
+      onPcUnavailable:
+        name === 'pc'
+          ? () => {
+              if (!stillListening(meetingId) || pressedOff.pc) return;
+              useOverlayStore.getState().setFailed('pc', true);
+              void window.howdunnit.meetingCaptureFailed().catch(ignore);
+            }
+          : undefined,
     });
   } catch {
     // The chosen device could not be opened (unplugged, say): the choice is forgotten, so the next try is the saved or default microphone.

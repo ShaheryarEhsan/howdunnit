@@ -65,7 +65,7 @@ Enforced in `src/main/windows/secure-window.ts` and `src/shared/csp.ts`; `tests/
 
 ### T6. A device permission is granted to the wrong page
 
-Permissions are denied by default. Display capture (for loopback audio) and audio-only microphone media go only to the top frame of one of the app's pages: the bar while its meeting listens, or the hidden audio test window while it exists, never during a meeting (T28). Camera, audio with video, other windows and subframes are refused. The main window gets only the check that shows microphone names (T30).
+Permissions are denied by default. Display capture (for loopback audio) and audio-only microphone media go only to the top frame of one of the app's pages: the bar while its meeting listens, or the hidden audio test window while it exists, never during a meeting (T28). Camera, audio with video, other windows and subframes are refused. The main window gets only the check that shows microphone names (T30). The macOS usage string `NSAudioCaptureUsageDescription` does not grant capture by itself; the same handler still decides who may ask.
 
 Chromium's fake device and prompt switches come only with the end-to-end fakes in `tests/e2e/app/`. `loadTestBuild` loads them only when the app is unpackaged and `HOWDUNNIT_E2E=1`, `build.files` in `package.json` leaves their build out of the installer, and an ESLint rule forbids anything under `src/` importing from `tests/`.
 
@@ -105,7 +105,7 @@ No file: enforced by an ESLint rule that keeps file system modules out of the me
 
 Capture runs only while a meeting listens; the socket, the audio channel and the capture grant refuse otherwise. The bar, with End, cannot be hidden, minimised or closed without ending the meeting, and its tile stays on top, wholly on screen, one press from End. Every end of a meeting closes the bar.
 
-The microphone is off until switched on. A green dot shows while any source is on. A source switched off sends nothing (T27). A PC audio capture that cannot start leaves the meeting running without that source: main closes its stream and tells the bar.
+The microphone is off until switched on. A green dot shows while any source is on. A source switched off sends nothing (T27). A PC audio capture that cannot start leaves the meeting running without that source: main closes its stream and tells the bar. On macOS the handler asks for loopback only for Apple silicon on macOS 14.2 or later (`pcAudioMode`); every other Darwin host is refused. A loopback track that ends, or that stays silent, is the same failure: the meeting keeps running and the bar shows `pc-unavailable`.
 
 Enforced in `src/main/services/meeting/meeting.ts`, `src/main/services/meeting/meeting-audio.ts`, `src/main/ipc/meeting.ts`, `src/main/windows/permissions.ts` and `src/main/windows/overlay.ts`.
 
