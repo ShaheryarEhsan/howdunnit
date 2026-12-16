@@ -35,6 +35,11 @@ jobs:
       - run: npm run test:e2e
         env:
           HOWDUNNIT_REQUIRE_KEYSTORE: '1'
+      # The unpacked x64 app is what check-package and the native-module smoke test read. The nsis installer is the release job.
+      - run: npx electron-builder --win dir --x64 --publish never
+      - run: node scripts/check-package.mjs release/win-unpacked
+      - name: Smoke packed native modules
+        run: npx electron scripts/smoke-native-modules.mjs --unpacked=release/win-unpacked
 
   windows-11-arm:
     runs-on: windows-11-arm
@@ -82,3 +87,120 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
+
+  # Fork-only Linux check. Not a required check upstream until the maintainer answers
+  # TehreemFarooqi/howdunnit#27 question 8. Known failures are gated by the checker, not ignored.
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install Xvfb when the image has none
+        run: |
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb
+          fi
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run design:tokens
+      - run: git diff --exit-code -- src/renderer/common/design
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      # Vitest exits non-zero when a listed test fails. The shell must reach the checker,
+      # which fails the job for a new failure, a stale entry, or a missing report.
+      - name: Unit tests
+        run: |
+          report="${RUNNER_TEMP}/vitest-report.json"
+          set +e
+          npx vitest run --reporter=json --outputFile="$report"
+          set -e
+          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux.json
+      - run: npm run build
+      - run: npm run test:built
+      - name: End to end
+        run: |
+          report="${RUNNER_TEMP}/playwright-report.json"
+          set +e
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$report" xvfb-run -a npm run test:e2e -- --reporter=list --reporter=json
+          set -e
+          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux-e2e.json
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y libfuse2 gnome-keyring dbus-x11 libsecret-1-0
+      - name: Pack AppImage and deb
+        run: npx electron-builder --linux AppImage deb --x64 --publish never
+        env:
+          # appimagetool is itself an AppImage. This runs it without libfuse when the runner has none.
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+      - run: node scripts/check-package.mjs --platform=linux release/linux-unpacked
+      - name: Smoke packed native modules
+        run: scripts/ci-linux-smoke.sh release/linux-unpacked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: howdunnit-linux-x64
+          if-no-files-found: error
+          path: |
+            release/*.AppImage
+            release/*.deb
+
+  # Fork-only macOS check, arm64 only. Same upstream gate as the ubuntu job.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Require arm64
+        run: |
+          uname -m
+          node -p "process.arch"
+          test "$(uname -m)" = "arm64"
+      - run: npm ci
+      - run: npm run design:tokens
+      - run: git diff --exit-code -- src/renderer/common/design
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - name: Unit tests
+        run: |
+          report="${RUNNER_TEMP}/vitest-report.json"
+          set +e
+          npx vitest run --reporter=json --outputFile="$report"
+          set -e
+          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos.json
+      - run: npm run build
+      - run: npm run test:built
+      - name: End to end
+        run: |
+          report="${RUNNER_TEMP}/playwright-report.json"
+          set +e
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$report" npm run test:e2e -- --reporter=list --reporter=json
+          set -e
+          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos-e2e.json
+      - name: Pack the arm64 app
+        run: |
+          # build/icon.png is 256x256, which the Linux package and its test use.
+          # A macOS pack refuses an icon smaller than 512.
+          sips -z 512 512 build/icon.png --out "${RUNNER_TEMP}/icon-512.png"
+          npx electron-builder -c.mac.icon="${RUNNER_TEMP}/icon-512.png" --mac dir --arm64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: Check the unpacked package
+        run: |
+          root="$(find release -type d -path '*.app/Contents' -print -quit)"
+          test -n "$root"
+          node scripts/check-package.mjs --platform=darwin "$root"
+          echo "$root" > release/mac-contents-path.txt
+      - name: Smoke packed native modules
+        run: |
+          root="$(cat release/mac-contents-path.txt)"
+          npx electron scripts/smoke-native-modules.mjs --unpacked="$root"
