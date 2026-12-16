@@ -1,8 +1,7 @@
 // The unsigned Apple silicon package: arm64 dmg and zip only.
-// electron-builder stacks each platform's `files` exclusions on the root list (a packed Linux
-// dir and a packed Windows dir both showed that). The root list only drops the other Windows
-// arch and the DirectML DLLs. Each platform list drops the other systems, so a Mac build keeps
-// darwin/${arch} and a Windows build keeps only win32/${arch}.
+// A platform `files` list that is only exclusions is treated as "everything", which packs the
+// repository into app.asar. Each platform list therefore repeats the root allowlist (`out/**`
+// and the test-build exclusion) and then drops the other systems' ONNX runtimes.
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import {
@@ -333,6 +332,8 @@ export function macAppProblems(appDir) {
     problems.push('Resources/THIRD_PARTY_NOTICES.txt is missing');
   const macos = join(appDir, 'Contents', 'MacOS');
   if (!existsSync(macos) || readdirSync(macos).length === 0) problems.push('Contents/MacOS has no binary');
+  const asar = join(resources, 'app.asar');
+  if (existsSync(asar)) problems.push(...asarLeakProblems(listAsarEntries(asar)));
   const napi = join(resources, 'app.asar.unpacked', 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6');
   problems.push(...darwinOnnxProblems(napi));
   return problems;
