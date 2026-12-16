@@ -57,6 +57,9 @@ export async function loadEmbedder(modelDir: string): Promise<Embedder> {
   const tokenizer = new Tokenizer(tokenizerJson, tokenizerConfig);
   const session = await ort.InferenceSession.create(join(modelDir, 'model_quantized.onnx'), {
     executionProviders: ['cpu'],
+    // The default thread count makes this quantized model return a different vector for the same text on Linux.
+    // One intra-op thread removes that. Windows keeps the default, so vectors already stored in an index stay valid.
+    ...(process.platform === 'linux' ? { intraOpNumThreads: 1 } : {}),
   });
   let closed = false;
   // The session runs one request at a time; queue calls so they never overlap.
