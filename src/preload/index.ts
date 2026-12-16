@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { AUDIO_FORMAT, type AudioSourceTag } from '../shared/audio';
 import { IPC } from '../shared/ipc-channels';
 import type {
+  AccountResult,
+  AccountStatus,
+  AccountUseResult,
   AnswerDone,
   AnswerErrorReason,
   AnswerEvent,
@@ -115,6 +118,18 @@ const api = {
     const platform = process.platform;
     return platform === 'win32' || platform === 'darwin' ? platform : 'linux';
   },
+
+  /** The Howdunnit account (Store build only; the GitHub build registers none of these). Main window only. */
+  accountStatus: (): Promise<AccountStatus> => ipcRenderer.invoke(IPC.accountStatus),
+  accountSignIn: (): Promise<void> => ipcRenderer.invoke(IPC.accountSignIn),
+  accountPasteCode: (code: string): Promise<AccountResult> => ipcRenderer.invoke(IPC.accountPasteCode, code),
+  accountSignOut: (): Promise<void> => ipcRenderer.invoke(IPC.accountSignOut),
+  /** Switch the answers provider to the account, after the person confirmed the prepared projects listed by accountHostedProjects. */
+  accountUse: (confirmedProjectIds: string[]): Promise<AccountUseResult> =>
+    ipcRenderer.invoke(IPC.accountUse, { confirmedProjectIds }),
+  accountHostedProjects: (): Promise<{ id: string; name: string }[]> => ipcRenderer.invoke(IPC.accountHostedProjects),
+  /** The account state changed (signed in or out, or a token the server no longer knows was cleared). Carries no payload: ask again. */
+  onAccountChanged: (cb: () => void) => listen<void>(IPC.evAccountChanged, () => cb()),
 
   onAnswerDelta: (cb: (e: AnswerEvent<{ text: string }>) => void) => listen(IPC.evAnswerDelta, cb),
   onAnswerReference: (cb: (e: AnswerEvent<{ reference: Reference }>) => void) => listen(IPC.evAnswerReference, cb),

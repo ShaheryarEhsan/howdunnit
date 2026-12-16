@@ -9,8 +9,9 @@ Choose an answer provider in **Settings → Answers**. For typed questions, that
 | Google Gemini | Enter a Gemini API key. |
 | Ollama | Set the address and choose a model you have pulled. The default address is `http://localhost:11434`. |
 | OpenAI-compatible endpoint | Enter the base URL, the model ID, and a key if the endpoint needs one. Changing the URL removes the stored key. |
+| Howdunnit account (Store builds only) | Sign in. No key of your own is needed. |
 
-Each answer goes to the one provider chosen in Settings. If it fails, the answer shows the error and no other provider is tried. Changing the provider changes where your prepared projects' data goes, under the agreement you already gave. [Preparing a project](privacy-and-consent.md#preparing-a-project)
+Each answer goes to the one provider chosen in Settings. If it fails, the answer shows the error and no other provider is tried. Changing the provider changes where your prepared projects' data goes, under the agreement you already gave. In a Store build, choosing the Howdunnit account asks you to confirm first. [Preparing a project](privacy-and-consent.md#preparing-a-project)
 
 An answer cut short by the model's output limit keeps its text, with a notice under it. When the provider declines or filters an answer, Howdunnit says so and keeps none of its text. A connection that drops before the provider finishes is a network error, and the partial text is not kept.
 
@@ -26,9 +27,17 @@ You can change the answer model in Settings; the other roles are fixed per provi
 
 Answers and the question rewrite ask each model for as little reasoning as it allows, so live answers come quickly. Writing project notes uses each model's default.
 
+## Howdunnit account
+
+The account provider exists only in Store builds. The GitHub build does not have it and never contacts Howdunnit's server.
+
+Signed in, Howdunnit sends the same requests an Anthropic key would send, to `https://api.howdunnit.com`, with your session token instead of a key. The server forwards them to Anthropic with Howdunnit's own key and keeps counts only. It uses Claude models only: `claude-sonnet-5-5` for notes and answers, and `claude-haiku-5-5` for the heard-question rewrite and for extracting decisions. You cannot change the models. The server refuses any other model or request shape, and refuses requests once your plan's allowance is used. Howdunnit, not you, is billed for these Claude calls. Transcription is not part of the account: it still uses the Deepgram key you set in Settings. Choosing the provider asks you to confirm, naming each prepared project; a project you prepare afterwards goes to the account under its own prepare sheet. When the server refuses a request, the answer or the build shows a sentence for the reason (not signed in, account not active, account stopped, paused, allowance used, too many requests, model not allowed, request not allowed), chosen by a code from the server and never by its text. [Howdunnit account](privacy-and-consent.md#howdunnit-account)
+
+A build without the account does not use it. If settings saved by a Store build name the account and the app is then run as the GitHub build on the same PC, it starts on the default provider (Anthropic) and its default model instead; keys and projects are kept, and you choose a provider again in **Settings → Answers**. Opening a Store build on settings saved by the GitHub build keeps the provider chosen there until you choose the account.
+
 ## Costs
 
-The prepare sheet names who bills you and gives a typical time. It gives no dollar total in advance, because the cost grows with the number of features, which is known only once the project is mapped. For priced models, the card shows the spend as the build runs. Preparing has no spending cap, and your provider's bill is the final figure.
+The prepare sheet names who bills you and gives a typical time. It gives no dollar total in advance, because the cost grows with the number of features, which is known only once the project is mapped. For priced models, the card shows the spend as the build runs. Preparing has no spending cap, and your provider's bill is the final figure. With the Howdunnit account, Howdunnit pays Anthropic and the use counts against your plan.
 
 Spend for Anthropic, OpenAI and Gemini is estimated from the [price table](../src/main/services/llm/prices.ts). Gemini's thinking tokens count at the output rate. An OpenAI-compatible endpoint's prices are unknown to Howdunnit, so no spend is shown; ask its operator. Ollama on your PC has no model charge.
 

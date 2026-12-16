@@ -32,6 +32,11 @@ const IN_SRC = {
     importNames: ['CONSENT_KEY'],
     message: 'Only notes.ts uses the consent key. Consent is turned on in NotesService.grantConsent and nowhere else.',
   },
+  // The account session token is read and written by the account service; provider-context.ts reads it for a call.
+  accountToken: {
+    regex: '(^|/)account-token$',
+    message: 'Only src/main/services/account/ and config/provider-context.ts use the account token.',
+  },
   // The agreement to listen is recorded in one place: meeting:agree. Its real dependencies are built in meeting-wiring.ts and used by ipc/meeting.ts.
   agreeDeps: {
     regex: '(^|/)meeting-wiring$',
@@ -96,6 +101,13 @@ const SYNTAX = {
     selector: 'Literal[value=/notes-consent/], TemplateElement[value.raw=/notes-consent/]',
     message: 'The consent key is named in notes-usable.ts only.',
   },
+  // The account's secret id is named in account-token.ts alone, so no other file reads or writes the token around its origin check.
+  // This guards against accidental direct access (the string literal or ACCOUNT_SECRET_ID as an argument); it does not see template literals or variables.
+  accountSecret: {
+    selector:
+      "CallExpression:matches([callee.name=/^(getSecret|setSecret|clearSecret)$/], [callee.property.name=/^(getSecret|setSecret|clearSecret)$/]) > :matches(Literal[value='howdunnit'], Identifier[name='ACCOUNT_SECRET_ID']).arguments",
+    message: 'The account token is read and written through src/main/services/account/account-token.ts only.',
+  },
   ipcMessage: {
     selector: 'Literal[value=/^ipc-message/], TemplateElement[value.raw=/^ipc-message/]',
     message: "Listening for 'ipc-message' skips handle(). Use handle() in src/main/ipc/handle.ts.",
@@ -124,7 +136,7 @@ const SYNTAX = {
     message: 'This file may import existsSync from fs and nothing else.',
   },
 };
-const BASE_SYNTAX = ['consentLiteral', 'ipcMessage'];
+const BASE_SYNTAX = ['consentLiteral', 'accountSecret', 'ipcMessage'];
 function syntaxBans(...extra) {
   return ['error', ...[...BASE_SYNTAX, ...extra].map((k) => SYNTAX[k])];
 }
@@ -153,7 +165,17 @@ const noServices = { regex: '(^|/)services(/|$)', message: 'brain/ must not impo
 
 export default tseslint.config(
   {
-    ignores: ['out/', 'dist/', 'node_modules/', 'release/', 'scripts/sample/', 'eval/**', '.claude/', '.superpowers/'],
+    ignores: [
+      'out/',
+      'out-store/',
+      'dist/',
+      'node_modules/',
+      'release/',
+      'scripts/sample/',
+      'eval/**',
+      '.claude/',
+      '.superpowers/',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -217,7 +239,7 @@ export default tseslint.config(
   },
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/main/services/notes/notes-usable.ts'],
+    ignores: ['src/main/services/notes/notes-usable.ts', 'src/main/services/account/account-token.ts'],
     rules: {
       'no-restricted-properties': propertyBans(MEDIA_CALLS), // media calls are the renderer's concern; the main process names them in its permission handlers
       'no-restricted-syntax': syntaxBans(),
@@ -227,7 +249,14 @@ export default tseslint.config(
     files: ['src/main/services/notes/notes-usable.ts'],
     rules: {
       'no-restricted-properties': propertyBans(MEDIA_CALLS),
-      'no-restricted-syntax': ['error', SYNTAX.ipcMessage],
+      'no-restricted-syntax': ['error', SYNTAX.accountSecret, SYNTAX.ipcMessage],
+    },
+  },
+  {
+    files: ['src/main/services/account/account-token.ts'],
+    rules: {
+      'no-restricted-properties': propertyBans(MEDIA_CALLS),
+      'no-restricted-syntax': ['error', SYNTAX.consentLiteral, SYNTAX.ipcMessage],
     },
   },
 
@@ -269,6 +298,22 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': importBans({
         allow: ['consentKey'],
+        patterns: [
+          {
+            regex: '(^|/)windows(/|$)',
+            message: 'services/ do not import windows/; services/registry.ts and services/*/*-wiring.ts do.',
+          },
+        ],
+      }),
+    },
+  },
+
+  // The account service and provider-context.ts are the only users of the account token.
+  {
+    files: ['src/main/services/account/**/*.ts', 'src/main/services/config/provider-context.ts'],
+    rules: {
+      'no-restricted-imports': importBans({
+        allow: ['accountToken'],
         patterns: [
           {
             regex: '(^|/)windows(/|$)',

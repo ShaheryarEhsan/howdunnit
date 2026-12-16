@@ -13,7 +13,7 @@ Versions follow semantic versioning. A version with a hyphen, such as `0.2.0-bet
    npm run typecheck && npm run lint && npm run format:check && npm test && npm run build && npm run test:built
    npm run check:licenses
    ```
-   Then run `npm run test:e2e` with `HOWDUNNIT_REQUIRE_KEYSTORE=1` set, as CI does, so a missing key store fails the run instead of skipping tests.
+   Then run `npm run test:e2e` with `HOWDUNNIT_REQUIRE_KEYSTORE=1` set, as CI does, so a missing key store fails the run instead of skipping tests. The run also builds the Store flavour into `out-store/`; `out/`, which the installer packs, must stay the GitHub flavour.
 4. **Merge to `main` and check CI** on that exact commit. If the push skipped CI, run the CI workflow by hand on `main`.
 5. **Tag the commit and push the tag**, for example `git tag v0.1.0 && git push origin v0.1.0`. The workflow refuses a tag that is not `v` plus the `package.json` version, and a tagged commit that is not on `main`.
 6. **Let the release workflow run** (`.github/workflows/release.yml`). The guard refuses a tag that is not `v` plus the `package.json` version, and a tagged commit that is not on `main`. The Windows job reruns the checks of the CI Windows job, `npm audit` and the end-to-end tests among them, packs the x64 installer and then the arm64 installer, and checks each packed app with `scripts/check-package.mjs`. The Linux job packs an AppImage and a deb, then runs `scripts/check-package.mjs --platform=linux` and the Linux smoke. The macOS job runs on `macos-15` and packs an arm64 dmg and an arm64 zip only, then runs `scripts/check-package.mjs --platform=darwin` and `scripts/mac-package.mjs`. The draft is created only after those jobs pass.

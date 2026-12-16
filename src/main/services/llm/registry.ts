@@ -1,7 +1,7 @@
-import { PROVIDER_IDS, type ProviderId } from '../../../shared/providers';
+import { availableProviderIds, type ProviderId } from '../../../shared/providers';
 import type { ProviderInfo } from '../../../shared/types';
 import type { LlmProvider } from './provider';
-import { anthropicProvider } from './anthropic';
+import { anthropicProvider, howdunnitProvider } from './anthropic';
 import { openaiProvider, openaiCompatibleProvider } from './openai-like';
 import { geminiProvider } from './gemini';
 import { ollamaProvider } from './ollama';
@@ -17,6 +17,7 @@ const BUILT_IN: BuiltInLlmProviders = {
   gemini: geminiProvider,
   ollama: ollamaProvider,
   'openai-compatible': openaiCompatibleProvider,
+  howdunnit: howdunnitProvider,
 };
 
 /** Providers added at run time, after the built-in ones. Only the end-to-end test build adds one. */
@@ -24,7 +25,7 @@ const registered: LlmProvider[] = [];
 
 /** Every provider in the order the settings list them: the descriptors' order, then any registered at run time. */
 function all(): LlmProvider[] {
-  return [...PROVIDER_IDS.map((id): LlmProvider => BUILT_IN[id]), ...registered];
+  return [...availableProviderIds().map((id): LlmProvider => BUILT_IN[id]), ...registered];
 }
 
 export function getLlmProvider(id: string): LlmProvider {

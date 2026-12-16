@@ -1,0 +1,442 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  AccountPanel,
+  AccountPanelView,
+  hasAccountProvider,
+  type AccountPanelViewProps,
+} from '../../../../src/renderer/app/settings/AccountPanel';
+import { HostedConfirm, type HostedConfirmProps } from '../../../../src/renderer/app/settings/HostedConfirm';
+import {
+  CODE_ERRORS,
+  accountState,
+  codeErrorSentence,
+  afterConfirmClose,
+  focusRequest,
+  codeToSend,
+  confirmOpenCount,
+  confirmUse,
+  modalKey,
+  setupAccountStatus,
+  unavailableSentence,
+  openConfirm,
+  type ConfirmApi,
+} from '../../../../src/renderer/app/settings/account-flow';
+import { ACCOUNT_SENTENCES } from '../../../../src/shared/account-reasons';
+import type { AccountStatus, ProviderInfo } from '../../../../src/shared/types';
+
+// There is no DOM in this suite, so a screen is drawn to markup and read back by role and accessible name: a button by its text, a field by
+// its label, a dialog by the heading it is labelled by, a description by the id a control points at. Nothing here pins copy or layout.
+const html = (el: React.ReactElement): string => renderToStaticMarkup(el);
+// The text of React's own static markup: the pieces between its tags, joined, with its escapes undone. React escapes `<` in text,
+// so every `<` in the markup opens one of its tags. This reads our components' output and never cleans untrusted HTML.
+const strip = (s: string): string =>
+  s
+    .split(/<[^>]*>/)
+    .join('')
+    .replace(/&amp;|&#x27;|&quot;/g, (m) => ({ '&amp;': '&', '&#x27;': "'", '&quot;': '"' })[m]!);
+
+interface Found {
+  attrs: string;
+  text: string;
+}
+const all = (markup: string, tag: string): Found[] =>
+  [...markup.matchAll(new RegExp(`<${tag}\\b([^>]*)>([\\s\\S]*?)</${tag}>`, 'g'))].map((m) => ({
+    attrs: m[1],
+    text: strip(m[2]).trim(),
+  }));
+const buttonNamed = (markup: string, name: string): Found | undefined =>
+  all(markup, 'button').find((b) => b.text === name);
+const attr = (f: Found | undefined, name: string): string | undefined =>
+  new RegExp(`\\s${name}="([^"]*)"`).exec(f?.attrs ?? '')?.[1];
+const isDisabled = (f: Found | undefined): boolean => / disabled(=|\s|$)/.test(f?.attrs ?? '');
+/** The text of the element with this id. */
+const textOfId = (markup: string, id: string | undefined): string | undefined =>
+  id === undefined
+    ? undefined
+    : strip(new RegExp(`id="${id}"[^>]*>([\\s\\S]*?)</(p|h2|span|div)>`).exec(markup)?.[1] ?? '').trim();
+/** The input a label with this text belongs to. */
+const inputLabelled = (markup: string, label: string): { attrs: string } | undefined => {
+  const l = [...markup.matchAll(/<label\b[^>]*for="([^"]*)"[^>]*>([\s\S]*?)<\/label>/g)].find(
+    (m) => strip(m[2]).trim() === label,
+  );
+  if (!l) return undefined;
+  const m = new RegExp(`<input\\b([^>]*\\sid="${l[1]}"[^>]*)>`).exec(markup);
+  return m ? { attrs: m[1] } : undefined;
+};
+
+const noop = (): void => undefined;
+const view = (over: Partial<AccountPanelViewProps> = {}): AccountPanelViewProps => ({
+  status: { signedIn: false },
+  statusError: null,
+  inUse: false,
+  code: '',
+  onCode: noop,
+  codeError: null,
+  busy: false,
+  actionError: null,
+  signInStarted: false,
+  onSignIn: noop,
+  onUseCode: noop,
+  onSignOut: noop,
+  onUse: noop,
+  onRetry: noop,
+  ...over,
+});
+const signedIn = (status: 'pending' | 'active' | 'stopped'): AccountStatus => ({
+  signedIn: true,
+  email: 'dev@example.com',
+  status,
+  allowanceUsedMicros: 0,
+  allowanceMicros: 1_000_000,
+});
+const panel = (over: Partial<AccountPanelViewProps> = {}): string =>
+  html(React.createElement(AccountPanelView, view(over)));
+
+describe('the account panel, signed out', () => {
+  it('has a Sign in button and a Paste code field, and no signed-in controls', () => {
+    const m = panel();
+    expect(isDisabled(buttonNamed(m, 'Sign in'))).toBe(false);
+    expect(inputLabelled(m, 'Paste code')).toBeDefined();
+    expect(buttonNamed(m, 'Sign out')).toBeUndefined();
+    expect(buttonNamed(m, 'Use Howdunnit account for answers')).toBeUndefined();
+  });
+
+  it('keeps Use code disabled until the field has something other than blanks', () => {
+    expect(isDisabled(buttonNamed(panel({ code: '' }), 'Use code'))).toBe(true);
+    expect(isDisabled(buttonNamed(panel({ code: '   ' }), 'Use code'))).toBe(true);
+    expect(isDisabled(buttonNamed(panel({ code: 'ABCD-1234' }), 'Use code'))).toBe(false);
+    expect(isDisabled(buttonNamed(panel({ code: 'ABCD-1234', busy: true }), 'Use code'))).toBe(true);
+  });
+
+  it('shows a refused code as an alert the field points at, and no pointer when there is none', () => {
+    const sentence = codeErrorSentence('bad-code');
+    const m = panel({ code: 'x', codeError: sentence });
+    const field = inputLabelled(m, 'Paste code');
+    const described = attr(field as Found, 'aria-describedby');
+    expect(described).toBeTruthy();
+    expect(textOfId(m, described)).toBe(sentence);
+    expect(/role="alert"[^>]*id="|id="[^"]*"[^>]*role="alert"/.test(m)).toBe(true);
+    expect(attr(field as Found, 'aria-invalid')).toBe('true');
+    expect(attr(inputLabelled(panel({ code: 'x' }), 'Paste code') as Found, 'aria-describedby')).toBeUndefined();
+  });
+
+  it('gives each refusal reason its own sentence and an unknown reason a plain one', () => {
+    const sentences = Object.values(CODE_ERRORS);
+    expect(new Set(sentences).size).toBe(sentences.length);
+    for (const reason of Object.keys(CODE_ERRORS))
+      expect(codeErrorSentence(reason)).toBe(CODE_ERRORS[reason as keyof typeof CODE_ERRORS]);
+    expect(codeErrorSentence('a-reason-from-a-newer-server').length).toBeGreaterThan(10);
+  });
+
+  it('says why when the state could not be read, and offers to try again', () => {
+    const m = panel({ status: null, statusError: 'The server could not be reached.' });
+    expect(m).toContain('The server could not be reached.');
+    expect(isDisabled(buttonNamed(m, 'Try again'))).toBe(false);
+    expect(isDisabled(buttonNamed(panel({ status: null, statusError: 'x', busy: true }), 'Try again'))).toBe(true);
+  });
+});
+
+describe('the account panel, signed in but the state not available', () => {
+  it.each(['hosted_paused', 'account_stopped', 'rate_limited'] as const)(
+    'says the sentence of the server code %s, keeps Sign out, and offers Try again',
+    (unavailable) => {
+      const m = panel({ status: { signedIn: true, unavailable } });
+      expect(strip(m)).toContain(ACCOUNT_SENTENCES[unavailable]);
+      expect(isDisabled(buttonNamed(m, 'Sign out'))).toBe(false);
+      expect(isDisabled(buttonNamed(m, 'Try again'))).toBe(false);
+      expect(buttonNamed(m, 'Use Howdunnit account for answers')).toBeUndefined();
+      expect(buttonNamed(m, 'Sign in')).toBeUndefined();
+    },
+  );
+
+  it('a read that failed some other way says so, and keeps Sign out and Try again', () => {
+    const m = panel({ status: { signedIn: true, unavailable: 'unreadable' } });
+    expect(strip(m)).toContain(unavailableSentence('unreadable'));
+    expect(unavailableSentence('unreadable')).not.toBe(unavailableSentence('hosted_paused'));
+    expect(isDisabled(buttonNamed(m, 'Sign out'))).toBe(false);
+    expect(isDisabled(buttonNamed(m, 'Try again'))).toBe(false);
+  });
+
+  it('greys both while a request is on its way', () => {
+    const m = panel({ status: { signedIn: true, unavailable: 'unreadable' }, busy: true });
+    expect(isDisabled(buttonNamed(m, 'Sign out'))).toBe(true);
+    expect(isDisabled(buttonNamed(m, 'Try again'))).toBe(true);
+  });
+
+  it('first-run setup sees each state apart: loading or signed out, a usable state, a paused or refused account, an unreadable one', () => {
+    expect(setupAccountStatus(null)).toBe('signed-out');
+    expect(setupAccountStatus({ signedIn: false })).toBe('signed-out');
+    expect(setupAccountStatus(signedIn('active'))).toBe('active');
+    expect(setupAccountStatus(signedIn('pending'))).toBe('pending');
+    expect(setupAccountStatus({ signedIn: true, unavailable: 'account_stopped' })).toBe('stopped');
+    expect(setupAccountStatus({ signedIn: true, unavailable: 'account_pending' })).toBe('pending');
+    expect(setupAccountStatus({ signedIn: true, unavailable: 'hosted_paused' })).toBe('unavailable');
+    expect(setupAccountStatus({ signedIn: true, unavailable: 'unreadable' })).toBe('unreadable');
+  });
+});
+
+describe('the account panel, signed in', () => {
+  it('shows the email and Sign out, and no sign-in controls', () => {
+    const m = panel({ status: signedIn('active') });
+    expect(strip(m)).toContain('dev@example.com');
+    expect(isDisabled(buttonNamed(m, 'Sign out'))).toBe(false);
+    expect(buttonNamed(m, 'Sign in')).toBeUndefined();
+    expect(inputLabelled(m, 'Paste code')).toBeUndefined();
+  });
+
+  it('offers the switch to the account when the account is active', () => {
+    const b = buttonNamed(panel({ status: signedIn('active') }), 'Use Howdunnit account for answers');
+    expect(b).toBeDefined();
+    expect(isDisabled(b)).toBe(false);
+  });
+
+  it.each(['pending', 'stopped'] as const)(
+    'greys out the switch while the account is %s, with the reason tied to it',
+    (state) => {
+      const m = panel({ status: signedIn(state) });
+      const b = buttonNamed(m, 'Use Howdunnit account for answers');
+      expect(isDisabled(b)).toBe(true);
+      expect(textOfId(m, attr(b, 'aria-describedby'))).toBe(accountState(state).reason);
+      expect(accountState(state).canUse).toBe(false);
+    },
+  );
+
+  it('shows that access is not open for a pending account', () => {
+    expect(strip(panel({ status: signedIn('pending') }))).toContain(accountState('pending').line);
+  });
+
+  it('does not offer the switch when answers already use the account', () => {
+    const m = panel({ status: signedIn('active'), inUse: true });
+    expect(buttonNamed(m, 'Use Howdunnit account for answers')).toBeUndefined();
+    expect(buttonNamed(m, 'Sign out')).toBeDefined();
+  });
+
+  it('disables the buttons while a request is on its way', () => {
+    const m = panel({ status: signedIn('active'), busy: true });
+    expect(isDisabled(buttonNamed(m, 'Sign out'))).toBe(true);
+    expect(isDisabled(buttonNamed(m, 'Use Howdunnit account for answers'))).toBe(true);
+  });
+
+  it('announces a failed action', () => {
+    const m = panel({ status: signedIn('active'), actionError: 'A meeting is running.' });
+    expect(m).toMatch(/role="alert"/);
+    expect(strip(m)).toContain('A meeting is running.');
+  });
+});
+
+describe('the panel is drawn only for the account provider', () => {
+  const p = (id: string): ProviderInfo => ({ id, displayName: id, needsApiKey: false });
+  const draw = (providers: ProviderInfo[], chosen: boolean): string =>
+    html(React.createElement(AccountPanel, { providers, chosen, inUse: false }));
+
+  it('draws nothing when the provider list has no Howdunnit account, chosen or not', () => {
+    const list = [p('anthropic'), p('openai')];
+    expect(hasAccountProvider(list)).toBe(false);
+    expect(draw(list, true)).toBe('');
+    expect(draw(list, false)).toBe('');
+  });
+
+  it('draws nothing until the account is the provider chosen on the screen', () => {
+    const list = [p('anthropic'), p('howdunnit')];
+    expect(hasAccountProvider(list)).toBe(true);
+    expect(draw(list, false)).toBe('');
+    expect(draw(list, true)).not.toBe('');
+  });
+});
+
+describe('the confirmation dialog', () => {
+  const props = (over: Partial<HostedConfirmProps> = {}): HostedConfirmProps => ({
+    projects: [
+      { id: 'a1', name: 'payments-api' },
+      { id: 'b2', name: 'web & admin' },
+    ],
+    notice: null,
+    error: null,
+    submitting: false,
+    onConfirm: noop,
+    onCancel: noop,
+    focusKey: 1,
+    ...over,
+  });
+  const dialog = (over: Partial<HostedConfirmProps> = {}): string =>
+    html(React.createElement(HostedConfirm, props(over)));
+
+  it('is a modal dialog named by its heading', () => {
+    const m = dialog();
+    const d = /<section\b([^>]*role="dialog"[^>]*)>/.exec(m)?.[1] ?? '';
+    expect(d).toContain('aria-modal="true"');
+    const labelledBy = /aria-labelledby="([^"]*)"/.exec(d)?.[1];
+    expect(textOfId(m, labelledBy)).toBeTruthy();
+    expect(textOfId(m, /aria-describedby="([^"]*)"/.exec(d)?.[1])).toMatch(/server/i);
+  });
+
+  it('lists the projects it was given by name, and nothing else as a list item', () => {
+    const items = all(dialog(), 'li').map((i) => i.text);
+    expect(items).toEqual(['payments-api', 'web & admin']);
+  });
+
+  it('says so when no project is prepared, with no list', () => {
+    const m = dialog({ projects: [] });
+    expect(all(m, 'li')).toEqual([]);
+    expect(buttonNamed(m, 'Use Howdunnit account')).toBeDefined();
+  });
+
+  it('has Use Howdunnit account and Cancel, both off while the request is on its way', () => {
+    expect(isDisabled(buttonNamed(dialog(), 'Use Howdunnit account'))).toBe(false);
+    expect(isDisabled(buttonNamed(dialog(), 'Cancel'))).toBe(false);
+    const busy = dialog({ submitting: true });
+    expect(isDisabled(buttonNamed(busy, 'Use Howdunnit account'))).toBe(true);
+    expect(isDisabled(buttonNamed(busy, 'Cancel'))).toBe(true);
+  });
+
+  it('shows a changed list notice and an error as announced lines', () => {
+    const m = dialog({ notice: 'The list changed.', error: 'Nothing was switched.' });
+    expect(m).toMatch(/role="status"/);
+    expect(m).toMatch(/role="alert"/);
+    expect(strip(m)).toContain('The list changed.');
+    expect(strip(m)).toContain('Nothing was switched.');
+  });
+});
+
+describe('modalKey', () => {
+  it('cancels on Escape, unless a request is on its way', () => {
+    expect(modalKey({ key: 'Escape', shift: false, count: 2, current: 0, submitting: false })).toEqual({
+      type: 'cancel',
+    });
+    expect(modalKey({ key: 'Escape', shift: false, count: 2, current: 0, submitting: true })).toBeNull();
+  });
+
+  it('keeps Tab inside the dialog, wrapping at both ends', () => {
+    const tab = (current: number, shift = false) =>
+      modalKey({ key: 'Tab', shift, count: 3, current, submitting: false });
+    expect(tab(0)).toEqual({ type: 'focus', index: 1 });
+    expect(tab(2)).toEqual({ type: 'focus', index: 0 });
+    expect(tab(0, true)).toEqual({ type: 'focus', index: 2 });
+    expect(tab(-1)).toEqual({ type: 'focus', index: 0 });
+    expect(tab(-1, true)).toEqual({ type: 'focus', index: 2 });
+  });
+
+  it('ignores other keys, and Tab when nothing inside can take focus', () => {
+    expect(modalKey({ key: 'a', shift: false, count: 3, current: 0, submitting: false })).toBeNull();
+    expect(modalKey({ key: 'Tab', shift: false, count: 0, current: -1, submitting: false })).toBeNull();
+  });
+});
+
+describe('the confirmation flow', () => {
+  const shown = [
+    { id: 'a1', name: 'payments-api' },
+    { id: 'b2', name: 'web' },
+  ];
+  const api = (over: Partial<ConfirmApi> = {}): ConfirmApi => ({
+    accountHostedProjects: vi.fn(async () => shown),
+    accountUse: vi.fn(async () => ({ ok: true as const })),
+    ...over,
+  });
+
+  it('opens with the projects main listed', async () => {
+    expect(await openConfirm(api())).toEqual({
+      state: { step: 'open', projects: shown, notice: null, error: null },
+    });
+  });
+
+  it('says why when the list cannot be read, without the transport wrapper', async () => {
+    const r = await openConfirm(
+      api({
+        accountHostedProjects: vi.fn(async () =>
+          Promise.reject(new Error("Error invoking remote method 'x': Error: A meeting is running.")),
+        ),
+      }),
+    );
+    expect(r).toEqual({ error: 'A meeting is running.' });
+  });
+
+  it('confirming sends exactly the ids that were shown, in order', async () => {
+    const a = api();
+    expect(await confirmUse(a, shown)).toEqual({ kind: 'used' });
+    expect(a.accountUse).toHaveBeenCalledOnce();
+    expect(a.accountUse).toHaveBeenCalledWith(['a1', 'b2']);
+  });
+
+  it('when the list changed, reads it again and shows it again, switching nothing', async () => {
+    const fresh = [...shown, { id: 'c3', name: 'new-service' }];
+    const a = api({
+      accountUse: vi.fn(async () => ({ ok: false as const, reason: 'projects-changed' as const })),
+      accountHostedProjects: vi.fn(async () => fresh),
+    });
+    const r = await confirmUse(a, shown);
+    expect(r.kind).toBe('stay');
+    if (r.kind !== 'stay') return;
+    expect(r.state).toMatchObject({ step: 'open', projects: fresh, error: null });
+    expect(r.state.step === 'open' && r.state.notice).toBeTruthy();
+    expect(a.accountUse).toHaveBeenCalledOnce();
+  });
+
+  it('closes and asks for the account state again when the person is signed out', async () => {
+    const a = api({ accountUse: vi.fn(async () => ({ ok: false as const, reason: 'not-signed-in' as const })) });
+    expect(await confirmUse(a, shown)).toEqual({ kind: 'signed-out' });
+  });
+
+  it('keeps the dialog open with the same list and a sentence when the call is refused', async () => {
+    const a = api({
+      accountUse: vi.fn(async () =>
+        Promise.reject(new Error("Error invoking remote method 'account:use': Error: A meeting is running.")),
+      ),
+    });
+    const r = await confirmUse(a, shown);
+    expect(r).toEqual({
+      kind: 'stay',
+      state: { step: 'open', projects: shown, notice: null, error: 'A meeting is running.' },
+    });
+  });
+});
+
+describe('where focus goes around the confirmation', () => {
+  it('after a switch that worked it goes to Sign out, since the button that opened the dialog is gone', () => {
+    expect(afterConfirmClose('used')).toBe('sign-out');
+  });
+  it('after a cancel it returns to the opener', () => {
+    expect(afterConfirmClose('cancelled')).toBe('opener');
+  });
+  it('a sign-out found while confirming leaves nothing to return to: the Sign in button', () => {
+    expect(afterConfirmClose('signed-out')).toBe('sign-in');
+  });
+  it('the dialog heading takes focus again each time the dialog is opened or its list is shown again', () => {
+    expect(confirmOpenCount(0, { step: 'closed' }, { step: 'open', projects: [], notice: null, error: null })).toBe(1);
+    const open = { step: 'open' as const, projects: [], notice: null, error: null };
+    expect(confirmOpenCount(1, open, { ...open, notice: 'changed' })).toBe(2);
+    expect(confirmOpenCount(1, open, { step: 'submitting', projects: [] })).toBe(1);
+    expect(confirmOpenCount(1, { step: 'submitting', projects: [] }, { ...open, error: 'x' })).toBe(2);
+    expect(confirmOpenCount(2, open, { step: 'closed' })).toBe(2);
+  });
+});
+
+describe('the pasted code', () => {
+  it('is sent without the blanks around it', () => {
+    expect(codeToSend('  ABCD\n')).toBe('ABCD');
+  });
+  it('the field takes at most what the channel accepts', () => {
+    const m = panel({ code: 'x' });
+    expect(attr(inputLabelled(m, 'Paste code') as Found, 'maxLength')).toBe('200');
+  });
+});
+
+describe('focus after the confirmation closes', () => {
+  const both = { signOut: true, signIn: true };
+  const none = { signOut: false, signIn: false };
+  it('hands focus over once the control it asked for is drawn', () => {
+    expect(focusRequest(null, both, 0)).toEqual({ focus: null, keep: false });
+    expect(focusRequest({ target: 'sign-in', since: 0 }, { signOut: true, signIn: false }, 0)).toEqual({
+      focus: null,
+      keep: true,
+    });
+    expect(focusRequest({ target: 'sign-in', since: 0 }, both, 0)).toEqual({ focus: 'sign-in', keep: false });
+  });
+  it('is one shot: once the next status read has settled it is dropped, drawn control or not', () => {
+    expect(focusRequest({ target: 'sign-in', since: 0 }, none, 1)).toEqual({ focus: null, keep: false });
+    expect(focusRequest({ target: 'sign-out', since: 2 }, none, 2)).toEqual({ focus: null, keep: true });
+    expect(focusRequest({ target: 'sign-out', since: 2 }, none, 3)).toEqual({ focus: null, keep: false });
+    expect(focusRequest({ target: 'sign-in', since: 0 }, both, 1)).toEqual({ focus: 'sign-in', keep: false });
+  });
+});

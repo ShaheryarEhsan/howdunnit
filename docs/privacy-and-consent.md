@@ -1,6 +1,8 @@
 # Privacy and consent
 
-Howdunnit keeps the project index and the project notes on your PC. It has no account, no telemetry and no server of its own. The providers you choose have their own terms and retention policies; check them.
+Howdunnit keeps the project index and the project notes on your PC. It has no telemetry. The GitHub build has no account and no server of its own: it talks only to the providers you choose, which have their own terms and retention policies; check them.
+
+A Store build can also sign in to a Howdunnit account and use it as the answer provider; see [Howdunnit account](#howdunnit-account).
 
 | Action | What goes to a provider |
 |---|---|
@@ -22,7 +24,7 @@ A project is always prepared in full, with no limit on what the build spends. It
 
 Howdunnit checks the provider, the model that writes the notes and the endpoint when you press **Prepare project**, and again after reading the folder. If any of them changed in between, nothing is sent; press **Prepare project** again to see the new destination.
 
-Once recorded, the agreement belongs to the project, not to one provider. If you later change the provider, model or endpoint in Settings, the new one is used for builds, catch-ups and answers without asking again. **Settings → Answers** says so in one line when you change the provider or its address, or start replacing its key. Check that you are allowed to send the project's data to the new destination.
+Once recorded, the agreement belongs to the project, not to one provider. If you later change the provider, model or endpoint in Settings, the new one is used for builds, catch-ups and answers without asking again. In a Store build, choosing the Howdunnit account is the exception: it asks you to confirm first. **Settings → Answers** says so in one line when you change the provider or its address, or start replacing its key. Check that you are allowed to send the project's data to the new destination.
 
 A build that is running when the provider changes stops before its next request and keeps the pages already written; **Continue preparing** carries on with the new provider.
 
@@ -71,8 +73,22 @@ That is not a guarantee against every capture method, and what viewers see also 
 
 You choose on the **Start a meeting** screen or in **Settings → Meetings**, and the choice holds for the whole meeting. The main window is never excluded from capture, and it can appear in a share if it is on screen.
 
+## Howdunnit account
+
+The Howdunnit account provider exists only in Store builds. The GitHub build has no account and never contacts Howdunnit's server.
+
+When you choose it, Howdunnit asks you to confirm first. The confirmation names every prepared project and says that, from then on, its notes and your questions go through Howdunnit's server to Anthropic, and that the redacted code and the Claude Code and Cursor history go the same way when the notes are built or caught up. Your project agreement stays as it is.
+
+The prepare sheet and the before-you-start screen of a meeting say the data goes through Howdunnit's server to Anthropic, and name who is billed: with the account it is Howdunnit, against your plan, and otherwise the provider whose key you set. The prepare sheet's stale check and the meeting's agreement are bound to the provider, so a sheet or a meeting agreement made for another provider is not accepted for the account.
+
+What passes through the server: when notes are built or caught up, the redacted code and the Claude Code and Cursor history the build reads, and the notes written from them; with a question, the project notes, the question and the redacted history excerpts that go with an answer; the recent meeting text sent with an answer; and the heard-question call. The server does not redact it. What the server keeps for usage: counts only, such as tokens, cost, request sizes, the model and reason codes, tied to your account. It does not keep questions, notes, answers, transcripts, audio or request and response bodies. For the account itself it keeps your email, your name and picture as GitHub or Google gave them, and how you signed in. The sign-in session you open in the browser also keeps the IP address and the browser (user agent) it was opened from, for as long as the session lasts (30 days after its last use), and the server counts requests to its sign-in routes by IP address to limit abuse. It never stores the tokens GitHub or Google issue.
+
+Meeting audio is not part of the account. It goes from your PC straight to Deepgram with the Deepgram key you set in Settings, and never passes through Howdunnit's server.
+
+Signing in, pasting a sign-in code, signing out and switching to the account provider are refused while a meeting runs. Signing out deletes the session on your PC and asks the server to end it; the PC does not wait long for the server's answer.
+
 ## Removing local data
 
 There is no switch that turns the project notes off. To remove them, choose **Remove project** in the project card's menu. It deletes the project's index from your PC, and with it the project notes and the agreement. Your project folder and your Claude Code and Cursor history are not touched.
 
-Keys are stored encrypted by Windows. See [data layout](data-layout.md) for the app's files and [the architecture](architecture.md) for the technical data flow.
+Keys and the Howdunnit session token are stored encrypted by Windows. See [data layout](data-layout.md) for the app's files and [the architecture](architecture.md) for the technical data flow.

@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   cleanProjectName,
   disclosure,
   prepareDisclosure,
   providerFingerprint,
+  addressIsThisPc,
+  remoteHost,
+  ACCOUNT_BILLER,
+  ACCOUNT_SERVER,
+  ACCOUNT_UPSTREAM,
   PREPARE_FIRST,
   type DisclosureInfo,
 } from '../../../../src/main/services/project/consent-text';
@@ -278,5 +283,75 @@ describe('PREPARE_FIRST does not block the sheet', () => {
     expect(prepareDisclosure({ ...base, notes: { consent: null, blocked: 'A meeting is running.' } }).blocked).toBe(
       'A meeting is running.',
     );
+  });
+});
+
+describe('account mode: where the data goes and who is billed', () => {
+  const account: DisclosureInfo = { providerId: 'howdunnit', providerName: 'Howdunnit account', pricing: 'known' };
+  const others: DisclosureInfo[] = [
+    known,
+    { providerId: 'openai', providerName: 'OpenAI', pricing: 'known' },
+    { providerId: 'openai-compatible', providerName: 'Acme Gateway', pricing: 'unknown', endpoint: 'http://x.test/v1' },
+    ollama('http://box.test:11434'),
+  ];
+  const summaryAndLines = (i: DisclosureInfo): string => {
+    const d = disclosure(i);
+    return [...d.summary, ...d.lines].join('\n');
+  };
+
+  it('the cost line names Howdunnit as the biller, whatever the provider is called', () => {
+    expect(disclosure(account).estimate.items[0]).toContain(ACCOUNT_BILLER);
+    expect(disclosure({ ...account, providerName: 'Account' }).estimate.items[0]).toContain(ACCOUNT_BILLER);
+    for (const o of others) expect(disclosure(o).estimate.items[0]).not.toContain(ACCOUNT_BILLER);
+  });
+  it("the summary, the lines and the estimate note name Howdunnit's server and Anthropic, and no provider bill", () => {
+    const text = summaryAndLines(account);
+    expect(text).toContain(ACCOUNT_SERVER);
+    expect(text).toContain(ACCOUNT_UPSTREAM);
+    expect(text).not.toMatch(/your (AI )?provider/i);
+    expect(disclosure(account).estimate.note).not.toMatch(/provider/i);
+    for (const o of others) {
+      expect(summaryAndLines(o)).not.toContain(ACCOUNT_SERVER);
+      expect(disclosure(o).estimate.note).toMatch(/provider/i);
+    }
+  });
+  it('the constants are the words the sheets insert', () => {
+    expect(ACCOUNT_SERVER).toContain('Howdunnit');
+    expect(ACCOUNT_UPSTREAM).toBe('Anthropic');
+  });
+  it('the destination of the account is never this PC and never an address the user typed', () => {
+    expect(remoteHost('howdunnit', '')).toBeNull();
+    expect(addressIsThisPc('howdunnit', '')).toBe(false);
+  });
+  it('a sheet made for anthropic does not carry over to howdunnit: the sheet fingerprint differs', () => {
+    const f = (providerId: string) => providerFingerprint({ providerId, model: 'claude-sonnet-5-5' });
+    expect(f('howdunnit')).not.toBe(f('anthropic'));
+  });
+});
+
+describe('the line about changing the provider is true in each build', () => {
+  afterEach(() => {
+    vi.resetModules();
+    vi.doUnmock('../../../../src/shared/flavour');
+  });
+  async function linesIn(flavour: 'github' | 'store'): Promise<string[]> {
+    vi.doMock('../../../../src/shared/flavour', () => ({
+      FLAVOUR: flavour,
+      accountAvailable: () => flavour === 'store',
+    }));
+    const m = await import('../../../../src/main/services/project/consent-text');
+    return m.disclosure({ providerId: 'anthropic', providerName: 'Anthropic (Claude)', pricing: 'known' }).lines;
+  }
+
+  it('the Store build, which has the account, says that choosing it asks first; the GitHub build, which has none, names nothing of it', async () => {
+    vi.resetModules();
+    const github = (await linesIn('github')).filter((l) => /without asking again/.test(l));
+    vi.resetModules();
+    const store = (await linesIn('store')).filter((l) => /without asking again/.test(l));
+    expect(github).toHaveLength(1);
+    expect(store).toHaveLength(1);
+    expect(github[0]).not.toMatch(/Howdunnit account/);
+    expect(store[0]).toMatch(/Howdunnit account/);
+    expect(store[0]).toMatch(/confirm/);
   });
 });
