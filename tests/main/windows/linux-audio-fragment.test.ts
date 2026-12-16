@@ -5,10 +5,26 @@ vi.mock('../../../src/main/windows/secure-window', () => ({ createSecureWindow: 
 
 import { audioTestFragment } from '../../../src/main/windows/audio-test-window';
 
-const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+const saved = {
+  platform: Object.getOwnPropertyDescriptor(process, 'platform'),
+  arch: Object.getOwnPropertyDescriptor(process, 'arch'),
+  getSystemVersion: Object.getOwnPropertyDescriptor(process, 'getSystemVersion'),
+};
+
+/** Puts a Mac (or any host) on `process` for one assertion, then puts the real host back. */
+function asHost(platform: string, arch: string, version: string): void {
+  const proc = process as NodeJS.Process & { getSystemVersion?: () => string };
+  Object.defineProperty(proc, 'platform', { configurable: true, value: platform });
+  Object.defineProperty(proc, 'arch', { configurable: true, value: arch });
+  Object.defineProperty(proc, 'getSystemVersion', { configurable: true, value: () => version });
+}
 
 afterEach(() => {
-  if (platform) Object.defineProperty(process, 'platform', platform);
+  const proc = process as NodeJS.Process & { getSystemVersion?: () => string };
+  if (saved.platform) Object.defineProperty(proc, 'platform', saved.platform);
+  if (saved.arch) Object.defineProperty(proc, 'arch', saved.arch);
+  if (saved.getSystemVersion) Object.defineProperty(proc, 'getSystemVersion', saved.getSystemVersion);
+  else Reflect.deleteProperty(proc, 'getSystemVersion');
 });
 
 describe('the audio-check page address', () => {
@@ -21,6 +37,15 @@ describe('the audio-check page address', () => {
   it('leaves the address unchanged on windows', () => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
     expect(audioTestFragment({ microphone: true, micDeviceId: null })).toBe('mic=1');
+  });
+
+  it.each([
+    ['arm64', '14.2.1', 'mic=0'],
+    ['arm64', '14.1', 'mic=0&pc=0'],
+    ['x64', '14.2.1', 'mic=0&pc=0'],
+  ] as const)('darwin %s %s with no host argument is %s', (arch, version, fragment) => {
+    asHost('darwin', arch, version);
+    expect(audioTestFragment({ microphone: false, micDeviceId: null })).toBe(fragment);
   });
 
   it('keeps loopback on an Apple silicon Mac at macOS 14.2 or later', () => {
