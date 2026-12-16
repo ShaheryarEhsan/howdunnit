@@ -187,7 +187,11 @@ jobs:
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos-e2e.json
       - name: Pack the arm64 app
-        run: npx electron-builder --mac dir --arm64 --publish never
+        run: |
+          # build/icon.png is 256x256, which the Linux package and its test use.
+          # A macOS pack refuses an icon smaller than 512.
+          sips -z 512 512 build/icon.png --out "${RUNNER_TEMP}/icon-512.png"
+          npx electron-builder -c.mac.icon="${RUNNER_TEMP}/icon-512.png" --mac dir --arm64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
       - name: Check the unpacked package
