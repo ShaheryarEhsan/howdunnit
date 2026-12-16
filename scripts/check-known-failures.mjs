@@ -215,11 +215,6 @@ function compare(found, runErrors, entries) {
   for (const entry of entries) {
     const hit = findResult(found, entry);
     if (!hit || hit.status === 'skipped' || hit.status === 'unknown') {
-      // A flaky entry may be skipped. A required entry must actually fail.
-      if (hit && hit.status === 'skipped' && entry.allowPass) {
-        used.add(hit);
-        continue;
-      }
       problems.push(`${entry.file} ${entry.name} is on the list but did not run`);
       continue;
     }
@@ -237,7 +232,8 @@ function compare(found, runErrors, entries) {
   return { ok: problems.length === 0, allowed, problems, ...countsOf(found) };
 }
 
-/** `allowed` lists the failures the list permitted. `allowPass` entries may pass or be skipped.
+/** `allowed` lists the failures the list permitted. `allowPass` entries may pass.
+ *  A skipped entry did not run, whether or not it is `allowPass`.
  *  `vitestExit` is the Vitest process status. A non-zero status with no failing test is an
  *  error outside any test. Listed failures still pass the check, as they do when the status is 0. */
 export function checkKnownFailures(reportPath, listPath, vitestExit) {
