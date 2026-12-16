@@ -31,11 +31,11 @@ The ids T1 to T32 are stable: code comments and tests cite them. Each entry give
 
 ### T1. A key reaches a page, a log or plain text on disk
 
-Keys live in main, encrypted on disk with `safeStorage`; a packaged app never reads one from the environment. The Deepgram socket runs in main, pages learn only whether a key is set, and every provider client gets its key per call from main. A provider's error text is never shown or logged, because it can echo the key: the key check returns fixed sentences (`classifyVerifyError` in `src/main/services/llm/verify-http.ts`).
+Keys live in main, encrypted on disk with `safeStorage`; a packaged app never reads one from the environment. On Linux a key is stored only when `safeStorage.getSelectedStorageBackend()` is a keyring (`gnome_libsecret`, `kwallet`, `kwallet5` or `kwallet6`). `basic_text`, `unknown`, and a failure to read the backend are refused, and the refusal is a fixed sentence that does not include the key. The Deepgram socket runs in main, pages learn only whether a key is set, and every provider client gets its key per call from main. A provider's error text is never shown or logged, because it can echo the key: the key check returns fixed sentences (`classifyVerifyError` in `src/main/services/llm/verify-http.ts`).
 
 The meeting writes no speech to a log: a whole-meeting test with a console spy checks that no spoken word reaches a log on the normal path.
 
-Enforced in `src/main/services/config/secrets.ts`, `src/main/services/config/provider-context.ts` and `src/preload/index.ts`; checked by `tests/main/ipc/no-key-in-renderer.test.ts`, by `tests/main/services/llm/ai-sdk.test.ts` (an empty key is refused, never replaced from the environment) and by `tests/main/services/meeting/meeting-no-files.test.ts`.
+Enforced in `src/main/services/config/secrets.ts`, `src/main/services/config/provider-context.ts` and `src/preload/index.ts`; checked by `tests/main/ipc/no-key-in-renderer.test.ts`, by `tests/main/services/config/secrets-linux-backend.test.ts` (a Linux `basic_text` or `unknown` backend stores nothing, and a log line from that refusal contains no key), by `tests/main/services/llm/ai-sdk.test.ts` (an empty key is refused, never replaced from the environment) and by `tests/main/services/meeting/meeting-no-files.test.ts`.
 
 ### T2. A compromised page abuses IPC with foreign frames or bad arguments
 

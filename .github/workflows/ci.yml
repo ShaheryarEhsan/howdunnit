@@ -82,3 +82,85 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
+
+  # Fork-only Linux check. Not a required check upstream until the maintainer answers
+  # TehreemFarooqi/howdunnit#27 question 8. Known failures are gated by the checker, not ignored.
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install Xvfb when the image has none
+        run: |
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb
+          fi
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run design:tokens
+      - run: git diff --exit-code -- src/renderer/common/design
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      # Vitest exits non-zero when a listed test fails. The shell must reach the checker,
+      # which fails the job for a new failure, a stale entry, or a missing report.
+      - name: Unit tests
+        run: |
+          report="${RUNNER_TEMP}/vitest-report.json"
+          set +e
+          npx vitest run --reporter=json --outputFile="$report"
+          set -e
+          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux.json
+      - run: npm run build
+      - run: npm run test:built
+      - name: End to end
+        run: |
+          report="${RUNNER_TEMP}/playwright-report.json"
+          set +e
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$report" xvfb-run -a npm run test:e2e -- --reporter=list --reporter=json
+          set -e
+          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux-e2e.json
+
+  # Fork-only macOS check, arm64 only. Same upstream gate as the ubuntu job.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Require arm64
+        run: |
+          uname -m
+          node -p "process.arch"
+          test "$(uname -m)" = "arm64"
+      - run: npm ci
+      - run: npm run design:tokens
+      - run: git diff --exit-code -- src/renderer/common/design
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - name: Unit tests
+        run: |
+          report="${RUNNER_TEMP}/vitest-report.json"
+          set +e
+          npx vitest run --reporter=json --outputFile="$report"
+          set -e
+          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos.json
+      - run: npm run build
+      - run: npm run test:built
+      - name: End to end
+        run: |
+          report="${RUNNER_TEMP}/playwright-report.json"
+          set +e
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$report" npm run test:e2e -- --reporter=list --reporter=json
+          set -e
+          node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos-e2e.json
