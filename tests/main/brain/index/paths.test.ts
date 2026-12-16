@@ -68,6 +68,10 @@ describe('pathKey / isInside (Windows rules)', () => {
     expect(isInside('/a/App', '/a/app')).toBe(false);
   });
 
+  it('treats a backslash segment as a file name except on Windows', () => {
+    expect(isInside('/a/app/..\\other', '/a/app')).toBe(process.platform !== 'win32');
+  });
+
   it('on Windows counts a POSIX folder as inside only when both rule sets agree', () => {
     const previous = process.platform;
     Object.defineProperty(process, 'platform', { value: 'win32' });

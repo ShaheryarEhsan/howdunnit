@@ -461,6 +461,8 @@ describe('file URIs in tool inputs', () => {
     'file:///home/me/other?/../app/x',
     'file:///home/me/app/..%2F..%2Fother/x',
     'file:///home/me/app/%2e%2e/other/x',
+    'file:///home/me/app/x%',
+    'file:///home/me/app/%GG',
   ])('treats %s as outside the project', (uri) => {
     const root = '/home/me/app';
     expect(touchesOutside('Read', { file_path: uri }, root, [root], {})).toBe(true);
