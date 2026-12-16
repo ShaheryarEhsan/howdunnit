@@ -373,6 +373,11 @@ describe('release workflow', () => {
     const pack = runsOf('macos').find((run) => run.includes('electron-builder') && run.includes('--arm64'));
     expect(pack).toBeDefined();
     expect(pack).not.toMatch(/--x64|--universal/);
+    const macRuns = runsOf('macos');
+    expect(macRuns.join('\n')).toContain('release/mac*/howdunnit.app/Contents');
+    expect(macRuns.join('\n')).not.toContain('*.app/Contents');
+    expect(macRuns.filter((run) => run.trim() === 'node scripts/mac-package.mjs release')).toHaveLength(1);
+    expect(macRuns.some((run) => run.includes('test "$code" -ne 0'))).toBe(true);
   });
 
   it('keeps the tag push, and a dry run cannot create a release', () => {
@@ -386,11 +391,21 @@ describe('release workflow', () => {
       (step) => typeof step.run === 'string' && step.run.includes('gh release create'),
     );
     expect(creates).toHaveLength(1);
-    const gate = String(creates[0].if);
-    expect(gate).toContain('push');
-    expect(gate).toContain('refs/tags/v');
+    expect(String(creates[0].if)).toBe("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
     for (const name of ['guard', ...PACK_JOBS]) {
       expect(runsOf(name).join('\n')).not.toContain('gh release create');
+    }
+  });
+
+  it('does not ignore a failed check', () => {
+    const { source } = workflow();
+    expect(source).not.toMatch(/continue-on-error:\s*true/);
+    expect(source).not.toMatch(/\|\|\s*true\b/);
+    for (const name of Object.keys(jobs())) {
+      for (const step of stepsOf(name)) {
+        expect(step['continue-on-error']).not.toBe(true);
+        if (typeof step.run === 'string') expect(step.run).not.toMatch(/\|\|\s*true\b/);
+      }
     }
   });
 
