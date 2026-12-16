@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { MSG_AGREE_RUNNING, MSG_SETTINGS_CHANGED } from '../../../shared/constants';
+import { ACCOUNT_BILLER, ACCOUNT_SERVER, ACCOUNT_UPSTREAM } from '../project/consent-text';
 import type { MeetingDisclosure } from '../../../shared/types';
 
 // The agreement to listen. The before-you-start screen shows words written here, from the settings as they are now, and sends back
@@ -46,6 +47,8 @@ export interface MeetingDisclosureInput {
   answersHost: string | null;
   /** The answers go to an address on this PC (`addressIsThisPc`): the sheet says the provider runs here. False for a hosted provider and for another machine. */
   answersHere: boolean;
+  /** The Howdunnit account is the answers provider, so Howdunnit is billed (`billedByOf`). Absent means false. */
+  billedByHowdunnit?: boolean;
   /** The answers provider caches prompts and a model is set, so one request with the project notes goes out when listening starts (`warmAnswerCache`). */
   warmsCache: boolean;
   /** The answer destination (provider, address and model). */
@@ -80,11 +83,14 @@ export const MEETING_NOTE = 'Tell the people in the meeting that an assistant is
  */
 export function meetingDisclosure(i: MeetingDisclosureInput): MeetingDisclosure {
   // The host is named when the answers leave this PC for an address the user typed, so the sentence never reads as local when it is not.
-  const name = i.answersHost
-    ? `${i.providerName} at ${i.answersHost}`
-    : i.answersHere
-      ? `${i.providerName} on this PC`
-      : i.providerName;
+  const account = i.billedByHowdunnit === true;
+  const name = account
+    ? ACCOUNT_SERVER
+    : i.answersHost
+      ? `${i.providerName} at ${i.answersHost}`
+      : i.answersHere
+        ? `${i.providerName} on this PC`
+        : i.providerName;
   const map: MeetingDisclosure['map'] = [
     {
       label: `To ${i.sttName}`,
@@ -98,6 +104,9 @@ export function meetingDisclosure(i: MeetingDisclosureInput): MeetingDisclosure 
         'Each question you ask, or that is answered for you, with the project notes and the last part of the meeting.' +
         (i.warmsCache
           ? ' The project notes are also sent once when listening starts, before anyone speaks, to speed up the first answer.'
+          : '') +
+        (account
+          ? ` ${ACCOUNT_SERVER} passes them on to ${ACCOUNT_UPSTREAM}, and ${ACCOUNT_BILLER} is billed for the answers, against your plan.`
           : ''),
     },
   ];

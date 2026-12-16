@@ -16,10 +16,26 @@ const devServerCsp = (): Plugin => ({
   },
 });
 
+// Which build this is, fixed when the app is built (see src/shared/flavour.ts).
+const flavour = process.env.HOWDUNNIT_FLAVOUR === 'store' ? 'store' : 'github';
+const define = { __HOWDUNNIT_FLAVOUR__: JSON.stringify(flavour) };
+
+// Where the build is written. Always out/ (the folder the installer packs) except for the Store build the end-to-end tests launch,
+// which tests/e2e/global-setup.ts makes into its own folder so a Store flavour can never be left where the installer reads.
+const outRoot = process.env.HOWDUNNIT_OUT_DIR;
+if (outRoot !== undefined && !/^[A-Za-z0-9_-]+$/.test(outRoot))
+  throw new Error('HOWDUNNIT_OUT_DIR must be a plain folder name (letters, digits, dash, underscore), not a path.');
+const outDirOf = (part: string): { outDir?: string } => (outRoot ? { outDir: resolve(__dirname, outRoot, part) } : {});
+
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin(), copyGrammarsPlugin()],
+    define,
+    plugins: [
+      externalizeDepsPlugin(),
+      copyGrammarsPlugin(outRoot ? resolve(__dirname, outRoot, 'main', 'grammars') : undefined),
+    ],
     build: {
+      ...outDirOf('main'),
       rollupOptions: {
         // Rule: a module imported by both test entries would land in out/main/chunks, which ships. Keep every file
         // under tests/e2e/app and tests/built/app used by one entry only; tests/built/packaged-files.test.ts scans the
@@ -38,13 +54,17 @@ export default defineConfig({
     },
   },
   preload: {
+    define,
     // A sandboxed preload can only require('electron'). It imports channel names from
     // shared/ipc-channels.ts, which has no imports, so nothing else is left to bundle.
     plugins: [externalizeDepsPlugin()],
+    build: outDirOf('preload'),
   },
   renderer: {
+    define,
     plugins: [react(), devServerCsp()],
     build: {
+      ...outDirOf('renderer'),
       rollupOptions: {
         input: {
           overlay: resolve(__dirname, 'src/renderer/overlay/index.html'),

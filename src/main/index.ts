@@ -1,7 +1,8 @@
-import { app, nativeTheme, session } from 'electron';
-import { registerIpc } from './ipc';
+import { app, nativeTheme, session, shell } from 'electron';
+import { registerIpc, meetingActive } from './ipc';
+import { notifyAccountChanged } from './ipc/account';
 import { defaultSenderPolicy } from './ipc/handle';
-import { barWatch, configureServices, getMeeting, overlayGone } from './services/registry';
+import { barWatch, configureServices, getMeeting, overlayGone, serviceOverrides } from './services/registry';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { registerLlmProvider } from './services/llm/registry';
@@ -20,6 +21,9 @@ import { installPermissionPolicy } from './windows/permissions';
 import { mainWindowId, markQuitting, openMainWindow, showMainWindow, syncMainWindowTheme } from './windows/main-window';
 import { getOverlay } from './windows/overlay';
 import { claimSingleInstance } from './windows/single-instance';
+import { wireAccount } from './services/account/wire';
+import type { AccountService } from './services/account/account-service';
+import { accountAvailable } from '../shared/flavour';
 import { applyAppIdentity } from './windows/app-identity';
 import { initSecrets, loadDevEnvFile } from './services/config/secrets';
 import { onStartupFailure } from './startup-failure';
@@ -29,7 +33,14 @@ import { warmSemantic } from './services/notes/semantic';
 import { preloadPreparation } from './services/notes/preparation-preload';
 
 // One copy only (the lock is per user-data folder). A second launch quits at once and starts nothing; the first comes forward.
-const primary = claimSingleInstance(app, { showMain: () => showMainWindow(), overlay: getOverlay });
+// A link found on a second launch's arguments goes to the account service once it exists (Store build only; otherwise there is none).
+let account: AccountService | null = null;
+const primary = claimSingleInstance(app, { showMain: () => showMainWindow(), overlay: getOverlay }, (link) => {
+  void account?.acceptLink(link);
+});
+
+// The one place the account state reaches a page: the main window is told it changed and asks for the state again.
+const onAccountChange = (): void => notifyAccountChanged();
 
 // The taskbar groups the windows under the product's icon only when the app has its own id; set it before any window is made.
 if (primary) applyAppIdentity();
@@ -56,6 +67,19 @@ app
     if (!primary) return;
     loadDevEnvFile(app.isPackaged);
     await initSecrets();
+    account = wireAccount({
+      flavourOn: accountAvailable(),
+      app,
+      rt: { isPackaged: app.isPackaged, execPath: process.execPath, argv: process.argv },
+      openExternal: (url) => {
+        const stand = serviceOverrides().openExternal; // the end-to-end build's, never set in a real run
+        return stand ? stand(url) : shell.openExternal(url);
+      },
+      fetch,
+      now: Date.now,
+      meetingActive,
+      onChange: onAccountChange,
+    });
 
     // Capture (display capture for loopback audio, and the microphone) is granted to two windows only: the bar, while a meeting listens, and the
     // hidden audio test window, while it exists (a check never runs during a meeting). The main window is never granted capture; its check for audio media answers yes (names of microphones only, T30). Nothing else is ever granted.
@@ -70,7 +94,7 @@ app
     });
     installDisplayMediaHandler(session.defaultSession, electronDisplayMedia(gate.allowed, pages));
 
-    registerIpc();
+    registerIpc(account);
     // A meeting ends whenever the overlay goes away or reloads: closed, crashed, or navigated. The overlay is created on demand.
     configureWindows({
       onOverlayGone: overlayGone,

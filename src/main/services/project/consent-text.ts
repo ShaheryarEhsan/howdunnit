@@ -4,6 +4,8 @@ import type { NotesStatus, PrepareDisclosure, Settings } from '../../../shared/t
 import type { Pricing } from '../llm/prices';
 import { effectiveAddress, endpointOf, usesCustomAddress } from '../../../shared/provider-endpoints';
 import { clean } from '../../brain/model/text';
+import { accountAvailable } from '../../../shared/flavour';
+import { isAccountProviderId } from '../../../shared/providers';
 
 // The words of the prepare sheet. They are written here, in the main process, and reach the window through one IPC channel:
 // the renderer never supplies the text of what a person agrees to. Keep it in step with docs/privacy-and-consent.md.
@@ -42,6 +44,14 @@ export function providerFingerprint(i: { providerId: string; model: string; base
     .digest('hex')
     .slice(0, 16);
 }
+
+/** The words the sheets insert for the Howdunnit account: who is billed, the server the data goes through, and who receives it from there. */
+export const ACCOUNT_BILLER = 'Howdunnit';
+export const ACCOUNT_UPSTREAM = 'Anthropic';
+export const ACCOUNT_SERVER = "Howdunnit's server";
+
+/** True when the Howdunnit account is the provider: the data goes through Howdunnit's server and Howdunnit is billed. Decided by the provider id, never by a sentence. */
+export const billedByOf = (providerId: string): boolean => isAccountProviderId(providerId);
 
 /** A project name safe to show on one line: control characters become spaces, at most 80 characters. */
 export const cleanProjectName = (s: string): string => clean(s, 80) || 'this project';
@@ -125,6 +135,8 @@ function apiName(providerName: string): string {
  * The card shows the spend as the build runs, from the tokens each call used (`prices.ts`).
  */
 function costItem(i: DisclosureInfo): string {
+  if (billedByOf(i.providerId))
+    return `Cost: billed by ${ACCOUNT_BILLER}, against your plan. It grows with the number of features in the project, and the card shows the spend as the build runs`;
   const other = otherMachine(i);
   if (other) return `Cost: none tracked, the model runs at ${other}, which is not this PC`;
   if (i.pricing === 'free') return 'Cost: none, the model runs on this PC';
@@ -143,6 +155,12 @@ function timeItem(i: DisclosureInfo): string {
 }
 
 function estimate(i: DisclosureInfo): Estimate {
+  if (billedByOf(i.providerId))
+    return {
+      lead: 'What preparing takes:',
+      items: [costItem(i), timeItem(i)],
+      note: `A build runs until it is done or you press Stop. ${ACCOUNT_BILLER} counts what it uses against your plan.`,
+    };
   return {
     lead: 'What preparing takes:',
     items: [costItem(i), timeItem(i)],
@@ -150,20 +168,36 @@ function estimate(i: DisclosureInfo): Estimate {
   };
 }
 
+/**
+ * The agreement names no provider, so a change in Settings is followed without asking again. The one exception is the Howdunnit account,
+ * which exists in the Store build only: choosing it asks first, so only that build says so.
+ */
+function changeOfProviderLine(): string {
+  const base =
+    'If you change the AI provider in Settings, the new one is used from then on, for builds and for answers, without asking again.';
+  return accountAvailable()
+    ? `${base} Choosing the Howdunnit account is the exception: it asks you to confirm first.`
+    : base;
+}
+
 /** What the person agrees to when they press "Prepare project". */
 export function disclosure(i: DisclosureInfo): Disclosure {
-  const provider = i.providerName;
+  const account = billedByOf(i.providerId);
+  // The account has no provider name to show: the data goes through Howdunnit's server to Anthropic.
+  const provider = account ? `${ACCOUNT_SERVER}, which passes it on to ${ACCOUNT_UPSTREAM}` : i.providerName;
   const local = runsHere(i);
   const other = otherMachine(i);
   return {
     summary: [
       'Read on this PC: the code, the git history and the Claude Code and Cursor history of this folder.',
-      other
-        ? `Sent to your AI provider, now ${provider} at ${other}: redacted code and that history, to write the project notes.`
-        : local
-          ? `Used by your AI provider, now ${provider}, on this PC: redacted code and that history, to write the project notes.`
-          : `Sent to your AI provider, now ${provider}: redacted code and that history, to write the project notes.`,
-      `Kept on this PC: the project notes and the index. Questions you ask later ${other ? 'send redacted excerpts to that address' : local ? 'use the same local model' : 'send redacted excerpts to your provider'}.`,
+      account
+        ? `Sent through ${ACCOUNT_SERVER} to ${ACCOUNT_UPSTREAM}: redacted code and that history, to write the project notes.`
+        : other
+          ? `Sent to your AI provider, now ${provider} at ${other}: redacted code and that history, to write the project notes.`
+          : local
+            ? `Used by your AI provider, now ${provider}, on this PC: redacted code and that history, to write the project notes.`
+            : `Sent to your AI provider, now ${provider}: redacted code and that history, to write the project notes.`,
+      `Kept on this PC: the project notes and the index. Questions you ask later ${account ? `send redacted excerpts the same way, through ${ACCOUNT_SERVER} to ${ACCOUNT_UPSTREAM}` : other ? 'send redacted excerpts to that address' : local ? 'use the same local model' : 'send redacted excerpts to your provider'}.`,
       'Secrets are removed in common key and password formats.',
     ],
     lines: [
@@ -175,7 +209,7 @@ export function disclosure(i: DisclosureInfo): Disclosure {
       mapLine(i),
       'The project notes are kept on this PC, in the project index. Nothing else is sent while they are written.',
       `Once written, the project notes go with each question to ${provider}, together with redacted history excerpts: a few with any question, more with a question about why something was built. Code goes only where a decision record rests on a comment in the code: the redacted lines of that comment.`,
-      'If you change the AI provider in Settings, the new one is used from then on, for builds and for answers, without asking again.',
+      changeOfProviderLine(),
       'Secret removal covers common key and password formats. It can miss others.',
       'Remove project, on the project card, deletes the project notes together with the project index.',
     ],

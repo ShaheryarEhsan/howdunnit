@@ -1,4 +1,5 @@
 /* eslint-disable require-yield -- stub providers that only throw or wait are still async generators */
+import { APIError } from '@anthropic-ai/sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LlmEvent, LlmRequest, Usage } from '../../../../src/shared/types';
 import { STREAM_ENDED_EARLY } from '../../../../src/main/services/llm/provider';
@@ -17,6 +18,7 @@ import {
   type AnswerSink,
   type RunDeps,
 } from '../../../../src/main/services/ask/answer-runner';
+import { ACCOUNT_SENTENCES } from '../../../../src/shared/account-reasons';
 import { EmptyAnswerError } from '../../../../src/main/services/llm/errors';
 
 const request: LlmRequest = {
@@ -201,6 +203,28 @@ describe('runAnswer', () => {
     expect(events).toEqual(['error:bad: rate limit (HTTP 429)']);
   });
 
+  it("the account's rate limit ends an answer at once, with its reason: no wait and one call, however long the retry-after", async () => {
+    // Meeting answers and typed questions both go through runAnswer; only the notes build waits for a rate limit.
+    const calls: string[] = [];
+    const limited = provider('howdunnit', async function* (req) {
+      calls.push(req.model);
+      throw APIError.generate(
+        403,
+        { type: 'error', error: { type: 'rate_limited', message: 'm' } },
+        'm',
+        new Headers({ 'retry-after': '60' }),
+      );
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sink, events } = sinkSpy();
+    const t0 = Date.now();
+    await runAnswer(sink, request, deps(limited));
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(calls).toHaveLength(1);
+    expect(events).toEqual([expect.stringContaining('howdunnit: ')]);
+    expect(events[0]).toContain(ACCOUNT_SENTENCES.rate_limited);
+  });
+
   it('builds the request from what the provider can do', async () => {
     const caps = {
       nativeCitations: true,
@@ -262,17 +286,19 @@ describe('errors are sanitised', () => {
 
   it('maps errors to a short category plus the HTTP status where known', () => {
     const e = (message: string, extra: object = {}) => Object.assign(new Error(message), extra);
-    expect(classifyError(e('x', { status: 401 }))).toEqual({ category: 'auth', status: 401 });
-    expect(classifyError(e('x', { status: 403 }))).toEqual({ category: 'auth', status: 403 });
-    expect(classifyError(e('x', { status: 429 }))).toEqual({ category: 'rate limit', status: 429 });
-    expect(classifyError(e('x', { status: 504 }))).toEqual({ category: 'timeout', status: 504 });
-    expect(classifyError(e('x', { status: 500 }))).toEqual({ category: 'provider error', status: 500 });
-    expect(classifyError(e('fetch failed'))).toEqual({ category: 'network' });
-    expect(classifyError(e('x', { code: 'ECONNREFUSED' }))).toEqual({ category: 'network' });
-    expect(classifyError(Object.assign(new Error('x'), { name: 'TimeoutError' }))).toEqual({ category: 'timeout' });
-    expect(classifyError(new ConnectionClosedError(STREAM_ENDED_EARLY))).toEqual({ category: 'network' });
-    expect(classifyError('a string')).toEqual({ category: 'provider error' });
-    expect(classifyError(null)).toEqual({ category: 'provider error' });
+    expect(classifyError(e('x', { status: 401 }), 'anthropic')).toEqual({ category: 'auth', status: 401 });
+    expect(classifyError(e('x', { status: 403 }), 'anthropic')).toEqual({ category: 'auth', status: 403 });
+    expect(classifyError(e('x', { status: 429 }), 'anthropic')).toEqual({ category: 'rate limit', status: 429 });
+    expect(classifyError(e('x', { status: 504 }), 'anthropic')).toEqual({ category: 'timeout', status: 504 });
+    expect(classifyError(e('x', { status: 500 }), 'anthropic')).toEqual({ category: 'provider error', status: 500 });
+    expect(classifyError(e('fetch failed'), 'anthropic')).toEqual({ category: 'network' });
+    expect(classifyError(e('x', { code: 'ECONNREFUSED' }), 'anthropic')).toEqual({ category: 'network' });
+    expect(classifyError(Object.assign(new Error('x'), { name: 'TimeoutError' }), 'anthropic')).toEqual({
+      category: 'timeout',
+    });
+    expect(classifyError(new ConnectionClosedError(STREAM_ENDED_EARLY), 'anthropic')).toEqual({ category: 'network' });
+    expect(classifyError('a string', 'anthropic')).toEqual({ category: 'provider error' });
+    expect(classifyError(null, 'anthropic')).toEqual({ category: 'provider error' });
   });
 });
 
@@ -628,7 +654,7 @@ describe('empty answer', () => {
   const empty = () => new EmptyAnswerError('The model returned no text.');
 
   it('is classified as its own category', () => {
-    expect(classifyError(empty())).toEqual({ category: 'empty answer' });
+    expect(classifyError(empty(), 'anthropic')).toEqual({ category: 'empty answer' });
   });
 
   it('tells the user what happened, not "provider error"', async () => {
@@ -708,6 +734,6 @@ describe('how the stream ended', () => {
 
   it('classifies a refusal apart from a network failure and a provider error', async () => {
     const { AnswerRefusedError } = await import('../../../../src/main/services/llm/provider');
-    expect(classifyError(new AnswerRefusedError('x'))).toEqual({ category: 'refused' });
+    expect(classifyError(new AnswerRefusedError('x'), 'anthropic')).toEqual({ category: 'refused' });
   });
 });
