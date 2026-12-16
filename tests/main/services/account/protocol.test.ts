@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { findHandBackArg, registerAccountProtocol } from '../../../../src/main/services/account/protocol';
 
@@ -16,14 +17,14 @@ describe('account protocol', () => {
   });
   it('registers a development run with its executable and entry script', () => {
     const app = { setAsDefaultProtocolClient: vi.fn(() => true) };
+    // An absolute entry for this system. path.resolve leaves it unchanged, and joins a foreign shape onto the working directory.
+    const entry = process.platform === 'win32' ? 'D:\\x\\out\\main\\index.js' : '/x/out/main/index.js';
     registerAccountProtocol(app, {
       isPackaged: false,
       execPath: 'C:\\electron.exe',
-      argv: ['C:\\electron.exe', 'D:\\x\\out\\main\\index.js'],
+      argv: ['C:\\electron.exe', entry],
     });
-    expect(app.setAsDefaultProtocolClient).toHaveBeenCalledWith('howdunnit', 'C:\\electron.exe', [
-      'D:\\x\\out\\main\\index.js',
-    ]);
+    expect(app.setAsDefaultProtocolClient).toHaveBeenCalledWith('howdunnit', 'C:\\electron.exe', [resolve(entry)]);
   });
   it('a development run without an entry script registers nothing', () => {
     const app = { setAsDefaultProtocolClient: vi.fn(() => true) };
