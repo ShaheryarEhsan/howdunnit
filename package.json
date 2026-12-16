@@ -37,8 +37,6 @@
       "out/**",
       "!out/THIRD_PARTY_NOTICES.txt",
       "!out/main/testing/**",
-      "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
-      "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/!(${arch})${/*}",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/DirectML.dll",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/dxcompiler.dll",
@@ -72,6 +70,30 @@
       "icon": "build/icon.ico",
       "target": [
         "nsis"
+      ],
+      "files": [
+        "out/**",
+        "!out/THIRD_PARTY_NOTICES.txt",
+        "!out/main/testing/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}"
+      ]
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Development",
+      "maintainer": "howdunnit contributors <howdunnit@example.com>",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "files": [
+        "out/**",
+        "!out/THIRD_PARTY_NOTICES.txt",
+        "!out/main/testing/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux/!(${arch})${/*}"
       ]
     },
     "nsis": {
@@ -82,7 +104,15 @@
     "mac": {
       "extendInfo": {
         "NSAudioCaptureUsageDescription": "Howdunnit listens to system audio during a meeting so it can hear the other people on the call."
-      }
+      },
+      "files": [
+        "out/**",
+        "!out/THIRD_PARTY_NOTICES.txt",
+        "!out/main/testing/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32${/*}",
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin/!(${arch})${/*}"
+      ]
     }
   },
   "dependencies": {
