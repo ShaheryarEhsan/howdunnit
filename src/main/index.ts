@@ -1,4 +1,8 @@
 import { app, nativeTheme, session, shell } from 'electron';
+// Playwright's Electron loader forces --password-store=basic, so Linux safeStorage is basic_text and a key
+// cannot be saved. The end-to-end run starts a real keyring; ask Chromium to use it. Production launches are unchanged.
+if (process.platform === 'linux' && process.env.HOWDUNNIT_E2E === '1')
+  app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
 import { registerIpc, meetingActive } from './ipc';
 import { notifyAccountChanged } from './ipc/account';
 import { defaultSenderPolicy } from './ipc/handle';
