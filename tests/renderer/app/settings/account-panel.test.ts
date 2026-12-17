@@ -17,6 +17,7 @@ import {
   codeToSend,
   confirmOpenCount,
   confirmUse,
+  useAccountAtOnce,
   modalKey,
   setupAccountStatus,
   unavailableSentence,
@@ -462,6 +463,24 @@ describe('the confirmation flow', () => {
   });
 });
 
+describe('using the account at once in setup', () => {
+  const api = (projects: { id: string; name: string }[]): ConfirmApi => ({
+    accountHostedProjects: vi.fn(async () => projects),
+    accountUse: vi.fn(async () => ({ ok: true as const })),
+  });
+  it('switches answers to the account with no ids when no project is prepared', async () => {
+    const a = api([]);
+    expect(await useAccountAtOnce(a)).toEqual({ kind: 'used' });
+    expect(a.accountUse).toHaveBeenCalledOnce();
+    expect(a.accountUse).toHaveBeenCalledWith([]);
+  });
+  it('leaves a prepared project to the confirmation and switches nothing', async () => {
+    const a = api([{ id: 'a1', name: 'payments-api' }]);
+    expect(await useAccountAtOnce(a)).toEqual({ kind: 'needs-confirmation' });
+    expect(a.accountUse).not.toHaveBeenCalled();
+  });
+});
+
 describe('where focus goes around the confirmation', () => {
   it('after a switch that worked it goes to Sign out, since the button that opened the dialog is gone', () => {
     expect(afterConfirmClose('used')).toBe('sign-out');
@@ -533,5 +552,20 @@ describe('sign-in progress', () => {
   });
   it('can start again after being signed out elsewhere', () => {
     expect(run(['read-signed-in', 'read-signed-out', 'started'])).toBe('waiting');
+  });
+});
+
+describe('the account panel, plain layout (first-run setup)', () => {
+  it('offers the same controls by role and name as Settings', () => {
+    for (const markup of [panel(), panel({ layout: 'plain' })]) {
+      for (const name of ['Sign in', 'Use code']) expect(buttonNamed(markup, name)).toBeDefined();
+      expect(inputLabelled(markup, 'Paste code')).toBeDefined();
+    }
+  });
+  it('keeps one live region and every signed-in control in the plain layout', () => {
+    const m = panel({ layout: 'plain', status: signedIn('active') });
+    expect([...m.matchAll(/role="status"/g)]).toHaveLength(1);
+    expect(buttonNamed(m, 'Sign out')).toBeDefined();
+    expect(buttonNamed(m, 'Use Howdunnit account for answers')).toBeDefined();
   });
 });

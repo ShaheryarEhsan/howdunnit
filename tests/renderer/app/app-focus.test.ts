@@ -6,7 +6,13 @@ import { HomeView } from '../../../src/renderer/app/home/Home';
 import { AskView } from '../../../src/renderer/app/ask/AskView';
 import { Setup } from '../../../src/renderer/app/setup/Setup';
 import { SettingsView } from '../../../src/renderer/app/settings/SettingsView';
-import { afterConfirm, afterSheetClose, afterStopChange, afterViewChange } from '../../../src/renderer/app/focus';
+import {
+  afterConfirm,
+  afterSheetClose,
+  afterSetupMove,
+  afterStopChange,
+  afterViewChange,
+} from '../../../src/renderer/app/focus';
 import { pollWhileVisible } from '../../../src/renderer/common/poll';
 import { watchSettings } from '../../../src/renderer/app/useSettings';
 import { DEFAULT_SETTINGS } from '../../../src/shared/constants';
@@ -101,7 +107,25 @@ describe('the top heading of each view takes focus', () => {
     );
     mark(renderToStaticMarkup(React.createElement(AskView, { settings, onHome: noop, statuses: {} })));
     mark(
-      renderToStaticMarkup(React.createElement(Setup, { settings, update: () => Promise.resolve(), onFinished: noop })),
+      renderToStaticMarkup(
+        React.createElement(Setup, {
+          settings,
+          update: () => Promise.resolve(),
+          onFinished: noop,
+          accountListed: false,
+        }),
+      ),
+    );
+    // The welcome screen of the Store build is a view of its own: its heading takes focus too.
+    mark(
+      renderToStaticMarkup(
+        React.createElement(Setup, {
+          settings,
+          update: () => Promise.resolve(),
+          onFinished: noop,
+          accountListed: true,
+        }),
+      ),
     );
     mark(
       renderToStaticMarkup(
@@ -194,5 +218,15 @@ describe('watchSettings', () => {
     expect(set).toHaveBeenCalledWith(DEFAULT_SETTINGS);
     stop();
     expect(off).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('where focus goes when first-run setup changes screen', () => {
+  it('moves to the heading on a change of step or mode, never on the first draw or a redraw', () => {
+    expect(afterSetupMove(null, { step: 0, mode: 'keys' })).toBe('none');
+    expect(afterSetupMove({ step: 0, mode: 'keys' }, { step: 0, mode: 'keys' })).toBe('none');
+    expect(afterSetupMove({ step: 0, mode: 'keys' }, { step: 1, mode: 'account' })).toBe('heading');
+    expect(afterSetupMove({ step: 1, mode: 'account' }, { step: 1, mode: 'keys' })).toBe('heading');
+    expect(afterSetupMove({ step: 1, mode: 'keys' }, { step: 0, mode: 'keys' })).toBe('heading');
   });
 });
