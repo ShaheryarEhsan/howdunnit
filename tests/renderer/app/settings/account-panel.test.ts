@@ -23,6 +23,7 @@ import {
   unavailableSentence,
   openConfirm,
   nextSignInProgress,
+  watchSignInExpiry,
   type ConfirmApi,
   type SignInEvent,
   type SignInProgress,
@@ -263,19 +264,20 @@ describe('the account panel, signed in', () => {
     expect(isDisabled(b)).toBe(false);
   });
 
-  it.each(['pending', 'stopped'] as const)(
-    'greys out the switch while the account is %s, with the reason tied to it',
-    (state) => {
-      const m = panel({ status: signedIn(state) });
-      const b = buttonNamed(m, 'Use Howdunnit account for answers');
-      expect(isDisabled(b)).toBe(true);
-      expect(textOfId(m, attr(b, 'aria-describedby'))).toBe(accountState(state).reason);
-      expect(accountState(state).canUse).toBe(false);
-    },
-  );
+  it('offers the switch for a new (pending) account like an active one, with no state sentence', () => {
+    const m = panel({ status: signedIn('pending') });
+    const b = buttonNamed(m, 'Use Howdunnit account for answers');
+    expect(isDisabled(b)).toBe(false);
+    expect(accountState('pending')).toEqual(accountState('active'));
+    expect(strip(m)).not.toMatch(/not open/i);
+  });
 
-  it('shows that access is not open for a pending account', () => {
-    expect(strip(panel({ status: signedIn('pending') }))).toContain(accountState('pending').line);
+  it.each(['stopped'] as const)('greys out the switch while the account is %s, with the reason tied to it', (state) => {
+    const m = panel({ status: signedIn(state) });
+    const b = buttonNamed(m, 'Use Howdunnit account for answers');
+    expect(isDisabled(b)).toBe(true);
+    expect(textOfId(m, attr(b, 'aria-describedby'))).toBe(accountState(state).reason);
+    expect(accountState(state).canUse).toBe(false);
   });
 
   it('does not offer the switch when answers already use the account', () => {
@@ -552,6 +554,44 @@ describe('sign-in progress', () => {
   });
   it('can start again after being signed out elsewhere', () => {
     expect(run(['read-signed-in', 'read-signed-out', 'started'])).toBe('waiting');
+  });
+});
+
+describe('a sign-in that ran out of time', () => {
+  const signInButton = (m: string): Found => all(m, 'button').find((b) => b.text !== 'Use code')!;
+  it('moves from waiting to expired only while waiting, and Sign in can start again', () => {
+    const run = (events: SignInEvent[]): SignInProgress =>
+      events.reduce<SignInProgress>((p, e) => nextSignInProgress(p, e), 'idle');
+    expect(run(['started', 'expired'])).toBe('expired');
+    expect(run(['expired'])).toBe('idle');
+    expect(run(['read-signed-in', 'expired'])).toBe('done');
+    expect(run(['started', 'expired', 'started'])).toBe('waiting');
+  });
+  it('replaces the waiting line with the expired sentence and offers Sign in', () => {
+    const m = panel({ signInStarted: true, signInExpired: true });
+    expect(strip(outsideRegion(m))).toContain(CODE_ERRORS.expired);
+    expect(strip(outsideRegion(m))).not.toContain('Waiting for you to finish');
+    expect(liveRegions(m)[0]).toBe(CODE_ERRORS.expired);
+    expect(signInButton(m).text).toBe('Sign in');
+    expect(isDisabled(signInButton(m))).toBe(false);
+  });
+  it('calls back once, when the time main gave has passed, and not after it is cancelled', () => {
+    vi.useFakeTimers();
+    try {
+      const onExpire = vi.fn();
+      watchSignInExpiry(300_000, onExpire);
+      vi.advanceTimersByTime(299_999);
+      expect(onExpire).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onExpire).toHaveBeenCalledTimes(1);
+      const later = vi.fn();
+      const cancel = watchSignInExpiry(1000, later);
+      cancel();
+      vi.advanceTimersByTime(5000);
+      expect(later).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

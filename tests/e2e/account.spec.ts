@@ -155,7 +155,7 @@ test.describe('Howdunnit account', () => {
     }
   });
 
-  test('Store flavour: first run opens on the welcome screen; Sign in, Create account and the code lead to answers on the account', async () => {
+  test('Store flavour: first run opens on the film-strip page; Sign in, Create account and the code lead home with answers on the account', async () => {
     test.setTimeout(180_000);
     const server: FakeAccountServer = await startFakeAccountServer();
     const base = tempDir('howdunnit-account-setup-');
@@ -175,13 +175,17 @@ test.describe('Howdunnit account', () => {
       await expect(main.getByTestId('welcome-sign-in')).toBeVisible();
       await expect(main.getByTestId('welcome-own-keys')).toBeVisible();
 
-      await test.step('Sign in opens the sign-in page as it is; Back returns to the welcome screen', async () => {
+      await test.step('Sign in opens the sign-in page and the panel stands in place on the same page; Back returns to the buttons', async () => {
         await main.getByTestId('welcome-sign-in').click();
         const [url] = await openedPages(running, 1);
         expect(`${url!.origin}${url!.pathname}`).toBe(`${server.url}/app/sign-in`);
         expect(url!.searchParams.has('mode')).toBe(false);
-        await main.getByTestId('setup-back-welcome').click();
+        await expect(main.getByLabel('Paste code')).toBeVisible();
+        await expect(main.getByRole('button', { name: 'Open the sign-in page again' })).toBeFocused();
+        await expect(main.getByTestId('welcome-create')).toHaveCount(0);
+        await main.getByTestId('welcome-back').click();
         await expect(main.getByTestId('welcome-create')).toBeVisible();
+        await expect(main.getByTestId('welcome-sign-in')).toBeFocused();
       });
 
       let challenge = '';
@@ -194,21 +198,47 @@ test.describe('Howdunnit account', () => {
         challenge = url.searchParams.get('challenge')!;
       });
 
-      await test.step('the pasted code signs in, and the account is in use with no confirmation', async () => {
-        await expect(main.getByTestId('setup-next')).toBeDisabled();
+      await test.step('the pasted code signs in; no confirmation, and the app lands on the empty home', async () => {
         await main.getByLabel('Paste code').fill(server.mintCode(challenge));
         await main.getByRole('button', { name: 'Use code' }).click();
-        await expect(main.getByTestId('setup-next')).toBeEnabled({ timeout: 30_000 });
+        await expect(main.getByTestId('home-empty')).toBeVisible({ timeout: 30_000 });
+        await expect(main.getByTestId('connect-project')).toBeVisible();
         await expect(main.getByRole('dialog')).toHaveCount(0);
-        expect((await main.evaluate(() => window.howdunnit.settingsGet())).llm.provider).toBe('howdunnit');
+        const settings = await main.evaluate(() => window.howdunnit.settingsGet());
+        expect(settings.setupDone).toBe(true);
+        expect(settings.llm.provider).toBe('howdunnit');
       });
+    } finally {
+      await Promise.allSettled([server.close(), app?.close()]);
+      removeTempDir(base);
+    }
+  });
 
-      await test.step('Next, then Skip for now, ends setup on the home screen', async () => {
-        await main.getByTestId('setup-next').click();
-        await main.getByTestId('setup-skip').click();
-        await expect(main.getByTestId('go-home')).toBeVisible();
-        await expect.poll(async () => (await main.evaluate(() => window.howdunnit.settingsGet())).setupDone).toBe(true);
-      });
+  test('Store flavour: a pending account also lands home with answers on the account', async () => {
+    test.setTimeout(120_000);
+    const server: FakeAccountServer = await startFakeAccountServer('person@example.test', 'pending');
+    const base = tempDir('howdunnit-account-pending-');
+    let app: ElectronApplication | undefined;
+    try {
+      const userData = join(base, 'userData');
+      mkdirSync(userData, { recursive: true });
+      app = await launchApp(
+        userData,
+        { HOWDUNNIT_E2E: '1', HOWDUNNIT_E2E_OPEN_EXTERNAL: 'capture', HOWDUNNIT_SERVER_URL: server.url },
+        storeMain,
+      );
+      const main = await mainPage(app);
+      await main.getByTestId('welcome-create').click();
+      const [url] = await openedPages(app, 1);
+      await main.getByLabel('Paste code').fill(server.mintCode(url!.searchParams.get('challenge')!));
+      await main.getByRole('button', { name: 'Use code' }).click();
+      await expect(main.getByTestId('home-empty')).toBeVisible({ timeout: 30_000 });
+      await expect(main.getByTestId('connect-project')).toBeVisible();
+      await expect(main.getByRole('dialog')).toHaveCount(0);
+      await expect(main.getByText('not open yet')).toHaveCount(0);
+      const settings = await main.evaluate(() => window.howdunnit.settingsGet());
+      expect(settings.setupDone).toBe(true);
+      expect(settings.llm.provider).toBe('howdunnit');
     } finally {
       await Promise.allSettled([server.close(), app?.close()]);
       removeTempDir(base);
@@ -230,6 +260,7 @@ test.describe('Howdunnit account', () => {
       );
       const main = await mainPage(app);
       await main.getByTestId('welcome-own-keys').click();
+      await expect(main.getByRole('heading', { name: "One key and you're in." })).toBeVisible();
       const provider = main.getByTestId('llm-provider');
       await expect(provider).toBeVisible();
       await expect(provider.locator('option', { hasText: 'Howdunnit account' })).toHaveCount(0);

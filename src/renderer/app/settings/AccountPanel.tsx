@@ -8,6 +8,7 @@ import { SettingsGroup } from './controls';
 import { HostedConfirm } from './HostedConfirm';
 import {
   CLOSED,
+  CODE_ERRORS,
   CODE_MAX_LENGTH,
   afterConfirmClose,
   focusRequest,
@@ -23,6 +24,7 @@ import {
   setupAccountStatus,
   SIGNED_OUT,
   nextSignInProgress,
+  watchSignInExpiry,
   type SignInEvent,
   type SignInProgress,
   type ConfirmState,
@@ -49,6 +51,8 @@ export interface AccountPanelViewProps {
   actionError: string | null;
   /** The sign-in was started and the person may paste the code. */
   signInStarted: boolean;
+  /** The sign-in ran out of time before it was finished: the panel says so and Sign in starts a new one. */
+  signInExpired?: boolean;
   onSignIn: () => void;
   onUseCode: () => void;
   onSignOut: () => void;
@@ -59,8 +63,10 @@ export interface AccountPanelViewProps {
   useButtonRef?: React.Ref<HTMLButtonElement>;
   signOutRef?: React.Ref<HTMLButtonElement>;
   signInRef?: React.Ref<HTMLButtonElement>;
-  /** `settings` (the default) draws the panel as a group of fields; `plain` is first-run setup's account step, with no group or field grid. */
+  /** `settings` (the default) draws the panel as a group of fields; `plain` is first-run setup's sign-in on the welcome page, with no group or field grid. */
   layout?: 'settings' | 'plain';
+  /** Leaves out the line that tells a signed-out person what signing in does, where the page already says it (the welcome page). */
+  hideIntro?: boolean;
 }
 
 /** The panel's frame: Settings' titled group, or a plain column in first-run setup. */
@@ -123,11 +129,13 @@ export function AccountPanelView(p: AccountPanelViewProps): React.JSX.Element {
 
   if (!status.signedIn) {
     return frame(
-      p.signInStarted ? 'Waiting for your browser.' : '',
+      p.signInExpired ? CODE_ERRORS.expired : p.signInStarted ? 'Waiting for your browser.' : '',
       <>
-        <p className="body-s hd-muted">
-          Sign in to answer questions through your Howdunnit account, with no API key of your own.
-        </p>
+        {!p.hideIntro && (
+          <p className="body-s hd-muted">
+            Sign in to answer questions through your Howdunnit account, with no API key of your own.
+          </p>
+        )}
         {field(
           <button
             ref={p.signInRef}
@@ -135,10 +143,11 @@ export function AccountPanelView(p: AccountPanelViewProps): React.JSX.Element {
             disabled={p.busy}
             onClick={p.onSignIn}
           >
-            {p.signInStarted ? 'Open the sign-in page again' : 'Sign in'}
+            {p.signInStarted && !p.signInExpired ? 'Open the sign-in page again' : 'Sign in'}
           </button>,
         )}
-        {p.signInStarted && (
+        {p.signInExpired && <ErrorLine text={CODE_ERRORS.expired} />}
+        {p.signInStarted && !p.signInExpired && (
           <p className="body-s hd-muted">
             Waiting for you to finish in your browser. If this window does not pick it up, paste the code below.
           </p>
@@ -267,7 +276,7 @@ export function AccountPanel({
   layout,
   startIntent,
   autoUse,
-  onAutoUsed,
+  hideIntro,
 }: {
   /** The provider list, which says whether the account is offered. Left out when `listed` says so. */
   providers?: readonly ProviderInfo[];
@@ -281,8 +290,8 @@ export function AccountPanel({
   startIntent?: 'sign-up' | 'sign-in';
   /** First-run setup: when the account is active and answers do not use it yet, use it at once if no project is prepared. */
   autoUse?: boolean;
-  /** First-run setup: called when the account was used at once, so setup (not this panel) decides where focus goes. */
-  onAutoUsed?: () => void;
+  /** First-run setup: the page around the panel already says what signing in does. */
+  hideIntro?: boolean;
   /** Told the account state as it is read (null until the first answer), so first-run setup knows when it may go on. */
   onStatus?: (status: AccountStatus | null) => void;
 }): React.JSX.Element | null {
@@ -363,12 +372,23 @@ export function AccountPanel({
     }
   };
 
+  // Counts down the time main gave this sign-in; a newer sign-in, a sign-in that finished and leaving the page all end it.
+  const expiry = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (progress !== 'waiting') {
+      expiry.current?.();
+      expiry.current = null;
+    }
+  }, [progress]);
+  useEffect(() => () => expiry.current?.(), []);
+
   const signIn = (intent?: 'sign-up' | 'sign-in'): Promise<void> =>
     act(async () => {
       setCodeError(null);
       try {
-        if (intent) await window.howdunnit.accountSignIn(intent);
-        else await window.howdunnit.accountSignIn();
+        const started = intent ? await window.howdunnit.accountSignIn(intent) : await window.howdunnit.accountSignIn();
+        expiry.current?.();
+        expiry.current = watchSignInExpiry(started.expiresInMs, () => step('expired'));
       } catch (err) {
         step('start-failed'); // a refused or failed sign-in leaves the waiting state
         throw err;
@@ -401,7 +421,7 @@ export function AccountPanel({
   useEffect(() => {
     if (!available || !autoUse) return;
     const s = setupAccountStatus(status);
-    if (s !== 'active') {
+    if (s !== 'active' && s !== 'pending') {
       triedUse.current = false;
       return;
     }
@@ -410,11 +430,10 @@ export function AccountPanel({
     void act(async () => {
       const outcome = await useAccountAtOnce(window.howdunnit);
       if (outcome.kind === 'needs-confirmation') return;
-      if (outcome.kind === 'used') onAutoUsed?.();
-      else if (outcome.kind === 'stay') {
+      if (outcome.kind === 'stay') {
         const st = outcome.state;
         setActionError((st.step === 'open' && (st.error ?? st.notice)) || null);
-      } else await afterUsed(outcome);
+      } else if (outcome.kind !== 'used') await afterUsed(outcome);
     });
   }, [available, autoUse, status, inUse]);
 
@@ -470,8 +489,10 @@ export function AccountPanel({
         busy={busy}
         actionError={actionError}
         signInStarted={progress === 'waiting'}
+        signInExpired={progress === 'expired'}
         onSignIn={() => void signIn(startIntent)}
         layout={layout}
+        hideIntro={hideIntro}
         onUseCode={() => void useCode()}
         onSignOut={() =>
           void act(() => {
