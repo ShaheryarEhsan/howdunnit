@@ -130,14 +130,15 @@ jobs:
         run: |
           report="${RUNNER_TEMP}/playwright-report.json"
           rm -f "$report"
-          # The account token is stored only when Linux safeStorage is a keyring. Without a desktop,
-          # Electron uses basic_text and the sign-in cannot finish. Same setup as the package smoke.
-          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/howdunnit-runtime-$(id -u)}"
+          # The account token is stored only when Linux safeStorage is a keyring. The runner's own
+          # session bus has a locked keyring: encrypt then waits for a prompt and the sign-in never finishes.
+          # A private bus with an unlocked keyring is the same idea as the package smoke, and it does not reuse that lock.
+          export XDG_RUNTIME_DIR="/tmp/howdunnit-runtime-$(id -u)"
           mkdir -p "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
-          if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-            eval "$(dbus-launch --sh-syntax)"
-          fi
+          unset DBUS_SESSION_BUS_ADDRESS
+          unset DBUS_SESSION_BUS_PID
+          eval "$(dbus-launch --sh-syntax)"
           eval "$(echo 'keyring' | gnome-keyring-daemon --replace --unlock --components=secrets --daemonize)"
           export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-GNOME}"
           export DESKTOP_SESSION="${DESKTOP_SESSION:-gnome}"
