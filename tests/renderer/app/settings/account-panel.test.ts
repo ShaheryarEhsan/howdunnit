@@ -21,7 +21,10 @@ import {
   setupAccountStatus,
   unavailableSentence,
   openConfirm,
+  nextSignInProgress,
   type ConfirmApi,
+  type SignInEvent,
+  type SignInProgress,
 } from '../../../../src/renderer/app/settings/account-flow';
 import { ACCOUNT_SENTENCES } from '../../../../src/shared/account-reasons';
 import type { AccountStatus, ProviderInfo } from '../../../../src/shared/types';
@@ -93,6 +96,73 @@ const signedIn = (status: 'pending' | 'active' | 'stopped'): AccountStatus => ({
 });
 const panel = (over: Partial<AccountPanelViewProps> = {}): string =>
   html(React.createElement(AccountPanelView, view(over)));
+
+/** The text inside each live region (role="status"). */
+const liveRegions = (markup: string): string[] =>
+  [...markup.matchAll(/<span\b[^>]*role="status"[^>]*>([\s\S]*?)<\/span>/g)].map((m) => strip(m[1]).trim());
+/** The markup with the live region taken out: what is drawn for the eye. */
+const outsideRegion = (markup: string): string => markup.replace(/<span\b[^>]*role="status"[^>]*>[\s\S]*?<\/span>/, '');
+
+describe('the account panel, sign-in progress', () => {
+  it('has a live region that is empty until the sign-in was started, and then says so', () => {
+    expect(liveRegions(panel()).join('')).toBe('');
+    expect(liveRegions(panel({ signInStarted: true })).join('')).not.toBe('');
+  });
+  it('turns the Sign in button into another way to open the page once the sign-in was started', () => {
+    // The sign-in button is the one that is not Use code.
+    const signInButton = (m: string): Found => all(m, 'button').find((b) => b.text !== 'Use code')!;
+    const first = signInButton(panel());
+    const again = signInButton(panel({ signInStarted: true }));
+    expect(first.text).toBe('Sign in');
+    expect(again.text).not.toBe(first.text);
+    expect(isDisabled(again)).toBe(false);
+    expect(isDisabled(signInButton(panel({ signInStarted: true, busy: true })))).toBe(true);
+  });
+  it('shows no waiting text once signed in, even if the sign-in was marked started', () => {
+    const m = panel({ status: signedIn('active'), signInStarted: true });
+    expect(liveRegions(m)).toHaveLength(1);
+    expect(m).toBe(panel({ status: signedIn('active') }));
+  });
+  it('draws the waiting line for the eye only while waiting', () => {
+    const idle = strip(outsideRegion(panel()));
+    const waiting = strip(outsideRegion(panel({ signInStarted: true })));
+    expect(waiting.length).toBeGreaterThan(idle.length);
+  });
+  it('draws one live region in every state, before everything else in the group', () => {
+    for (const over of [
+      {},
+      { signInStarted: true },
+      { status: signedIn('active') },
+      { status: { signedIn: true, unavailable: 'unreadable' } as AccountStatus },
+      { status: null },
+    ]) {
+      const m = panel(over);
+      expect([...m.matchAll(/role="status"/g)]).toHaveLength(1);
+      expect(
+        /<span\b[^>]*class="hd-visually-hidden"[^>]*role="status"|<span\b[^>]*role="status"[^>]*class="hd-visually-hidden"/.test(
+          m,
+        ),
+      ).toBe(true);
+      const body = m.slice(m.indexOf('role="status"'));
+      expect(m.slice(0, m.indexOf('role="status"'))).not.toMatch(/<(button|input|p)\b/);
+      expect(body).toBeTruthy();
+    }
+  });
+  it('keeps the Paste code field while waiting', () => {
+    expect(inputLabelled(panel({ signInStarted: true }), 'Paste code')).toBeDefined();
+  });
+  it('announces being signed in without the email, and shows the email once, for the eye', () => {
+    const m = panel({ status: signedIn('active') });
+    expect(liveRegions(m)[0]).not.toBe('');
+    expect(liveRegions(m)[0]).not.toContain('dev@example.com');
+    expect(m.split('dev@example.com')).toHaveLength(2);
+  });
+  it('announces and shows the sentence of an unavailable state', () => {
+    const m = panel({ status: { signedIn: true, unavailable: 'hosted_paused' } });
+    expect(liveRegions(m)[0]).toContain(ACCOUNT_SENTENCES.hosted_paused);
+    expect(strip(outsideRegion(m))).toContain(ACCOUNT_SENTENCES.hosted_paused);
+  });
+});
 
 describe('the account panel, signed out', () => {
   it('has a Sign in button and a Paste code field, and no signed-in controls', () => {
@@ -438,5 +508,30 @@ describe('focus after the confirmation closes', () => {
     expect(focusRequest({ target: 'sign-out', since: 2 }, none, 2)).toEqual({ focus: null, keep: true });
     expect(focusRequest({ target: 'sign-out', since: 2 }, none, 3)).toEqual({ focus: null, keep: false });
     expect(focusRequest({ target: 'sign-in', since: 0 }, both, 1)).toEqual({ focus: 'sign-in', keep: false });
+  });
+});
+
+describe('sign-in progress', () => {
+  const run = (events: SignInEvent[]): SignInProgress =>
+    events.reduce<SignInProgress>((p, e) => nextSignInProgress(p, e), 'idle');
+  it('waits once the sign-in has started', () => {
+    expect(run(['started'])).toBe('waiting');
+  });
+  it('stops waiting when a read shows signed in', () => {
+    expect(run(['started', 'read-signed-in'])).toBe('done');
+  });
+  it('does not wait when the start is answered after a read already showed signed in', () => {
+    expect(run(['read-signed-in', 'started'])).toBe('done');
+  });
+  it('does not wait after a sign-out', () => {
+    expect(run(['started', 'signed-out'])).toBe('idle');
+    expect(run(['read-signed-in', 'signed-out', 'read-signed-out'])).toBe('idle');
+  });
+  it('does not wait after a failed start, and a read that shows signed out keeps a wait going', () => {
+    expect(run(['started', 'start-failed'])).toBe('idle');
+    expect(run(['started', 'read-signed-out'])).toBe('waiting');
+  });
+  it('can start again after being signed out elsewhere', () => {
+    expect(run(['read-signed-in', 'read-signed-out', 'started'])).toBe('waiting');
   });
 });

@@ -1,10 +1,22 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import type { ProviderInfo, VerifyResult } from '../../../shared/types';
+import { isAccountProviderId } from '../../../shared/providers';
 import { requestGate } from '../../common/request-gate';
 import type { SettingsProps } from '../useSettings';
 import { KeyField } from './KeyField';
 import { sttNeedsKeyField } from './stt-key-field';
+import { useSttName } from './use-stt-name';
 import { verifyCall, VerifyResultView } from './LlmSection';
+
+/** Said while answers use the account: it does not cover meetings. A component of its own, so the name is read only when the note is drawn. */
+function AccountNote({ sttProviderId }: { sttProviderId: string }): React.JSX.Element {
+  const sttName = useSttName(sttProviderId);
+  return (
+    <p className="body-s hd-muted" data-testid="stt-account-note">
+      Your Howdunnit account covers answers. Meetings still need a key of your own for {sttName}.
+    </p>
+  );
+}
 
 /** The transcription fields: provider, key and a Test button. */
 export function SttSection({
@@ -58,6 +70,7 @@ export function SttSection({
   };
   return (
     <>
+      {isAccountProviderId(settings.llm.provider) && <AccountNote sttProviderId={settings.stt.provider} />}
       <div className="field">
         <label className="hd-label" htmlFor={providerId}>
           Provider
