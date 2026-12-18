@@ -8,6 +8,7 @@
     "name": "howdunnit contributors"
   },
   "main": "out/main/index.js",
+  "desktopName": "howdunnit.desktop",
   "scripts": {
     "dev": "electron-vite dev",
     "design:tokens": "node scripts/design-tokens.mjs",
@@ -80,7 +81,7 @@
     },
     "linux": {
       "icon": "build/icon.png",
-      "desktopName": "howdunnit.desktop",
+      "syncDesktopName": true,
       "category": "Development",
       "maintainer": "howdunnit contributors <TehreemFarooqi@users.noreply.github.com>",
       "executableArgs": [

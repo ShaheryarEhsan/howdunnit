@@ -226,7 +226,9 @@ describe('npm run setup', () => {
   });
 
   it('names the Linux desktop file so the open window ties to its menu entry', () => {
-    expect((pkg.build.linux as { desktopName?: string }).desktopName).toBe(`${name}.desktop`);
+    expect((pkg as { desktopName?: string }).desktopName).toBe(`${name}.desktop`);
+    expect(pkg.build.linux).not.toHaveProperty('desktopName');
+    expect((pkg.build.linux as { syncDesktopName?: boolean }).syncDesktopName).toBe(true);
   });
 
   it('names install paths under a home folder that contains a space', async () => {
