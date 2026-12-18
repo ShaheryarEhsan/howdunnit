@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import { pcAudioMode, systemVersionOf } from '../../shared/pc-audio';
+import { sharedPcAudioMode } from '../platform/pc-audio-host';
 import { audioTest, type AudioTestOptions } from './audio-test';
 import { createSecureWindow } from './secure-window';
 
@@ -16,12 +17,15 @@ export function audioTestWindowId(): number | null {
 /** The fragment the page reads its options from. Built here, from values the schema has already bounded; the page treats it as untrusted anyway. */
 export function audioTestFragment(
   options: AudioTestOptions,
-  platform: string = process.platform,
+  platform?: string,
   host: { osVersion?: string; arch?: string } = {},
 ): string {
   const parts = [`mic=${options.microphone ? '1' : '0'}`];
   if (options.microphone && options.micDeviceId) parts.push(`dev=${encodeURIComponent(options.micDeviceId)}`);
-  const mode = pcAudioMode(platform, host.osVersion ?? systemVersionOf(process), host.arch ?? process.arch);
+  const mode =
+    platform !== undefined || host.osVersion !== undefined || host.arch !== undefined
+      ? pcAudioMode(platform ?? process.platform, host.osVersion ?? systemVersionOf(process), host.arch ?? process.arch)
+      : sharedPcAudioMode();
   const pc = mode === 'loopback' ? '' : 'pc=0';
   if (pc) parts.push(pc);
   return parts.join('&');

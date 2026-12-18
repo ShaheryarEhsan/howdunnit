@@ -12,14 +12,11 @@ import {
 } from './helpers';
 
 function heardWithMicrophone(): string {
-  if (process.platform === 'linux') return 'Your microphone, to transcribe it.';
   const audio = process.platform === 'darwin' ? 'Mac audio' : 'PC audio';
   return `Your ${audio} and your microphone, to transcribe them.`;
 }
 
 function heardWithoutMicrophone(): string {
-  if (process.platform === 'linux')
-    return 'The meeting hears only the microphone. Switch it on to transcribe what you say.';
   const audio = process.platform === 'darwin' ? 'Mac audio' : 'PC audio';
   return `Your ${audio}, to transcribe it. Your microphone too, if you switch it on during the meeting.`;
 }

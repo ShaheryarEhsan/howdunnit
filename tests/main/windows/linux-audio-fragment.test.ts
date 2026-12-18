@@ -4,6 +4,7 @@ vi.mock('../../../src/main/windows/audio-test', () => ({ audioTest: () => ({ end
 vi.mock('../../../src/main/windows/secure-window', () => ({ createSecureWindow: vi.fn() }));
 
 import { audioTestFragment } from '../../../src/main/windows/audio-test-window';
+import { setReportedCaptureSource } from '../../../src/main/platform/pc-audio-host';
 
 const saved = {
   platform: Object.getOwnPropertyDescriptor(process, 'platform'),
@@ -32,6 +33,17 @@ describe('the audio-check page address', () => {
     Object.defineProperty(process, 'platform', { value: 'linux' });
     expect(audioTestFragment({ microphone: false, micDeviceId: null })).toBe('mic=0&pc=0');
     expect(audioTestFragment({ microphone: true, micDeviceId: 'mic a' })).toBe('mic=1&dev=mic%20a&pc=0');
+  });
+
+  it('a supplied pc source drops pc=0 even on linux, and an explicit platform still wins', () => {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    setReportedCaptureSource('synthetic');
+    try {
+      expect(audioTestFragment({ microphone: false, micDeviceId: null })).toBe('mic=0');
+      expect(audioTestFragment({ microphone: false, micDeviceId: null }, 'linux', {})).toBe('mic=0&pc=0');
+    } finally {
+      setReportedCaptureSource(undefined);
+    }
   });
 
   it('follows an explicit platform when the host object is empty', () => {

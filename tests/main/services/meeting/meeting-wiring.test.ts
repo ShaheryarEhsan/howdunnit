@@ -10,12 +10,14 @@ import { NOT_FROM_THIS_WINDOW } from '../../../../src/main/ipc/handle';
 import { PREPARE_FIRST } from '../../../../src/main/services/project/consent-text';
 import { MEETING_ENDED } from '../../../../src/main/services/meeting/meeting-ask';
 import { MSG_NOTHING_HEARD } from '../../../../src/main/services/meeting/meeting-types';
+import { computerWord } from '../../../../src/shared/platform';
 
 const audioMode = vi.hoisted(() => ({ mode: 'loopback' as 'loopback' | 'unavailable' }));
 
 vi.mock('../../../../src/main/platform/pc-audio-host', () => ({
   hostPcAudioMode: () => audioMode.mode,
-  sharedPcAudioMode: () => audioMode.mode,
+  sharedPcAudioMode: (source?: string) =>
+    source !== undefined && source !== 'unavailable' ? 'loopback' : audioMode.mode,
 }));
 
 type Fn = Mock<(...a: unknown[]) => unknown>;
@@ -257,6 +259,26 @@ describe('the real meeting wiring (getMeeting)', () => {
     h.packaged = false;
   });
 
+  it('answers automatically only when the supplied source or this host can hear pc audio', async () => {
+    audioMode.mode = 'unavailable';
+    h.autoAnswer = true;
+    await load();
+    const { realMeetingDeps } = await import('../../../../src/main/services/meeting/meeting-wiring');
+    const shared = {
+      meeting: () => ({ activeTopic: () => ({ ids: [] as string[], titles: [] as string[] }) }),
+      notes: () => ({ llmGap: () => null }),
+    };
+    const answer = (source?: 'unavailable' | 'synthetic' | 'loopback') => {
+      const fn = realMeetingDeps(shared, source === undefined ? {} : { captureSource: source }).autoAnswer;
+      expect(fn).toEqual(expect.any(Function));
+      return fn!();
+    };
+    expect(answer('unavailable')).toBe(false);
+    expect(answer()).toBe(false);
+    expect(answer('synthetic')).toBe(true);
+    expect(answer('loopback')).toBe(true);
+  });
+
   it('does not answer automatically when this host has no pc audio, even if the setting is on', async () => {
     audioMode.mode = 'unavailable';
     h.autoAnswer = true;
@@ -343,10 +365,11 @@ describe('the real meeting wiring (getMeeting)', () => {
     const { getMeeting, registerMeetingIpc } = await load();
     registerMeetingIpc();
     const d = (await h.handle.get(IPC.meetingDisclosure)!(mainEvent(), 'p-one')) as { map: { label: string }[] };
+    const here = `on this ${computerWord(process.platform)}`;
     expect(d.map.map((r) => r.label)).toEqual([
       'To Deepgram',
-      'To Ollama on this PC',
-      'Also to Ollama on this PC',
+      `To Ollama ${here}`,
+      `Also to Ollama ${here}`,
       'Kept by Howdunnit',
     ]);
     await agree();
