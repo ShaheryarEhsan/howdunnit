@@ -61,6 +61,44 @@ beforeEach(async () => {
 });
 
 describe('secureWebPreferences', () => {
+  it('tells an unpackaged end-to-end window that synthetic or silent pc audio is loopback', () => {
+    const saved = Object.getOwnPropertyDescriptor(process, 'platform');
+    const prevE2e = process.env.HOWDUNNIT_E2E;
+    const prevAudio = process.env.HOWDUNNIT_E2E_AUDIO;
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+    try {
+      process.env.HOWDUNNIT_E2E = '1';
+      for (const audio of ['synthetic', 'silent', undefined] as const) {
+        if (audio === undefined) delete process.env.HOWDUNNIT_E2E_AUDIO;
+        else process.env.HOWDUNNIT_E2E_AUDIO = audio;
+        expect(mod.secureWebPreferences('/p/preload.js').additionalArguments, String(audio)).toEqual([
+          '--howdunnit-pc-audio=loopback',
+        ]);
+      }
+      process.env.HOWDUNNIT_E2E_AUDIO = 'unavailable';
+      expect(mod.secureWebPreferences('/p/preload.js').additionalArguments).toEqual([
+        '--howdunnit-pc-audio=unavailable',
+      ]);
+      h.packaged = true;
+      process.env.HOWDUNNIT_E2E_AUDIO = 'synthetic';
+      expect(mod.secureWebPreferences('/p/preload.js').additionalArguments).toEqual([
+        '--howdunnit-pc-audio=unavailable',
+      ]);
+      delete process.env.HOWDUNNIT_E2E;
+      h.packaged = false;
+      expect(mod.secureWebPreferences('/p/preload.js').additionalArguments).toEqual([
+        '--howdunnit-pc-audio=unavailable',
+      ]);
+    } finally {
+      if (saved) Object.defineProperty(process, 'platform', saved);
+      if (prevE2e === undefined) delete process.env.HOWDUNNIT_E2E;
+      else process.env.HOWDUNNIT_E2E = prevE2e;
+      if (prevAudio === undefined) delete process.env.HOWDUNNIT_E2E_AUDIO;
+      else process.env.HOWDUNNIT_E2E_AUDIO = prevAudio;
+      h.packaged = false;
+    }
+  });
+
   it('is sandboxed, isolated, node-free and web-secure', () => {
     expect(mod.secureWebPreferences('/p/preload.js')).toMatchObject({
       preload: '/p/preload.js',

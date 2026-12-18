@@ -11,8 +11,11 @@ import { PREPARE_FIRST } from '../../../../src/main/services/project/consent-tex
 import { MEETING_ENDED } from '../../../../src/main/services/meeting/meeting-ask';
 import { MSG_NOTHING_HEARD } from '../../../../src/main/services/meeting/meeting-types';
 
+const audioMode = vi.hoisted(() => ({ mode: 'loopback' as 'loopback' | 'unavailable' }));
+
 vi.mock('../../../../src/main/platform/pc-audio-host', () => ({
-  hostPcAudioMode: () => 'loopback',
+  hostPcAudioMode: () => audioMode.mode,
+  sharedPcAudioMode: () => audioMode.mode,
 }));
 
 type Fn = Mock<(...a: unknown[]) => unknown>;
@@ -240,6 +243,7 @@ async function agree(projectId = 'p-one'): Promise<void> {
 
 describe('the real meeting wiring (getMeeting)', () => {
   afterEach(() => {
+    audioMode.mode = 'loopback';
     h.microphone = true;
     h.autoAnswer = true;
     h.needsKey = false;
@@ -251,6 +255,16 @@ describe('the real meeting wiring (getMeeting)', () => {
     vi.unstubAllEnvs();
     vi.stubEnv('HOWDUNNIT_E2E', '');
     h.packaged = false;
+  });
+
+  it('does not answer automatically when this host has no pc audio, even if the setting is on', async () => {
+    audioMode.mode = 'unavailable';
+    h.autoAnswer = true;
+    await load();
+    const { realAgreeDeps } = await import('../../../../src/main/services/meeting/meeting-wiring');
+    const inputs = realAgreeDeps(() => ({ llmGap: () => null, usable: () => true })).live();
+    expect(inputs.autoAnswer).toBe(false);
+    expect(inputs.hearsSystemAudio).toBe(false);
   });
 
   it('opens no dialog: a meeting start that is refused shows the user none', async () => {

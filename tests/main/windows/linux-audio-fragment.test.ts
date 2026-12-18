@@ -34,6 +34,12 @@ describe('the audio-check page address', () => {
     expect(audioTestFragment({ microphone: true, micDeviceId: 'mic a' })).toBe('mic=1&dev=mic%20a&pc=0');
   });
 
+  it('follows an explicit platform when the host object is empty', () => {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    expect(audioTestFragment({ microphone: false, micDeviceId: null }, 'win32', {})).toBe('mic=0');
+    expect(audioTestFragment({ microphone: false, micDeviceId: null }, 'linux', {})).toBe('mic=0&pc=0');
+  });
+
   it('leaves the address unchanged on windows', () => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
     expect(audioTestFragment({ microphone: true, micDeviceId: null })).toBe('mic=1');

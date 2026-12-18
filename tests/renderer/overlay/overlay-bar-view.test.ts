@@ -218,6 +218,12 @@ describe('barView', () => {
   });
   it('the menu switch is the setting, whatever the meeting started with, and off until the settings are read', () => {
     expect(barView(base()).autoOn).toBe(true);
+    (globalThis as { window?: unknown }).window = { howdunnit: { pcAudioMode: () => 'unavailable' } };
+    try {
+      expect(barView(base()).autoOn).toBe(false);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
     expect(barView(base({ settings: settings({ autoAnswer: false }) })).autoOn).toBe(false);
     expect(barView(base({ meeting: { state: 'listening', autoAnswer: false } })).autoOn).toBe(true);
     expect(barView(base({ settings: null })).autoOn).toBe(false);

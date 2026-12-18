@@ -105,6 +105,13 @@ describe('the system-audio menu on a Mac', () => {
     delete (globalThis as { window?: unknown }).window;
   });
 
+  it('on Linux the system-audio menu does not name Windows sound settings', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'linux' } };
+    const html = menu({ kind: 'pc' });
+    expect(html).not.toMatch(/Windows/);
+    expect(html).not.toBe('');
+  });
+
   it('says this Mac plays the audio, not Windows', () => {
     (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'darwin' } };
     const html = menu({ kind: 'pc' });
