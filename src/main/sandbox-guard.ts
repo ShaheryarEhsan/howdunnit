@@ -18,7 +18,11 @@ export function sandboxOffReason(input: {
   env: NodeJS.ProcessEnv;
 }): SandboxOffReason | null {
   if (input.platform !== 'linux' || !input.packaged) return null;
-  if (Object.prototype.hasOwnProperty.call(input.env, 'ELECTRON_DISABLE_SANDBOX')) return 'disable-sandbox-env';
+  if (
+    Object.prototype.hasOwnProperty.call(input.env, 'ELECTRON_DISABLE_SANDBOX') &&
+    input.env.ELECTRON_DISABLE_SANDBOX !== undefined
+  )
+    return 'disable-sandbox-env';
   if (input.noSandboxSwitch) return 'no-sandbox-flag';
   return null;
 }
@@ -39,11 +43,18 @@ export function enforceSandbox(input: {
 }): boolean {
   const reason = sandboxOffReason(input);
   if (!reason) return false;
-  void input.whenReady().then(() => {
-    input.log(`[startup] sandbox-off (${reason})`);
-    input.log(SANDBOX_OFF_FIX);
-    input.showError('Howdunnit', `sandbox-off (${reason})\n${SANDBOX_OFF_FIX}`);
-    input.exit(1);
-  });
+  void input
+    .whenReady()
+    .then(() => {
+      input.log(`[startup] sandbox-off (${reason})`);
+      input.log(SANDBOX_OFF_FIX);
+      input.showError('Howdunnit', `sandbox-off (${reason})\n${SANDBOX_OFF_FIX}`);
+      input.exit(1);
+    })
+    .catch((err: unknown) => {
+      const detail = err instanceof Error ? err.message : String(err);
+      input.log(detail);
+      input.exit(1);
+    });
   return true;
 }

@@ -119,17 +119,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .nvmrc, cache: npm }
+      - name: Install Xvfb when the image has none
+        run: |
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb
+          fi
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
       - run: npm run build
       - name: Install packaging tools
-        run: sudo apt-get update && sudo apt-get install -y libfuse2
+        run: sudo apt-get update && sudo apt-get install -y libfuse2 gnome-keyring dbus-x11 libsecret-1-0
       - name: Pack arm64 AppImage and deb
         run: npx electron-builder --linux AppImage deb --arm64 --publish never
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
       - run: node scripts/check-package.mjs --platform=linux --arch=arm64 release/linux-arm64-unpacked
+      - name: Smoke packed native modules
+        run: scripts/ci-linux-smoke.sh release/linux-arm64-unpacked
 
   macos:
     needs: [guard]

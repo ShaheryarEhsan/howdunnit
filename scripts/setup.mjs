@@ -198,15 +198,10 @@ function installedIcon(home, productName) {
   return join(home, '.local', 'share', 'icons', 'hicolor', '512x512', 'apps', `${productName}.png`);
 }
 
-function linuxDesktopExec(exec) {
-  const script = `if [ -n "$DISPLAY" ]; then exec ${escapeExec(exec)} --ozone-platform=x11; else echo "Howdunnit needs XWayland (DISPLAY) so the meeting bar can stay above other windows." >&2; exit 1; fi`;
-  return `sh -c ${escapeExec(script)}`;
-}
-
 function desktopEntry(productName, exec, iconName) {
   const icon = iconName ? `Icon=${iconName}\n` : '';
-  // The menu starts under XWayland when DISPLAY is set. Without it, say why instead of Electron's missing-server exit.
-  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${linuxDesktopExec(exec)}\n${icon}Terminal=false\nCategories=Development;\n`;
+  // The binary is named directly. A packaged launch on XWayland relaunches itself with --ozone-platform=x11.
+  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${escapeExec(exec)}\n${icon}Terminal=false\nCategories=Development;\n`;
 }
 
 function debArtifact(version, build, arch) {

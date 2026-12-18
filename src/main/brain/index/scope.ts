@@ -312,7 +312,7 @@ function harmlessDevice(abs: string): boolean {
     abs === '/dev/stdin' ||
     abs === '/dev/stdout' ||
     abs === '/dev/stderr' ||
-    abs.startsWith('/dev/fd/')
+    /^\/dev\/fd\/\d+$/.test(abs)
   );
 }
 

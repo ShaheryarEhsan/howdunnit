@@ -110,6 +110,14 @@ function collectVitest(report, reportPath, problems) {
       found.push({ file: file.name, name: message, status: 'failed' });
     }
   }
+  const suiteCount = typeof report.numFailedTestSuites === 'number' ? report.numFailedTestSuites : 0;
+  const failedFiles = Array.isArray(report.testResults)
+    ? report.testResults.filter((file) => file && file.status === 'failed').length
+    : 0;
+  if (suiteCount > failedFiles) {
+    problems.push(`${reportPath}: ${suiteCount} test suites failed`);
+    found.push({ file: reportPath, name: `${suiteCount} test suites failed`, status: 'failed' });
+  }
   return found;
 }
 
@@ -253,8 +261,11 @@ export function checkKnownFailures(reportPath, listPath, vitestExit) {
     result.problems.push('the report has no tests');
     result.ok = false;
   }
-  // A non-zero status is always read. Listed failures explain it; no failing test does not.
-  if (typeof vitestExit === 'number' && vitestExit !== 0 && result.failed === 0) {
+  // Exit 1 is the status Vitest uses for a failed test. Anything higher is a failure of the run itself.
+  if (typeof vitestExit === 'number' && vitestExit > 1) {
+    result.problems.push(`Vitest exited ${vitestExit}`);
+    result.ok = false;
+  } else if (typeof vitestExit === 'number' && vitestExit !== 0 && result.failed === 0) {
     result.problems.push('Vitest exited non-zero with an error outside any test');
     result.ok = false;
   }

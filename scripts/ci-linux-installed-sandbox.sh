@@ -15,6 +15,8 @@ dump_logs() {
   cat /tmp/howdunnit-sandbox.err 2>/dev/null || true
   echo '--- /tmp/howdunnit-refuse.out ---'
   cat /tmp/howdunnit-refuse.out 2>/dev/null || true
+  echo '--- /tmp/howdunnit-windows.txt ---'
+  cat /tmp/howdunnit-windows.txt 2>/dev/null || true
   echo '--- /tmp/howdunnit-refuse.err ---'
   cat /tmp/howdunnit-refuse.err 2>/dev/null || true
   if [ "$ready" != 1 ]; then
@@ -121,24 +123,78 @@ refuse() {
   reason=$1
   shift
   set +e
-  # The dialog is an X11 window on the xvfb display. A non-zero exit alone is not the check.
-  timeout 20 xvfb-run -a sh -c '
-    exec "$@" >/tmp/howdunnit-refuse.out 2>/tmp/howdunnit-refuse.err &
-    child=$!
-    seen=0
-    i=0
-    while [ "$i" -lt 40 ]; do
-      if xwininfo -root -tree 2>/dev/null | grep -F Howdunnit >/dev/null; then
-        seen=1
+  # A GTK dialog's title is often "Error" or "(has no name)", so the check is a new mapped window
+  # and the absence of a renderer, not the word Howdunnit (the main window would match that).
+  timeout 25 xvfb-run -a python3 - "$@" << 'PY'
+import glob, os, subprocess, sys, time
+args = sys.argv[1:]
+binary = '/opt/howdunnit/howdunnit'
+
+def tree():
+    proc = subprocess.run(['xwininfo', '-root', '-tree'], capture_output=True, text=True)
+    text = proc.stdout or ''
+    ids = set()
+    for line in text.splitlines():
+        part = line.strip().split(' ', 1)[0]
+        if part.startswith('0x'):
+            ids.add(part)
+    return ids, text
+
+def mapped(text, wid):
+    for line in text.splitlines():
+        if wid not in line:
+            continue
+        if 'x' in line and '+' in line:
+            return True
+    return False
+
+def is_dialog(wid):
+    prop = subprocess.run(['xprop', '-id', wid, '_NET_WM_WINDOW_TYPE'], capture_output=True, text=True)
+    return 'DIALOG' in (prop.stdout or '')
+
+before, _ = tree()
+with open('/tmp/howdunnit-refuse.out', 'w') as out, open('/tmp/howdunnit-refuse.err', 'w') as err:
+    child = subprocess.Popen(args, stdout=out, stderr=err)
+seen = False
+last = ''
+for _ in range(40):
+    ids, last = tree()
+    for wid in ids - before:
+        if is_dialog(wid) or mapped(last, wid):
+            seen = True
+            break
+    if seen or child.poll() is not None:
         break
-      fi
-      i=$((i + 1))
-      sleep 0.25
-    done
-    kill "$child" 2>/dev/null || true
-    wait "$child" 2>/dev/null || true
-    test "$seen" = 1
-  ' _ "$@"
+    time.sleep(0.25)
+open('/tmp/howdunnit-windows.txt', 'w').write(last)
+
+def tokens_of(pid):
+    try:
+        data = open(f'/proc/{pid}/cmdline', 'rb').read()
+    except OSError:
+        return []
+    parts = [part.decode('utf-8', 'replace') for part in data.split(b'\0') if part]
+    if len(parts) == 1 and ' ' in parts[0]:
+        return parts[0].split()
+    return parts
+
+renderer = False
+for path in glob.glob('/proc/[0-9]*/cmdline'):
+    pid = path.split('/')[2]
+    tokens = tokens_of(pid)
+    if not tokens:
+        continue
+    try:
+        ours = os.path.realpath(f'/proc/{pid}/exe') == binary
+    except OSError:
+        ours = tokens[0] in (binary, '/usr/bin/howdunnit')
+    if ours and '--type=renderer' in tokens:
+        renderer = True
+child.kill()
+child.wait()
+if not seen or renderer:
+    raise SystemExit(1)
+PY
   code=$?
   set -e
   test "$code" -eq 0
@@ -148,6 +204,7 @@ refuse() {
 
 refuse no-sandbox-flag /usr/bin/howdunnit --no-sandbox
 refuse no-sandbox-flag /usr/bin/howdunnit -no-sandbox
+refuse no-sandbox-flag /usr/bin/howdunnit --no-sandbox=false
 ELECTRON_DISABLE_SANDBOX=1 refuse disable-sandbox-env /usr/bin/howdunnit
 ELECTRON_DISABLE_SANDBOX= refuse disable-sandbox-env /usr/bin/howdunnit
 

@@ -322,7 +322,7 @@ describe('overlay guard lines', () => {
     h.state.visible = false;
     h.state.calls.length = 0;
     overlay.setOverlayMeetingActive(true);
-    expect(h.state.calls).toEqual(['showInactive']);
+    expect(h.state.calls).toEqual(['showInactive', 'blur']);
   });
 
   it('a minimized bar comes back while the meeting listens, and a hidden one is shown without focus', () => {

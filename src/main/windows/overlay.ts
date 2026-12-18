@@ -120,8 +120,10 @@ function keepBarOnScreen(win: BrowserWindow): void {
   }
   if (action !== 'noop') {
     restoreTimes = [...restoreTimes.filter((at) => now - at < RESTORE_WINDOW_MS), now];
-    if (action === 'restore' || action === 'both') win.restore();
+    if ((action === 'restore' || action === 'both') && win.isMinimized()) win.restore();
     if (action === 'show' || action === 'both') win.showInactive();
+    // restore() takes the foreground on Linux. Give it back unless the bar is asking for typed input.
+    if (!askInputOpen && typeof win.blur === 'function') win.blur();
   }
   // A hide that emits no event is still caught while a meeting listens. A visible bar schedules the same check.
   clearRecheck();

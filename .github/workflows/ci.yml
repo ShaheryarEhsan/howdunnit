@@ -115,7 +115,7 @@ jobs:
           report="${RUNNER_TEMP}/vitest-report.json"
           rm -f "$report"
           set +e
-          xvfb-run -a npx vitest run --reporter=list --reporter=json --outputFile="$report"
+          xvfb-run -a npx vitest run --reporter=default --reporter=json --outputFile="$report"
           rc=$?
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux.json --vitest-exit "$rc"
@@ -140,7 +140,7 @@ jobs:
           export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-GNOME}"
           export DESKTOP_SESSION="${DESKTOP_SESSION:-gnome}"
           set +e
-          PLAYWRIGHT_JSON_OUTPUT_FILE="$report" xvfb-run -a npm run test:e2e -- --reporter=list --reporter=json
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$report" xvfb-run -a npm run test:e2e -- --reporter=list,json
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux-e2e.json
         env:
@@ -219,7 +219,7 @@ jobs:
           report="${RUNNER_TEMP}/vitest-report.json"
           rm -f "$report"
           set +e
-          npx vitest run --reporter=list --reporter=json --outputFile="$report"
+          npx vitest run --reporter=default --reporter=json --outputFile="$report"
           rc=$?
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos.json --vitest-exit "$rc"
@@ -230,7 +230,7 @@ jobs:
           report="${RUNNER_TEMP}/playwright-report.json"
           rm -f "$report"
           set +e
-          PLAYWRIGHT_JSON_OUTPUT_FILE="$report" npm run test:e2e -- --reporter=list --reporter=json
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$report" npm run test:e2e -- --reporter=list,json
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos-e2e.json
         env:
