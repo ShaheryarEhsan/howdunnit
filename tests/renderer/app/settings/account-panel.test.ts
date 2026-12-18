@@ -14,6 +14,7 @@ import {
   codeErrorSentence,
   afterConfirmClose,
   focusRequest,
+  settleFocusRequest,
   codeToSend,
   confirmOpenCount,
   confirmUse,
@@ -23,6 +24,7 @@ import {
   unavailableSentence,
   openConfirm,
   nextSignInProgress,
+  planStepOpen,
   endsSignIn,
   watchSignInExpiry,
   type ConfirmApi,
@@ -288,7 +290,7 @@ describe('the account panel, signed in', () => {
     const m = panel({ status: signedIn('pending') });
     const b = buttonNamed(m, 'Use Howdunnit account for answers');
     expect(isDisabled(b)).toBe(false);
-    expect(accountState('pending')).toEqual(accountState('active'));
+    expect(accountState('pending')).toMatchObject({ canUse: true, reason: null });
     expect(strip(m)).not.toMatch(/not open/i);
   });
 
@@ -572,6 +574,23 @@ describe('focus after the confirmation closes', () => {
   });
 });
 
+describe('a focus request made while an earlier draw is still being settled', () => {
+  const made = { target: 'sign-out', since: 3 } as const;
+  it('survives: only the request that draw saw is cleared', () => {
+    // The draw before the request was made settles after it: it saw no request, and must not clear the one just made.
+    expect(settleFocusRequest(made, null, false)).toBe(made);
+  });
+  it('clears the request that was seen and handed over', () => {
+    expect(settleFocusRequest(made, made, false)).toBeNull();
+  });
+  it('keeps the request that is still waiting for its control', () => {
+    expect(settleFocusRequest(made, made, true)).toBe(made);
+  });
+  it('leaves no request alone', () => {
+    expect(settleFocusRequest(null, null, false)).toBeNull();
+  });
+});
+
 describe('sign-in progress', () => {
   const run = (events: SignInEvent[]): SignInProgress =>
     events.reduce<SignInProgress>((p, e) => nextSignInProgress(p, e), 'idle');
@@ -691,6 +710,94 @@ describe('the account panel, plain layout (first-run setup)', () => {
     expect([...m.matchAll(/role="status"/g)]).toHaveLength(1);
     expect(buttonNamed(m, 'Sign out')).toBeDefined();
     expect(buttonNamed(m, 'Use Howdunnit account for answers')).toBeDefined();
+  });
+});
+
+describe('the plan and the billing in the account panel', () => {
+  const withBilling = (status: AccountStatus, billing: unknown): AccountStatus =>
+    ({ ...status, billing }) as AccountStatus;
+  const yearly = { period: 'year', status: 'active', renewsAt: '2027-12-18T09:00:00.000Z', endsAt: null };
+
+  it('a pending account is not called active and is offered Choose a plan, which asks for the plan step', () => {
+    const m = panel({ status: signedIn('pending'), onChoosePlan: noop });
+    expect(strip(m)).not.toMatch(/Account: Active/);
+    expect(buttonNamed(m, 'Choose a plan')).toBeDefined();
+    expect(buttonNamed(m, 'Manage billing')).toBeUndefined();
+  });
+
+  it('Choose a plan is drawn only where the caller can open the plan step, and never for an active or stopped account', () => {
+    expect(buttonNamed(panel({ status: signedIn('pending') }), 'Choose a plan')).toBeUndefined();
+    expect(buttonNamed(panel({ status: signedIn('active'), onChoosePlan: noop }), 'Choose a plan')).toBeUndefined();
+    expect(buttonNamed(panel({ status: signedIn('stopped'), onChoosePlan: noop }), 'Choose a plan')).toBeUndefined();
+  });
+
+  it('a busy panel keeps focus on Choose a plan and Manage billing: they are aria-disabled, not disabled', () => {
+    const pending = panel({ status: signedIn('pending'), onChoosePlan: noop, busy: true });
+    expect(isBusyGrey(buttonNamed(pending, 'Choose a plan'))).toBe(true);
+    const active = panel({ status: withBilling(signedIn('active'), yearly), onManageBilling: noop, busy: true });
+    expect(isBusyGrey(buttonNamed(active, 'Manage billing'))).toBe(true);
+  });
+
+  it('an account with a plan and a subscription says when it renews and offers Manage billing', () => {
+    const m = panel({ status: withBilling(signedIn('active'), yearly), onManageBilling: noop });
+    expect(strip(m)).toContain('Renews on 18 December 2027');
+    expect(buttonNamed(m, 'Manage billing')).toBeDefined();
+    expect(buttonNamed(m, 'Choose a plan')).toBeUndefined();
+  });
+
+  it('a subscription set to end says when it ends, not when it renews', () => {
+    const ending = { period: 'month', status: 'scheduled_cancel', renewsAt: null, endsAt: '2027-01-14T09:00:00.000Z' };
+    const m = panel({ status: withBilling(signedIn('active'), ending), onManageBilling: noop });
+    expect(strip(m)).toContain('Ends on 14 January 2027');
+    expect(strip(m)).not.toContain('Renews on');
+  });
+
+  it('an account with a plan and no subscription has no renewal line and no Manage billing', () => {
+    for (const billing of [null, undefined]) {
+      const m = panel({ status: withBilling(signedIn('active'), billing), onManageBilling: noop });
+      expect(strip(m)).not.toMatch(/Renews on|Ends on/);
+      expect(buttonNamed(m, 'Manage billing')).toBeUndefined();
+    }
+  });
+
+  it.each(['active', 'trialing', 'past_due', 'scheduled_cancel', 'paused'])(
+    'a pending account whose subscription is %s is offered Manage billing, a line that names it, and no Choose a plan',
+    (st) => {
+      const m = panel({
+        status: withBilling(signedIn('pending'), { period: 'month', status: st, renewsAt: null, endsAt: null }),
+        onChoosePlan: noop,
+        onManageBilling: noop,
+      });
+      expect(buttonNamed(m, 'Manage billing')).toBeDefined();
+      expect(buttonNamed(m, 'Choose a plan')).toBeUndefined();
+      expect(strip(m)).toContain('Use Manage billing');
+    },
+  );
+
+  it('a subscription that has ended does not block Choose a plan, and Manage billing stays', () => {
+    const m = panel({
+      status: withBilling(signedIn('pending'), { period: 'month', status: 'canceled', renewsAt: null, endsAt: null }),
+      onChoosePlan: noop,
+      onManageBilling: noop,
+    });
+    expect(buttonNamed(m, 'Choose a plan')).toBeDefined();
+    expect(buttonNamed(m, 'Manage billing')).toBeDefined();
+  });
+
+  it('the plan step stays open only while somebody is signed in, so a new sign-in never finds it open', () => {
+    expect(planStepOpen(true, signedIn('pending'))).toBe(true);
+    expect(planStepOpen(true, { signedIn: false })).toBe(false);
+    expect(planStepOpen(true, null)).toBe(false);
+    expect(planStepOpen(false, signedIn('pending'))).toBe(false);
+  });
+
+  it('the plan step, when open, is drawn in the panel', () => {
+    const m = panel({
+      status: signedIn('pending'),
+      onChoosePlan: noop,
+      planStep: React.createElement('div', { 'data-testid': 'plan-step' }),
+    });
+    expect(m).toContain('data-testid="plan-step"');
   });
 });
 
