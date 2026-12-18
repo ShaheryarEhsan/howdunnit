@@ -13,6 +13,8 @@ dump_logs() {
   cat /tmp/howdunnit-sandbox.out 2>/dev/null || true
   echo '--- /tmp/howdunnit-sandbox.err ---'
   cat /tmp/howdunnit-sandbox.err 2>/dev/null || true
+  echo '--- /tmp/howdunnit-refuse.out ---'
+  cat /tmp/howdunnit-refuse.out 2>/dev/null || true
   echo '--- /tmp/howdunnit-refuse.err ---'
   cat /tmp/howdunnit-refuse.err 2>/dev/null || true
   if [ "$ready" != 1 ]; then
@@ -115,7 +117,8 @@ refuse() {
   shift
   set +e
   # showErrorBox is modal under xvfb, so timeout exits 124 after stderr already has the reason.
-  timeout 20 xvfb-run -a "$@" >/tmp/howdunnit-refuse.out 2>/tmp/howdunnit-refuse.err
+  # xvfb-run merges the child's stderr into its own stdout, so capture the app directly.
+  timeout 20 xvfb-run -a sh -c 'exec "$@" >/tmp/howdunnit-refuse.out 2>/tmp/howdunnit-refuse.err' _ "$@"
   code=$?
   set -e
   test "$code" -ne 0

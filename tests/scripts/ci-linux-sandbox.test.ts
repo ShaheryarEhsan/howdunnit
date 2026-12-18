@@ -21,6 +21,7 @@ describe('ubuntu installed sandbox check', () => {
     expect(script).toContain('pkill -x howdunnit');
     expect(script).toContain('/tmp/howdunnit-sandbox.err');
     expect(script).toContain('/tmp/howdunnit-refuse.err');
+    expect(script).toContain('exec "$@" >/tmp/howdunnit-refuse.out 2>/tmp/howdunnit-refuse.err');
     const positive = script
       .split('\n')
       .find((line) => line.includes('/usr/bin/howdunnit') && !line.includes('--no-sandbox'));
