@@ -17,7 +17,8 @@ describe('ubuntu installed sandbox check', () => {
     expect(script).toContain("args[0].split() if len(args) == 1 and ' ' in args[0] else args");
     expect(script).toContain("tokens[0] in (binary, '/usr/bin/howdunnit')");
     expect(script).toContain("'--type=renderer' in tokens");
-    expect(script).toContain("'--no-sandbox' in tokens");
+    expect(script).toContain("any(t == '--no-sandbox' or t.startswith('--no-sandbox=') for t in tokens)");
+    expect(script).toContain('dpkg -s howdunnit');
     expect(script).toContain('pkill -x howdunnit');
     expect(script).toContain('/tmp/howdunnit-sandbox.err');
     expect(script).toContain('/tmp/howdunnit-refuse.err');

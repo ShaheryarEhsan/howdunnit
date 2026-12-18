@@ -472,6 +472,31 @@ describe('the block, drawn', () => {
     expect(has(draw({ phase: 'testing', mic: live(0) }), 'audio-fell-back')).toBe(false);
   });
 
+  it('on a Mac the check names Mac audio and the Mac default', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'darwin' } };
+    try {
+      const idle = draw({});
+      expect(idle).toContain('>Mac audio<');
+      expect(idle).toContain('>Mac default<');
+      expect(idle).not.toContain('PC audio');
+      expect(idle).not.toContain('Windows default');
+      const unavailable = draw({
+        phase: 'testing',
+        pc: { status: 'unavailable', level: 0, heard: false, error: 'unavailable' },
+        mic: live(1),
+      });
+      expect(unavailable).toContain('Mac audio is not available on this system.');
+      const failed = { status: 'failed' as const, level: 0 as const, heard: false, error: 'open-failed' as const };
+      expect(draw({ pc: failed })).toContain('Mac audio could not be opened.');
+      expect(draw({ phase: 'testing', mic: live(0, true), pc: live(0, true) })).toContain('Mac audio heard');
+      expect(draw({ phase: 'testing', mic: live(0), pc: live(0), pcChimeMissed: true })).toContain(
+        'Play any sound to check Mac audio.',
+      );
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
   it('on Linux the audio check does not offer a PC audio chime', () => {
     (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'linux' } };
     try {

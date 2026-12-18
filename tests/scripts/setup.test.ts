@@ -22,7 +22,16 @@ const name = pkg.build.productName;
 type PlaceSource = { artifact?: string; appBundle?: string; icon?: string };
 type Location = { executable?: string; desktop?: string; app?: string };
 type Opened = { command: string; args: string[]; options: { env?: NodeJS.ProcessEnv; detached?: boolean } };
-type SetupResult = { code: number; changed?: boolean; opened?: boolean; installError?: string };
+type SetupResult = {
+  code: number;
+  changed?: boolean;
+  opened?: boolean;
+  installError?: string;
+  sudoFailed?: boolean;
+  installedAt?: string;
+  installMode?: string;
+};
+type SetupInfo = { platform: string; version: string; home: string; productName: string };
 type PerformCtx = {
   debianLike?: boolean;
   platform: string;
@@ -47,6 +56,7 @@ type SetupExtras = {
   placeInstall?: (platform: string, home: string, productName: string, source: PlaceSource) => void;
   packedMacApp?: (build: typeof pkg.build, productName: string, arch: string) => string;
   performSetup?: (ctx: PerformCtx) => SetupResult;
+  setupResultText?: (result: SetupResult, info: SetupInfo) => { error?: string; log?: string };
 };
 
 async function loadExtras(): Promise<SetupExtras> {
@@ -667,5 +677,67 @@ describe('npm run setup', () => {
     expect(result.code).not.toBe(0);
     expect(existsSync(join(home, '.local', 'bin', `${name}.AppImage`))).toBe(false);
     expect(existsSync(join(home, '.local', 'share', 'applications', `${name}.desktop`))).toBe(false);
+  });
+
+  it('prints the deb install at /usr/bin/howdunnit, not the removed AppImage', async () => {
+    const { performSetup, setupResultText } = await loadExtras();
+    const run = required(performSetup, 'performSetup');
+    const cwd = tempDir('setup-deb-summary-');
+    const home = join(tempDir('setup-deb-summary-home-'), 'person');
+    mkdirSync(join(cwd, 'release'), { recursive: true });
+    writeFileSync(join(cwd, 'release', 'howdunnit-Setup-9.8.7-amd64.deb'), 'deb-bytes');
+    const result = run({
+      platform: 'linux',
+      arch: 'x64',
+      nodeVersion: '24.22.1',
+      version: '9.8.7',
+      build: pkg.build,
+      productName: name,
+      env: { HOWDUNNIT_SETUP_NO_OPEN: '1' },
+      home,
+      cwd,
+      debianLike: true,
+      spawnSync: () => ({ status: 0 }),
+      spawn: () => {
+        throw new Error('spawn should not be called');
+      },
+    });
+    expect(result.installedAt).toBe('/usr/bin/howdunnit');
+    expect(result.installMode).toBe('deb');
+    const text = setupResultText?.(result, { platform: 'linux', version: '9.8.7', home, productName: name });
+    const printed = `${text?.error ?? ''}${text?.log ?? ''}`;
+    expect(printed).toContain('installed at /usr/bin/howdunnit');
+    expect(printed).not.toContain('AppImage');
+  });
+
+  it('a cancelled or failed sudo says the apt install failed', async () => {
+    const { performSetup, setupResultText } = await loadExtras();
+    const run = required(performSetup, 'performSetup');
+    const cwd = tempDir('setup-sudo-message-');
+    const home = join(tempDir('setup-sudo-message-home-'), 'person');
+    mkdirSync(join(cwd, 'release'), { recursive: true });
+    writeFileSync(join(cwd, 'release', 'howdunnit-Setup-9.8.7-amd64.deb'), 'deb-bytes');
+    const result = run({
+      platform: 'linux',
+      arch: 'x64',
+      nodeVersion: '24.22.1',
+      version: '9.8.7',
+      build: pkg.build,
+      productName: name,
+      env: { HOWDUNNIT_SETUP_NO_OPEN: '1' },
+      home,
+      cwd,
+      debianLike: true,
+      spawnSync: (command) => ({ status: command === 'sudo' ? 1 : 0 }),
+      spawn: () => {
+        throw new Error('spawn should not be called');
+      },
+    });
+    expect(result.sudoFailed).toBe(true);
+    const text = setupResultText?.(result, { platform: 'linux', version: '9.8.7', home, productName: name });
+    const printed = `${text?.error ?? ''}${text?.log ?? ''}`;
+    expect(printed).toMatch(/sudo apt-get install/);
+    expect(printed).toMatch(/cancelled|failed/i);
+    expect(printed).not.toMatch(/packed file is missing/);
   });
 });

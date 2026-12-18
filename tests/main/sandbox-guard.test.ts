@@ -18,6 +18,10 @@ describe('sandboxOffReason', () => {
 
   it('names the flag and the environment variable, and ignores a different sandbox switch', () => {
     expect(sandboxOffReason({ ...base, argv: ['/opt/howdunnit/howdunnit', '--no-sandbox'] })).toBe('no-sandbox-flag');
+    expect(sandboxOffReason({ ...base, argv: ['/opt/howdunnit/howdunnit', '--no-sandbox=1'] })).toBe('no-sandbox-flag');
+    expect(sandboxOffReason({ ...base, argv: ['/opt/howdunnit/howdunnit', '--no-sandbox=false'] })).toBe(
+      'no-sandbox-flag',
+    );
     expect(sandboxOffReason({ ...base, argv: ['/opt/howdunnit/howdunnit', '--no-zygote-sandbox'] })).toBeNull();
     expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '1' } })).toBe('disable-sandbox-env');
     expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '0' } })).toBe('disable-sandbox-env');

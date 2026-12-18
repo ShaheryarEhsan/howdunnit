@@ -752,6 +752,17 @@ describe('the project card', () => {
     expect(present(idle, 'remove-project-yes')).toBe(false);
     expect(present(idle, 'remove-project-no')).toBe(false);
   });
+
+  it('on a Mac the remove question says this Mac', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'darwin' } };
+    try {
+      const html = card(project(), status(), { confirm: 'remove' });
+      expect(html).toMatch(/on this Mac/);
+      expect(html).not.toMatch(/on this PC/);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
 });
 
 describe('confirmReducer', () => {
