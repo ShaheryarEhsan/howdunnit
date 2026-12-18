@@ -385,13 +385,11 @@ describe('check-package on linux and darwin', () => {
     expect(parseArgs(['--platform=win32'])).toEqual({ folder: undefined, arch: undefined, platform: 'win32' });
   });
 
-  it('requires the unpacked linux-x64 AMX guard', () => {
-    const missing = run(['--platform=linux', platformApp('linux', 'x64', LINUX_RUNTIME)]);
-    expect(missing.status).not.toBe(0);
-    expect(missing.stderr).toMatch(/resources\/app\.asar\.unpacked\/out\/native\/linux-x64\/deny-amx\.node/);
-
-    const dir = linuxAmxGuard(platformApp('linux', 'x64', LINUX_RUNTIME));
-    expect(run(['--platform=linux', dir]).status).toBe(0);
+  it('does not require an unpacked linux-x64 AMX guard', () => {
+    const dir = platformApp('linux', 'x64', LINUX_RUNTIME);
+    const result = run(['--platform=linux', dir]);
+    expect(result.stderr).not.toMatch(/deny-amx/);
+    expect(result.status).toBe(0);
     expect(run(['--platform=linux', '--arch=arm64', platformApp('linux', 'arm64', LINUX_RUNTIME)]).status).toBe(0);
   });
 

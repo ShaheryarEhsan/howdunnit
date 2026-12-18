@@ -16,15 +16,15 @@ describe('screenShareHiding', () => {
 
 describe('screenShareForBar', () => {
   it('keeps the requested value when hiding is supported or only partial', () => {
-    expect(screenShareForBar('win32', true)).toEqual({ hideFromScreenShare: true, tell: false });
-    expect(screenShareForBar('win32', false)).toEqual({ hideFromScreenShare: false, tell: false });
-    expect(screenShareForBar('darwin', true)).toEqual({ hideFromScreenShare: true, tell: false });
-    expect(screenShareForBar('darwin', false)).toEqual({ hideFromScreenShare: false, tell: false });
+    expect(screenShareForBar('win32', true)).toEqual({ hideFromScreenShare: true });
+    expect(screenShareForBar('win32', false)).toEqual({ hideFromScreenShare: false });
+    expect(screenShareForBar('darwin', true)).toEqual({ hideFromScreenShare: true });
+    expect(screenShareForBar('darwin', false)).toEqual({ hideFromScreenShare: false });
   });
 
-  it('turns a stored true into false on linux and says the person must be told', () => {
-    expect(screenShareForBar('linux', true)).toEqual({ hideFromScreenShare: false, tell: true });
-    expect(screenShareForBar('linux', false)).toEqual({ hideFromScreenShare: false, tell: false });
-    expect(screenShareForBar('freebsd', true)).toEqual({ hideFromScreenShare: false, tell: true });
+  it('turns a stored true into false on linux', () => {
+    expect(screenShareForBar('linux', true)).toEqual({ hideFromScreenShare: false });
+    expect(screenShareForBar('linux', false)).toEqual({ hideFromScreenShare: false });
+    expect(screenShareForBar('freebsd', true)).toEqual({ hideFromScreenShare: false });
   });
 });

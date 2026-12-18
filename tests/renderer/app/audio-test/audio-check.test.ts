@@ -472,6 +472,17 @@ describe('the block, drawn', () => {
     expect(has(draw({ phase: 'testing', mic: live(0) }), 'audio-fell-back')).toBe(false);
   });
 
+  it('on Linux the audio check does not offer a PC audio chime', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'linux' } };
+    try {
+      const html = draw({});
+      expect(html).not.toContain('data-testid="audio-check-pc"');
+      expect(html).not.toContain(AUDIO_CHECK_WORDS.pcChime);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
   it('greys the button for a screen that is starting a meeting, but never one that is running a test', () => {
     expect(draw({}, { disabled: true })).toMatch(
       /data-testid="audio-test-toggle"[^>]*disabled|disabled=""[^>]*data-testid="audio-test-toggle"/,

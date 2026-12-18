@@ -168,6 +168,14 @@ describe('mac package config', () => {
   it('the repository build config ships that package', () => {
     expect(macConfigProblems(pkg.build)).toEqual([]);
   });
+
+  it('accepts an ad-hoc signing identity', () => {
+    const dir = tempDir('mac-config-adhoc-');
+    writeFileSync(join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const build = goodBuild();
+    build.mac.identity = '-' as unknown as null;
+    expect(macConfigProblems(build, dir)).toEqual([]);
+  });
 });
 
 describe('assertMacPack', () => {

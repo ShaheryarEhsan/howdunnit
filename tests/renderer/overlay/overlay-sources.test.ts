@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { MIC_UNAVAILABLE_NOTICE, PC_UNAVAILABLE_NOTICE } from '../../../src/shared/audio';
 import type { MeetingStatus, Settings } from '../../../src/shared/types';
 import { barView } from '../../../src/renderer/overlay/bar-view';
@@ -31,6 +31,20 @@ const input = (m: Partial<MeetingStatus> = {}, failed = none) => ({
   autoPaused: false,
   expanded: false,
   answering: false,
+});
+
+describe('Mac wording for system audio', () => {
+  afterEach(() => {
+    delete (globalThis as { window?: unknown }).window;
+  });
+
+  it('names Mac audio on the bar controls', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'darwin' } };
+    expect(barView(input()).pc.name).toBe('Switch Mac audio off');
+    expect(barView(input({ pcOn: false })).pc.name).toBe('Switch Mac audio on');
+    expect(barView(input()).pc.menuLabel).toBe('Mac audio device');
+    expect(noticeSentence('pc-unavailable')).toBe('Mac audio could not be captured. Typed questions still work.');
+  });
 });
 
 describe('the state of each source', () => {

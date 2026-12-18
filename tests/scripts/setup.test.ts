@@ -1,14 +1,25 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { hostProblem, installerPath, setupSteps, startMenuShortcut } from '../../scripts/setup.mjs';
+import { hostProblem, installerPath, packedMacApp, setupSteps, startMenuShortcut } from '../../scripts/setup.mjs';
 import pkg from '../../package.json';
 import { tempDir } from '../helpers/temp';
 
 const name = pkg.build.productName;
 
-type PlaceSource = { artifact?: string; appBundle?: string };
+type PlaceSource = { artifact?: string; appBundle?: string; icon?: string };
 type Location = { executable?: string; desktop?: string; app?: string };
 type Opened = { command: string; args: string[]; options: { env?: NodeJS.ProcessEnv; detached?: boolean } };
 type SetupResult = { code: number; changed?: boolean; opened?: boolean; installError?: string };
@@ -200,8 +211,18 @@ describe('npm run setup', () => {
     const packed = installerPath('9.8.7', pkg.build, 'arm64', 'darwin');
     expect(packed.endsWith('.zip') || packed.endsWith('.dmg')).toBe(true);
     expect(packed).toBe(join('release', 'howdunnit-Setup-9.8.7-arm64.zip'));
+    // defaultArch arm64: electron-builder writes release/mac, with no arch suffix.
+    expect(packedMacApp(pkg.build, name, 'arm64')).toBe(join('release', 'mac', `${name}.app`));
+    // With defaultArch unset, x64 is the default, so arm64 keeps the suffix.
+    expect(packedMacApp({ directories: { output: 'release' } } as typeof pkg.build, name, 'arm64')).toBe(
+      join('release', 'mac-arm64', `${name}.app`),
+    );
     expect(() => setupSteps('9.8.7', pkg.build, 'x64', 'darwin')).toThrow(/x64/);
     expect(() => installerPath('9.8.7', pkg.build, 'x64', 'darwin')).toThrow(/x64/);
+  });
+
+  it('names the Linux desktop file so the open window ties to its menu entry', () => {
+    expect((pkg.build.linux as { desktopName?: string }).desktopName).toBe(`${name}.desktop`);
   });
 
   it('names install paths under a home folder that contains a space', async () => {
@@ -222,10 +243,12 @@ describe('npm run setup', () => {
     const place = required(placeInstall, 'placeInstall');
     const home = join(tempDir('setup-linux-'), 'My Folder');
     const artifact = join(tempDir('setup-artifact-'), 'howdunnit-Setup-9.8.7-x86_64.AppImage');
+    const icon = join(tempDir('setup-icon-src-'), 'icon.png');
     writeFileSync(artifact, 'first-bytes');
+    writeFileSync(icon, 'icon-bytes');
     chmodSync(artifact, 0o644);
     const location = locate('linux', home, name);
-    place('linux', home, name, { artifact });
+    place('linux', home, name, { artifact, icon });
     expect(readFileSync(location.executable!, 'utf8')).toBe('first-bytes');
     if (process.platform !== 'win32') expect(statSync(location.executable!).mode & 0o111).toBe(0o111);
     const line = execLine(readFileSync(location.desktop!, 'utf8'));
@@ -233,8 +256,12 @@ describe('npm run setup', () => {
     expect(line.startsWith('Exec="')).toBe(true);
     expect(line.endsWith('"')).toBe(true);
     expect(line).toContain('My Folder');
+    expect(readFileSync(location.desktop!, 'utf8')).toContain(`Icon=${name}`);
+    const installedIcon = join(home, '.local', 'share', 'icons', 'hicolor', '512x512', 'apps', `${name}.png`);
+    expect(readFileSync(installedIcon, 'utf8')).toBe('icon-bytes');
     writeFileSync(artifact, 'second-bytes');
-    place('linux', home, name, { artifact });
+    writeFileSync(icon, 'icon-bytes-2');
+    place('linux', home, name, { artifact, icon });
     expect(readFileSync(location.executable!, 'utf8')).toBe('second-bytes');
     expect(
       readdirSync(join(home, '.local', 'share', 'applications')).filter((entry) => entry.endsWith('.desktop')),
@@ -283,6 +310,14 @@ describe('npm run setup', () => {
     place('darwin', home, name, { appBundle: bundle });
     const installed = join(home, 'Applications', `${name}.app`);
     expect(readFileSync(join(installed, 'Contents', 'MacOS', name), 'utf8')).toBe('first-mach-o');
+    const framework = join(bundle, 'Contents', 'Frameworks', 'ReactiveObjC.framework');
+    mkdirSync(join(framework, 'Versions', 'A'), { recursive: true });
+    writeFileSync(join(framework, 'Versions', 'A', 'Resources'), 'icu');
+    symlinkSync('Versions/A/Resources', join(framework, 'Resources'));
+    place('darwin', home, name, { appBundle: bundle });
+    const link = join(installed, 'Contents', 'Frameworks', 'ReactiveObjC.framework', 'Resources');
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(link)).toBe('Versions/A/Resources');
     writeFileSync(join(installed, 'stale.txt'), 'left behind');
     writeFileSync(binary, 'second-mach-o');
     place('darwin', home, name, { appBundle: bundle });

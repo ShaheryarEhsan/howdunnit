@@ -1,6 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { microphoneListState, type DeviceInfo } from '../../../../src/renderer/common/devices';
 import { panelAfterShape } from '../../../../src/renderer/overlay/bar-view';
 import { DeviceMenu, MIC_LIST_SENTENCES } from '../../../../src/renderer/overlay/components/DeviceMenu';
@@ -89,6 +89,20 @@ describe('the microphone menu', () => {
     expect(html).toMatch(
       /<button[^>]*data-testid="mic-choice"[^>]*disabled=""|<button[^>]*disabled=""[^>]*data-testid="mic-choice"/,
     );
+  });
+});
+
+describe('the system-audio menu on a Mac', () => {
+  afterEach(() => {
+    delete (globalThis as { window?: unknown }).window;
+  });
+
+  it('says this Mac plays the audio, not Windows', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'darwin' } };
+    const html = menu({ kind: 'pc' });
+    expect(html).toMatch(/this Mac/);
+    expect(html).not.toMatch(/Windows/);
+    expect(html).not.toMatch(/PC audio/);
   });
 });
 

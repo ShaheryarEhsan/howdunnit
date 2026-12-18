@@ -2,6 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MeetingStartView } from '../../../src/renderer/app/meeting/MeetingStart';
+import { SCREEN_SHARE_PARTIAL } from '../../../src/renderer/app/settings/meeting-switch-words';
 import { MeetingsSection } from '../../../src/renderer/app/settings/sections/MeetingsSection';
 import { DEFAULT_SETTINGS } from '../../../src/shared/constants';
 import type { Settings } from '../../../src/shared/types';
@@ -85,6 +86,15 @@ describe('screen-share hiding in both places', () => {
     expect(stateOf(startHtml)).toBe('partial');
     expect(settingsHtml).toContain('data-testid="hide-from-share"');
     expect(startHtml).toContain('data-testid="meeting-hide-from-share"');
+  });
+
+  it('shows the partial warning as text under the switch on macOS', () => {
+    setPlatform('darwin');
+    const visible = (html: string): string => html.replace(/<span[^>]*role="tooltip"[^>]*>[\s\S]*?<\/span>/g, '');
+    expect(visible(meetings(true))).toContain(SCREEN_SHARE_PARTIAL);
+    expect(visible(start(true))).toContain(SCREEN_SHARE_PARTIAL);
+    setPlatform('win32');
+    expect(visible(meetings(true))).not.toContain(SCREEN_SHARE_PARTIAL);
   });
 
   it('shows one unavailable state on Linux and does not offer the switch, even when the stored value is on', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { answerDestination } from '../../../../src/main/services/llm/destination';
 import { ACCOUNT_SERVER, ACCOUNT_UPSTREAM } from '../../../../src/main/services/project/consent-text';
+import { DEFAULT_SETTINGS } from '../../../../src/shared/constants';
 import { ollamaSpec } from '../../../../src/shared/provider-specs/ollama';
 import {
   AGREEMENT_TTL_MS,
@@ -53,6 +54,17 @@ describe('meetingDisclosure', () => {
       /(sent|stored|saved|uploaded)[^.]*transcript|transcript[^.]*(is|are) (sent|stored|saved|uploaded|kept)/i,
     );
     expect(d.note).toBe(MEETING_NOTE);
+  });
+
+  it('with no system audio, the sent list names only the microphone and the microphone stays off by default', () => {
+    expect(DEFAULT_SETTINGS.meeting.microphone).toBe(false);
+    const off = meetingDisclosure({ ...base, microphone: false, hearsSystemAudio: false } as typeof base).map[0]!.text;
+    expect(off).toMatch(/microphone/i);
+    expect(off).toMatch(/switch it on/i);
+    expect(off).not.toMatch(/PC audio|Mac audio/);
+    const on = meetingDisclosure({ ...base, microphone: true, hearsSystemAudio: false } as typeof base).map[0]!.text;
+    expect(on).toMatch(/microphone/i);
+    expect(on).not.toMatch(/PC audio|Mac audio|switch it on/i);
   });
 
   it('microphone off changes what the audio row says it sends now, and still names the speech provider', () => {
