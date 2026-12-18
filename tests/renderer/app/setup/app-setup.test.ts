@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { KeyField } from '../../../../src/renderer/app/fields/KeyField';
 import { Setup } from '../../../../src/renderer/app/setup/Setup';
-import { LlmSection, VerifyResultView } from '../../../../src/renderer/app/fields/LlmSection';
+import { LlmSection, listedProviders, VerifyResultView } from '../../../../src/renderer/app/fields/LlmSection';
 import { SttSection } from '../../../../src/renderer/app/fields/SttSection';
 import {
   canAdvance,
@@ -21,6 +21,7 @@ const setup = (initialStep: 1 | 2, saveError: string | null = null): string =>
       update: async () => undefined,
       onFinished: () => undefined,
       initialStep,
+      accountListed: false,
       saveError,
     }),
   );
@@ -104,6 +105,7 @@ describe('the setup screen', () => {
         update: async () => undefined,
         onFinished: () => undefined,
         initialStep: 1,
+        accountListed: false,
       }),
     );
     expect(buttonTag(html, 'setup-next')).toMatch(/disabled/);
@@ -125,6 +127,49 @@ describe('the setup screen', () => {
   });
 });
 
+describe('the GitHub build opens like the Store build', () => {
+  const noModel = (initialStep: 1 | 2, accountListed: boolean): string =>
+    renderToStaticMarkup(
+      React.createElement(Setup, {
+        settings: { ...DEFAULT_SETTINGS, llm: { ...DEFAULT_SETTINGS.llm, provider: 'ollama', model: '' } },
+        update: async () => undefined,
+        onFinished: () => undefined,
+        initialStep,
+        accountListed,
+      }),
+    );
+
+  const heading = (html: string): string => /<h1[^>]*>([^<]*)<\/h1>/.exec(html)?.[1] ?? '';
+
+  it('the first screen has the welcome heading and the answers key fields, and no account control or wording', () => {
+    const html = setup(1);
+    expect(heading(html)).not.toBe('');
+    expect(html).toContain('data-testid="setup-next"');
+    expect(html).toContain('data-testid="llm-provider"');
+    for (const id of ['welcome-create', 'welcome-sign-in', 'welcome-own-keys', 'setup-back-welcome']) {
+      expect(html).not.toContain(id);
+    }
+    expect(html).not.toMatch(/Howdunnit account|Create account|Sign in/);
+  });
+
+  it('keeps the same page and heading from the first screen to the second, without the account', () => {
+    expect(heading(setup(2))).toBe(heading(setup(1)));
+    expect(setup(2)).toContain('data-testid="setup-finish"');
+  });
+
+  it('with the account listed, own keys keep their own page, with their own heading', () => {
+    const html = noModel(1, true);
+    expect(heading(html)).not.toBe('');
+    expect(heading(html)).not.toBe(heading(setup(1)));
+  });
+
+  it('says a missing model once, under Next, not also under the field', () => {
+    const html = noModel(1, false);
+    expect(html).toContain('data-testid="setup-next-hint"');
+    expect(html).not.toContain('data-testid="llm-model-needed"');
+  });
+});
+
 describe('KeyField', () => {
   const render = (hasKey: boolean): string =>
     renderToStaticMarkup(React.createElement(KeyField, { providerId: 'anthropic', hasKey, onSaved: () => undefined }));
@@ -136,6 +181,17 @@ describe('KeyField', () => {
     expect(html).toMatch(/<input[^>]*type="password"/);
     expect(html).toMatch(/<label[^>]*>[\s\S]*API key[\s\S]*<\/label>/);
     expect(html).not.toMatch(/<input[^>]*\svalue="[^"]+"/);
+  });
+
+  it('on a Mac, a stored key says this Mac', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'darwin' } };
+    try {
+      const placeholder = /placeholder="([^"]*)"/.exec(render(true))![1];
+      expect(placeholder).toMatch(/this Mac/);
+      expect(placeholder).not.toMatch(/this PC/);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
   });
 
   it('tells a stored key from none: the placeholder and the button differ', () => {
@@ -200,5 +256,74 @@ describe('setup fixes', () => {
     expect(ok).toContain('data-testid="verify-result"');
     expect(ok.indexOf('role="status"')).toBeLessThan(ok.indexOf('verify-result'));
     for (const html of [setup(1), setup(2)]) expect(html).toContain('role="status"');
+  });
+});
+
+const storeSetup = (over: Record<string, unknown>): string =>
+  renderToStaticMarkup(
+    React.createElement(Setup, {
+      settings: DEFAULT_SETTINGS,
+      update: async () => undefined,
+      onFinished: () => undefined,
+      accountListed: true,
+      ...over,
+    } as React.ComponentProps<typeof Setup>),
+  );
+
+describe('the welcome screen (Store build)', () => {
+  it('opens on three choices, the film strip and no steps list', () => {
+    const html = storeSetup({});
+    for (const id of ['welcome-create', 'welcome-sign-in', 'welcome-own-keys']) {
+      expect(buttonTag(html, id)).not.toBe('');
+    }
+    expect(html).not.toContain('aria-current="step"');
+    expect(html).not.toContain('data-testid="setup-next"');
+    expect(html).toMatch(/<h1[^>]*data-view-heading/);
+  });
+
+  it('does not appear when the account is not listed: setup opens on step 1 with no Back', () => {
+    const html = storeSetup({ accountListed: false });
+    expect(html).not.toContain('welcome-create');
+    expect(html).toContain('data-testid="llm-provider"');
+    expect(html).not.toContain('setup-back-welcome');
+  });
+
+  it('decides from the build when the prop is left out: the test build is the GitHub one, so no welcome screen', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(Setup, {
+        settings: DEFAULT_SETTINGS,
+        update: async () => undefined,
+        onFinished: () => undefined,
+      }),
+    );
+    expect(html).not.toContain('welcome-create');
+    expect(html).toContain('data-testid="llm-provider"');
+  });
+
+  it('own-keys step 1 has no account in the provider list and a Back to the welcome screen', () => {
+    const html = storeSetup({ initialStep: 1 });
+    expect(html).toContain('data-testid="llm-provider"');
+    expect(html).not.toContain('value="howdunnit"');
+    expect(html).toContain('data-testid="setup-back-welcome"');
+  });
+
+  it('with a sign-in chosen, the panel stands in place of the buttons, with a Back and no steps', () => {
+    const html = storeSetup({ initialIntent: 'sign-in' });
+    expect(buttonTag(html, 'welcome-back')).not.toBe('');
+    for (const id of ['welcome-create', 'welcome-sign-in', 'welcome-own-keys']) expect(html).not.toContain(id);
+    expect(html).not.toContain('data-testid="llm-provider"');
+    expect(html).not.toContain('aria-current="step"');
+  });
+});
+
+describe('the own-keys provider list', () => {
+  const list = [
+    { id: 'anthropic', displayName: 'Anthropic', needsApiKey: true },
+    { id: 'howdunnit', displayName: 'Howdunnit account', needsApiKey: false },
+  ] as unknown as Parameters<typeof listedProviders>[0];
+  it('leaves the account out when hidden and keeps it otherwise', () => {
+    expect(listedProviders(list, true).map((p) => p.id)).toEqual(['anthropic']);
+    expect(listedProviders(list, false).map((p) => p.id)).toEqual(['anthropic', 'howdunnit']);
+    expect(listedProviders(list, undefined)).toHaveLength(2);
   });
 });

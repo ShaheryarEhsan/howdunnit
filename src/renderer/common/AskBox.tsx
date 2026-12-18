@@ -1,5 +1,5 @@
-import React, { useId, useState } from 'react';
-import { AnswerView, StatusLive } from './AnswerView';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { AiNotice, AnswerView, StatusLive } from './AnswerView';
 import { STATUS_WORKING } from './ask-state';
 import { useAsk } from './useAsk';
 
@@ -8,14 +8,25 @@ export function AskBox({
   projectId,
   idleHint,
   disabled = false,
+  describedBy,
+  visible = true,
 }: {
   projectId: string | null;
   /** One plain sentence shown while there is no answer yet (the main window's Ask view). */
   idleHint?: string;
   /** No usable answers provider: the field and the button wait (the view above says why). */
   disabled?: boolean;
+  /** The id of the sentence that says why the field waits, for the field and the button to point at. */
+  describedBy?: string;
+  /** Whether the view holding this box is on screen. Coming back to it, a refusal left over from before is gone. */
+  visible?: boolean;
 }): React.JSX.Element {
-  const { state, ask, blocked, cancel, elapsedMs, asked } = useAsk();
+  const { state, ask, blocked, cancel, dismiss, asked } = useAsk();
+  const wasVisible = useRef(visible);
+  useEffect(() => {
+    if (visible && !wasVisible.current && state.status === 'error') dismiss();
+    wasVisible.current = visible;
+  }, [visible, state.status, dismiss]);
   const [question, setQuestion] = useState('');
   const inputId = useId();
   const working = state.status === 'working';
@@ -37,6 +48,7 @@ export function AskBox({
           value={question}
           maxLength={2000}
           disabled={!projectId || disabled}
+          aria-describedby={describedBy}
           placeholder={projectId ? 'So… how does auth actually work?' : 'Connect a project first'}
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={(e) => {
@@ -47,6 +59,7 @@ export function AskBox({
           className="hd-btn hd-btn--primary"
           data-testid="ask-submit"
           disabled={!projectId || disabled || blocked || !question.trim()}
+          aria-describedby={describedBy}
           onMouseDown={(e) => e.preventDefault()}
           onClick={submit}
         >
@@ -65,8 +78,9 @@ export function AskBox({
           {idleHint}
         </p>
       )}
-      <StatusLive status={state.status} notFound={state.notFound} elapsedMs={elapsedMs} cutShort={state.cutShort} />
-      <AnswerView state={state} question={asked ?? undefined} elapsedMs={elapsedMs} />
+      <StatusLive status={state.status} notFound={state.notFound} cutShort={state.cutShort} />
+      <AnswerView state={state} question={asked ?? undefined} />
+      <AiNotice />
     </div>
   );
 }

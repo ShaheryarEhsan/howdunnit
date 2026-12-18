@@ -40,6 +40,18 @@ export const IPC = {
   meetingSetSource: 'meeting:set-source',
   audioTest: 'meeting:audio-test',
   audioTestReport: 'meeting:audio-test-report',
+  // The Howdunnit account (Store build only): see src/main/ipc/account.ts.
+  accountStatus: 'account:status',
+  accountSignIn: 'account:sign-in',
+  accountPasteCode: 'account:paste-code',
+  accountSignOut: 'account:sign-out',
+  accountUse: 'account:use',
+  accountHostedProjects: 'account:hosted-projects',
+  accountPlans: 'account:plans',
+  accountCheckout: 'account:checkout',
+  accountBilling: 'account:billing',
+  // A thumb on a finished answer (Store build only): see src/main/ipc/feedback.ts.
+  answerFeedback: 'answer:feedback',
 
   // send (renderer → main, no reply)
   sendMeetingAudio: 'meeting:audio',
@@ -61,6 +73,7 @@ export const IPC = {
   evMeetingEnded: 'meeting:ended',
   evAudioTestStatus: 'meeting:audio-test-status',
   evAnswerQuestion: 'answer:question',
+  evAccountChanged: 'account:changed',
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];

@@ -1,11 +1,20 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import type { ProviderInfo, VerifyResult } from '../../../shared/types';
+import { listensThroughAccount } from '../../../shared/account-listening';
 import { requestGate } from '../../common/request-gate';
 import type { SettingsProps } from '../useSettings';
 import { KeyField } from './KeyField';
 import { sttNeedsKeyField } from './stt-key-field';
 import { verifyCall, VerifyResultView } from './LlmSection';
 
+/** While answers use the account, meetings listen through it: no key, nothing to choose or test. */
+function AccountListeningNote(): React.JSX.Element {
+  return (
+    <p className="body-s hd-muted" data-testid="stt-account-note">
+      Meetings use your Howdunnit account. There is no key to add.
+    </p>
+  );
+}
 /** The transcription fields: provider, key and a Test button. */
 export function SttSection({
   settings,
@@ -56,6 +65,7 @@ export function SttSection({
     const show = verifyGate.guard(setVerify);
     show(await verifyCall(() => window.howdunnit.providerVerify('stt', id)));
   };
+  if (listensThroughAccount(settings.llm.provider)) return <AccountListeningNote />;
   return (
     <>
       <div className="field">

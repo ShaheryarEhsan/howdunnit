@@ -2,6 +2,36 @@
 
 All notable changes to Howdunnit are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] - 2026-12-14 · Cursor chats
+
+### Added
+
+- **Cursor chats.** Howdunnit now reads the Cursor chats for a project's folder as well as its Claude Code sessions, with the same redaction and the same limits on what lies outside the project. Answers can draw on them. Cursor's own files are opened read-only and never changed. A project prepared before this version takes in its Cursor chats the next time you catch up on changes, under the agreement it already has, and its card says how many were added.
+
+### Fixed
+
+- **One unreadable conversation no longer stops an update.** A Claude Code session or Cursor chat that cannot be read keeps what was stored from it and is tried again at the next update, while the rest of the history is updated.
+
+### Known limitations
+
+- Windows 10 and 11 on x64 or arm64. The installer is built on your PC and is unsigned.
+- Cursor chats are read from the Cursor folder of your own Windows account. A chat opened in a multi-root or remote workspace is not matched to a project.
+
+## [0.2.0] - 2026-12-07 · Windows on Arm
+
+### Added
+
+- **Windows on Arm.** `npm run setup` now builds and installs a native arm64 app on an Arm PC, where it used to refuse the PC. Use the ARM64 build of Node 24: setup builds for the architecture of the Node that runs it. The installer file is now named for its architecture (`howdunnit-Setup-0.2.0-x64.exe`, `howdunnit-Setup-0.2.0-arm64.exe`).
+
+### Security
+
+- **`ws` 8.23.1.** The WebSocket package inside the OpenAI and Google clients answered every ping without a limit, so a peer could use up memory ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)). Howdunnit does not use those clients' WebSocket features, and the installed app now carries the fixed version.
+
+### Known limitations
+
+- Windows 10 and 11 on x64 or arm64. The installer is built on your PC and is unsigned.
+- 32-bit Windows is not supported.
+
 ## [0.1.1] - 2026-12-01 · Faster indexing of long call chains
 
 ### Fixed

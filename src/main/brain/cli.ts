@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { resolveTarget } from './cli-target';
 import { runVectors } from './cli-vectors';
 import { EMBED_MODEL_DIR, loadEmbedder } from './embed/embedder';
-import { formatCoverage, formatExtraction } from './index/coverage';
+import { formatCoverage, formatExtraction, markCursorNoticeDelivered } from './index/coverage';
 import { toFtsQuery } from './retrieve/query';
 import { retrieve } from './retrieve/retrieve';
 import { grammarLoadFailures } from './index/parse/runtime';
@@ -51,6 +51,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(formatCoverage(coverage));
     const st = new Store(dbPath);
     try {
+      if (coverage.cursorNotice) markCursorNoticeDelivered(st);
       console.log(`  ${formatExtraction(st.fileTable.methodCounts(), grammarLoadFailures())}`);
     } finally {
       st.close();

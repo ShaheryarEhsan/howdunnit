@@ -4,6 +4,9 @@ import type { NotesStatus, PrepareDisclosure, Settings } from '../../../shared/t
 import type { Pricing } from '../llm/prices';
 import { effectiveAddress, endpointOf, usesCustomAddress } from '../../../shared/provider-endpoints';
 import { clean } from '../../brain/model/text';
+import { accountAvailable } from '../../../shared/flavour';
+import { computerWord } from '../../../shared/platform';
+import { isAccountProviderId } from '../../../shared/providers';
 
 // The words of the prepare sheet. They are written here, in the main process, and reach the window through one IPC channel:
 // the renderer never supplies the text of what a person agrees to. Keep it in step with docs/privacy-and-consent.md.
@@ -43,6 +46,13 @@ export function providerFingerprint(i: { providerId: string; model: string; base
     .slice(0, 16);
 }
 
+/** The words the sheets insert for the Howdunnit account: who is billed, and the one name the data goes to. No service underneath is named. */
+export const ACCOUNT_BILLER = 'Howdunnit';
+export const ACCOUNT_NAME = 'your Howdunnit account';
+
+/** True when the Howdunnit account is the provider: the data goes through Howdunnit's server and no per-call cost is shown to the person. Decided by the provider id, never by a sentence. */
+export const billedByOf = (providerId: string): boolean => isAccountProviderId(providerId);
+
 /** A project name safe to show on one line: control characters become spaces, at most 80 characters. */
 export const cleanProjectName = (s: string): string => clean(s, 80) || 'this project';
 
@@ -53,6 +63,8 @@ export interface DisclosureInfo {
   pricing: Pricing;
   /** The address typed for the provider (local and compatible providers); empty or absent means the default. Decides whether "on this PC" may be said. */
   endpoint?: string;
+  /** macOS says Mac. Absent keeps the Windows word, which is what the existing sheets say. */
+  platform?: string;
 }
 
 /** Is the provider's model said to run on this PC? Only a locally priced (free) provider whose effective address is this PC. */
@@ -101,8 +113,8 @@ export interface Estimate {
 }
 
 /** The added line about decision records. Reading history can run on a later build. */
-function decisionsLine(): string {
-  return 'Decisions are also looked for in that history, and a short record of each decision found is stored on this PC. Reading history can run again on a later build when new history exists.';
+function decisionsLine(platform?: string): string {
+  return `Decisions are also looked for in that history, and a short record of each decision found is stored on this ${computerWord(platform ?? 'win32')}. Reading history can run again on a later build when new history exists.`;
 }
 
 /** The project notes are a map of the functionalities of the project. They send no new kind of data; their size, and so their cost, grows with the project. */
@@ -122,27 +134,34 @@ function apiName(providerName: string): string {
 /**
  * No dollar figure is given before a build. What a build costs follows the number of features the map finds (about $0.15 to $0.45 a feature on
  * the five measured Claude builds, and about $0.44 a feature on one OpenAI build of 41 features), and that number is not known until the map is made.
- * The card shows the spend as the build runs, from the tokens each call used (`prices.ts`).
  */
 function costItem(i: DisclosureInfo): string {
+  if (billedByOf(i.providerId)) return `Cost: included in your ${ACCOUNT_BILLER} account.`;
   const other = otherMachine(i);
-  if (other) return `Cost: none tracked, the model runs at ${other}, which is not this PC`;
-  if (i.pricing === 'free') return 'Cost: none, the model runs on this PC';
-  if (i.pricing === 'unknown') return "Cost: this endpoint's prices are unknown, so no spend is shown";
-  return `Cost: billed by ${apiName(i.providerName)} for what the build uses. It grows with the number of features in the project, and the card shows the spend as the build runs`;
+  if (other)
+    return `Cost: none tracked, the model runs at ${other}, which is not this ${computerWord(i.platform ?? 'win32')}`;
+  if (i.pricing === 'free') return `Cost: none, the model runs on this ${computerWord(i.platform ?? 'win32')}`;
+  if (i.pricing === 'unknown') return "Cost: this endpoint's prices are unknown, so what a build costs is not known";
+  return `Cost: billed by ${apiName(i.providerName)} for what the build uses. It grows with the number of features in the project`;
 }
 
 /** The measured time, with the feature counts it was measured on; the card's time left follows the features once the map has them (`estimate.ts`). */
 function timeItem(i: DisclosureInfo): string {
   const { min, max, featuresMin, featuresMax } = TYPICAL_PREPARE_MINUTES;
   const base = `Time to be ready for answering: ${min} to ${max} minutes for the projects we measured, which had ${featuresMin} to ${featuresMax} features; more features take longer, and the card shows the time left once they are known`;
-  if (i.providerId === MEASURED_ON_PROVIDER && i.pricing === 'known') return base;
+  if (billedByOf(i.providerId) || (i.providerId === MEASURED_ON_PROVIDER && i.pricing === 'known')) return base;
   return i.pricing === 'free'
     ? `${base} (measured on Claude); a local model can take longer`
     : `${base} (measured on Claude)`;
 }
 
 function estimate(i: DisclosureInfo): Estimate {
+  if (billedByOf(i.providerId))
+    return {
+      lead: 'What preparing takes:',
+      items: [costItem(i), timeItem(i)],
+      note: 'A build runs until it is done or you press Stop.',
+    };
   return {
     lead: 'What preparing takes:',
     items: [costItem(i), timeItem(i)],
@@ -150,32 +169,49 @@ function estimate(i: DisclosureInfo): Estimate {
   };
 }
 
+/**
+ * The agreement names no provider, so a change in Settings is followed without asking again. The one exception is the Howdunnit account,
+ * which exists in the Store build only: choosing it asks first, so only that build says so.
+ */
+function changeOfProviderLine(): string {
+  const base =
+    'If you change the AI provider in Settings, the new one is used from then on, for builds and for answers, without asking again.';
+  return accountAvailable()
+    ? `${base} Choosing the Howdunnit account is the exception: it asks you to confirm first.`
+    : base;
+}
+
 /** What the person agrees to when they press "Prepare project". */
 export function disclosure(i: DisclosureInfo): Disclosure {
-  const provider = i.providerName;
+  const account = billedByOf(i.providerId);
+  // The account has no provider name to show: the data goes to the person's Howdunnit account.
+  const provider = account ? ACCOUNT_NAME : i.providerName;
   const local = runsHere(i);
   const other = otherMachine(i);
+  const word = computerWord(i.platform ?? 'win32');
   return {
     summary: [
-      'Read on this PC: the code, the git history and the Claude Code history of this folder.',
-      other
-        ? `Sent to your AI provider, now ${provider} at ${other}: redacted code and that history, to write the project notes.`
-        : local
-          ? `Used by your AI provider, now ${provider}, on this PC: redacted code and that history, to write the project notes.`
-          : `Sent to your AI provider, now ${provider}: redacted code and that history, to write the project notes.`,
-      `Kept on this PC: the project notes and the index. Questions you ask later ${other ? 'send redacted excerpts to that address' : local ? 'use the same local model' : 'send redacted excerpts to your provider'}.`,
+      `Read on this ${word}: the code, the git history and the Claude Code and Cursor history of this folder.`,
+      account
+        ? `Sent to ${ACCOUNT_NAME}: redacted code and that history, to write the project notes.`
+        : other
+          ? `Sent to your AI provider, now ${provider} at ${other}: redacted code and that history, to write the project notes.`
+          : local
+            ? `Used by your AI provider, now ${provider}, on this ${word}: redacted code and that history, to write the project notes.`
+            : `Sent to your AI provider, now ${provider}: redacted code and that history, to write the project notes.`,
+      `Kept on this ${word}: the project notes and the index. Questions you ask later ${account ? `send redacted excerpts the same way, to ${ACCOUNT_NAME}` : other ? 'send redacted excerpts to that address' : local ? 'use the same local model' : 'send redacted excerpts to your provider'}.`,
       'Secrets are removed in common key and password formats.',
     ],
     lines: [
-      'This folder is read on this PC: its code, its git history and the Claude Code history for this folder.',
-      `Its redacted code and its Claude Code history are sent to ${provider} to write the project notes: how it is built, run and deployed, and how each feature works.`,
+      `This folder is read on this ${word}: its code, its git history and the Claude Code and Cursor history for this folder.`,
+      `Its redacted code and its Claude Code and Cursor history are sent to ${provider} to write the project notes: how it is built, run and deployed, and how each feature works.`,
       `Copies of this project's files, with secrets removed, go to ${provider} while the project notes are written.`,
-      `This folder's Claude Code history (conversations and commit messages) is also sent to ${provider}, so the project notes can say why things were built a certain way.`,
-      decisionsLine(),
+      `This folder's Claude Code and Cursor history (conversations and commit messages) is also sent to ${provider}, so the project notes can say why things were built a certain way.`,
+      decisionsLine(i.platform),
       mapLine(i),
-      'The project notes are kept on this PC, in the project index. Nothing else is sent while they are written.',
+      `The project notes are kept on this ${word}, in the project index. Nothing else is sent while they are written.`,
       `Once written, the project notes go with each question to ${provider}, together with redacted history excerpts: a few with any question, more with a question about why something was built. Code goes only where a decision record rests on a comment in the code: the redacted lines of that comment.`,
-      'If you change the AI provider in Settings, the new one is used from then on, for builds and for answers, without asking again.',
+      changeOfProviderLine(),
       'Secret removal covers common key and password formats. It can miss others.',
       'Remove project, on the project card, deletes the project notes together with the project index.',
     ],
@@ -206,11 +242,13 @@ export function prepareDisclosure(i: {
   fingerprint: string;
   endpoint?: string;
   notes: Pick<NotesStatus, 'consent' | 'blocked'>;
+  platform?: string;
 }): PrepareDisclosure {
   const d = disclosure({
     providerId: i.providerId,
     providerName: i.providerName,
     pricing: i.pricing,
+    platform: i.platform ?? process.platform,
     ...(i.endpoint ? { endpoint: i.endpoint } : {}),
   });
   return {

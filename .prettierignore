@@ -1,4 +1,5 @@
 out/
+out-*/
 release/
 node_modules/
 package-lock.json
@@ -15,3 +16,5 @@ eval/
 *.md
 # Third-party text that stays as published
 LICENSE
+# Written by tests/main/services/llm/hosted-requests.test.ts, byte for byte
+tests/fixtures/hosted-requests/

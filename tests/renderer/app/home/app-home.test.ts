@@ -1,6 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { servicesNamedIn } from '../../../helpers/account-wording';
 import { EmptyHome } from '../../../../src/renderer/app/home/EmptyHome';
 import { HomeLoadError, HomeView, MeetingEndedNotice } from '../../../../src/renderer/app/home/Home';
 import { ProgressRows } from '../../../../src/renderer/app/home/ProgressRows';
@@ -176,6 +177,40 @@ describe('the empty home', () => {
     const { min, max, featuresMin, featuresMax } = TYPICAL_PREPARE_MINUTES;
     expect(html).toContain(`${min} to ${max} minutes`);
     expect(html).toContain(`${featuresMin} to ${featuresMax} features`);
+  });
+});
+
+describe('the empty home estimate', () => {
+  const estimate = (account: boolean): string =>
+    renderToStaticMarkup(React.createElement(EmptyHome, { onConnect: noop, connecting: false, account }));
+  it('names the model it was measured on with own keys, and no service with the account', () => {
+    expect(estimate(false)).toContain('Claude');
+    const html = estimate(true);
+    expect(servicesNamedIn(html)).toEqual([]);
+    expect(html).toContain(`${TYPICAL_PREPARE_MINUTES.n} builds`);
+  });
+});
+
+describe('the home page with no project passes the account to the empty home', () => {
+  const empty = (provider: string): string =>
+    renderToStaticMarkup(
+      React.createElement(HomeView, {
+        projects: [],
+        notes: {},
+        progress: null,
+        connecting: false,
+        connectError: null,
+        onConnect: noop,
+        onChanged: noop,
+        onAsk: noop,
+        onPrepare: noop,
+        provider,
+      }),
+    );
+  it('drops the model from the estimate for the account and keeps it for own keys', () => {
+    expect(empty('howdunnit')).toContain('builds');
+    expect(empty('howdunnit')).not.toContain('on Claude');
+    expect(empty('anthropic')).toContain('builds on Claude');
   });
 });
 
@@ -596,12 +631,13 @@ describe('the project card', () => {
       expect(row(html, 'map')).toContain('2 min 5 s');
     });
 
-    it('shows the time left as an estimate, a note, the spend so far and the Stop of the build', () => {
+    it('shows the time left as an estimate, a note and the Stop of the build, with no dollar figure', () => {
       const left = cardView(project(), preparing, null, false, NOW).progress?.left;
       expect(left).toBeTruthy();
       expect(html).toMatch(new RegExp(`data-testid="progress-left">[^<]*${left}`));
       expect(html).toContain('data-testid="progress-note"');
-      expect(html).toMatch(/data-testid="progress-cost">[^<]*1\.20/);
+      expect(html).not.toContain('data-testid="progress-cost"');
+      expect(html).not.toContain('$');
       expect(html.match(/data-testid="stop-build"/g)).toHaveLength(1);
       expect(html).not.toContain('data-testid="cancel-index"');
     });
@@ -679,7 +715,7 @@ describe('the project card', () => {
     });
 
     it('draws no list element when there are no rows', () => {
-      const view = { rows: [], left: null, cost: null, note: false };
+      const view = { rows: [], left: null, note: false };
       expect(renderToStaticMarkup(React.createElement(ProgressRows, { view }))).not.toContain('<ol');
     });
   });
@@ -751,6 +787,17 @@ describe('the project card', () => {
     const idle = card(project(), status());
     expect(present(idle, 'remove-project-yes')).toBe(false);
     expect(present(idle, 'remove-project-no')).toBe(false);
+  });
+
+  it('on a Mac the remove question says this Mac', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'darwin' } };
+    try {
+      const html = card(project(), status(), { confirm: 'remove' });
+      expect(html).toMatch(/on this Mac/);
+      expect(html).not.toMatch(/on this PC/);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
   });
 });
 

@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { CANARY } from '../helpers/fixture-project';
+import { screenShareHiding } from '../../src/shared/platform';
 import { MSG_AGREE_RUNNING } from '../../src/shared/constants';
 import { MEETING_RUNNING } from '../../src/main/services/project/consent-text';
 import { IPC } from '../../src/shared/ipc-channels';
@@ -17,6 +18,8 @@ import {
   bootMeetingApp,
   built,
   launchApp,
+  launchFullscreenMacApp,
+  macOnScreenWindows,
   mainPage,
   closeBarWindow,
   expectMeetingOver,
@@ -100,6 +103,7 @@ test.describe('meeting path', () => {
       await test.step('the window facts while listening', async () => {
         const state = await barState(app);
         expect(state).toMatchObject({ visible: true, alwaysOnTop: true, focusable: false, minimized: false });
+        if (process.platform === 'darwin') expect(state!.visibleOnAllWorkspaces).toBe(true);
         expect((await mainWindowState(app)).visible).toBe(false); // the main window hides once the app is listening
       });
 
@@ -109,8 +113,94 @@ test.describe('meeting path', () => {
           onTop: win.isAlwaysOnTop(),
           minimizable: win.isMinimizable(),
         }));
-        expect(facts).toEqual({ onTop: true, minimizable: false });
+        expect(facts).not.toBeNull();
+        expect(facts!.onTop).toBe(true);
+        if (process.platform === 'linux') {
+          await onBarWindow(app, (win) => win.minimize());
+          await expect
+            .poll(
+              () =>
+                onBarWindow(app, (win) => ({
+                  minimized: win.isMinimized(),
+                  visible: win.isVisible(),
+                })),
+              { timeout: 2_000 },
+            )
+            .toEqual({ minimized: false, visible: true });
+          expect(await main.evaluate(() => window.howdunnit.meetingStatus())).toMatchObject({ state: 'listening' });
+        } else {
+          expect(facts!.minimizable).toBe(false);
+        }
+        if (process.platform === 'darwin') {
+          await app.evaluate(({ app: electronApp }) => electronApp.hide());
+          await expect
+            .poll(
+              () =>
+                onBarWindow(app, (win) => ({
+                  minimized: win.isMinimized(),
+                  visible: win.isVisible(),
+                })),
+              { timeout: 2_000 },
+            )
+            .toEqual({ minimized: false, visible: true });
+          expect(await main.evaluate(() => window.howdunnit.meetingStatus())).toMatchObject({ state: 'listening' });
+        }
       });
+
+      if (process.platform === 'darwin') {
+        await test.step('macOS: the bar stays in the system window list over another app in native full screen', async () => {
+          const fsDir = tempDir('howdunnit-mac-fs-');
+          const otherApp = await launchFullscreenMacApp(fsDir);
+          let otherPid = 0;
+          try {
+            await otherApp.firstWindow();
+            const appPid = await app.evaluate(() => process.pid);
+            otherPid = await otherApp.evaluate(() => process.pid);
+            const barBounds = (await barState(app))!.bounds;
+            await otherApp.evaluate(({ app: otherElectron, BrowserWindow }) => {
+              otherElectron.focus({ steal: true });
+              const win = BrowserWindow.getAllWindows()[0]!;
+              win.show();
+              win.focus();
+              win.setFullScreen(true);
+            });
+            await expect
+              .poll(
+                () =>
+                  otherApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isFullScreen() ?? false),
+                { timeout: 15_000 },
+              )
+              .toBe(true);
+            await expect
+              .poll(
+                () => macOnScreenWindows(fsDir).some((w) => w.pid === otherPid && w.width >= 600 && w.height >= 400),
+                { timeout: 15_000 },
+              )
+              .toBe(true);
+            await bar.waitForTimeout(500);
+            const onScreen = macOnScreenWindows(fsDir);
+            expect(onScreen.some((w) => w.pid === otherPid && w.width >= 600 && w.height >= 400)).toBe(true);
+            expect(
+              onScreen.some(
+                (w) =>
+                  w.pid === appPid &&
+                  w.layer > 0 &&
+                  Math.abs(w.width - barBounds.width) <= 4 &&
+                  Math.abs(w.height - barBounds.height) <= 4,
+              ),
+            ).toBe(true);
+          } finally {
+            await otherApp.close();
+            if (otherPid > 0) {
+              await expect
+                .poll(() => macOnScreenWindows(fsDir).some((w) => w.pid === otherPid), { timeout: 10_000 })
+                .toBe(false)
+                .catch(() => undefined);
+            }
+            removeTempDir(fsDir);
+          }
+        });
+      }
 
       await test.step('the main window cannot start a second meeting or agree to one', async () => {
         const result = await main.evaluate(() =>
@@ -270,7 +360,8 @@ test.describe('meeting path', () => {
         .toMatchObject({ state: 'listening', pcOn: true, pcUnavailable: true });
       await expect(bar.getByTestId('meeting-notice')).toBeVisible(); // the bar says the PC audio failed
       await expect(bar.getByTestId('pc-control')).toHaveAttribute('data-state', 'unavailable');
-      await expect(bar.getByTestId('pc-control')).toHaveAttribute('aria-label', 'Try PC audio again');
+      const audio = process.platform === 'darwin' ? 'Mac audio' : 'PC audio';
+      await expect(bar.getByTestId('pc-control')).toHaveAttribute('aria-label', `Try ${audio} again`);
       expect(await barCount(app)).toBe(1);
       await expect(bar.getByTestId('meeting-stop')).toBeVisible();
       // Pressing the control tries the capture again, and only a capture that runs switches the PC audio on and clears the fact and the line.
@@ -285,7 +376,7 @@ test.describe('meeting path', () => {
       await expect
         .poll(() => main.evaluate(() => window.howdunnit.meetingStatus()))
         .toMatchObject({ state: 'listening', pcOn: false });
-      await expect(bar.getByTestId('pc-control')).toHaveAttribute('aria-label', 'Switch PC audio on');
+      await expect(bar.getByTestId('pc-control')).toHaveAttribute('aria-label', `Switch ${audio} on`);
       await pressEnd(bar);
       await expectMeetingOver(app, main);
     } finally {
@@ -300,8 +391,15 @@ test.describe('meeting path', () => {
     const protectedNow = () => onBarWindow(app, (win) => win.isContentProtected());
     try {
       await openStartScreen(main);
-      for (const id of ['meeting-microphone', 'meeting-auto-answer', 'meeting-hide-from-share'])
+      const hiding = screenShareHiding(await main.evaluate(() => window.howdunnit.hostPlatform()));
+      for (const id of ['meeting-microphone', 'meeting-auto-answer'])
         await expect(main.getByTestId(id), id).toHaveAttribute('aria-checked', 'false');
+      if (hiding === 'unavailable') {
+        await expect(main.getByTestId('meeting-hide-from-share')).toHaveCount(0);
+        await expect(main.getByTestId('screen-share-hiding')).toHaveAttribute('data-state', 'unavailable');
+      } else {
+        await expect(main.getByTestId('meeting-hide-from-share')).toHaveAttribute('aria-checked', 'false');
+      }
       const map = main.getByTestId('meeting-disclosure');
       await expect(map).toContainText('Fake speech'); // the map names the speech service the audio goes to
       await expect(main.getByTestId('meeting-note')).toBeVisible();
@@ -318,19 +416,30 @@ test.describe('meeting path', () => {
       expect(await protectedNow()).toBe(false);
       await pressEnd(bar);
       await expectMeetingOver(app, main);
-      // Switched on before the next meeting, it is remembered and the bar is left out of capture.
-      await openStartScreen(main);
-      await main.getByTestId('meeting-hide-from-share').click();
-      await expect(main.getByTestId('meeting-hide-from-share')).toHaveAttribute('aria-checked', 'true');
-      await expect(main.getByTestId('meeting-agree')).toBeEnabled();
-      expect((await main.evaluate(() => window.howdunnit.settingsGet())).meeting.hideFromScreenShare).toBe(true);
-      bar = await agreeAndListen(app, main);
-      expect(await protectedNow()).toBe(true);
-      // The bar cannot change it: its settings patch is refused, and the window keeps the agreed value.
+      // Where hiding is available, switching it on is remembered and the bar is left out of capture.
+      // Where it is not, a stored "on" is still not applied to the window.
+      if (hiding === 'unavailable') {
+        await main.evaluate(() => window.howdunnit.settingsSet({ meeting: { hideFromScreenShare: true } }));
+        await openStartScreen(main);
+        await expect(main.getByTestId('meeting-hide-from-share')).toHaveCount(0);
+        bar = await agreeAndListen(app, main);
+        // On Linux isContentProtected() is always false, so this is not proof the call was skipped.
+        // overlay-platform.test.ts:98-107 is the guard that setContentProtection is not called.
+        expect(await protectedNow()).toBe(false);
+      } else {
+        await openStartScreen(main);
+        await main.getByTestId('meeting-hide-from-share').click();
+        await expect(main.getByTestId('meeting-hide-from-share')).toHaveAttribute('aria-checked', 'true');
+        await expect(main.getByTestId('meeting-agree')).toBeEnabled();
+        expect((await main.evaluate(() => window.howdunnit.settingsGet())).meeting.hideFromScreenShare).toBe(true);
+        bar = await agreeAndListen(app, main);
+        expect(await protectedNow()).toBe(true);
+      }
+      // The bar's page cannot change the screen-share setting. Same refusal on every system.
       await expect(
         bar.evaluate(() => window.howdunnit.settingsSet({ meeting: { hideFromScreenShare: false } } as never)),
       ).rejects.toThrow();
-      expect(await protectedNow()).toBe(true);
+      if (hiding !== 'unavailable') expect(await protectedNow()).toBe(true);
       await pressEnd(bar);
       await expectMeetingOver(app, main);
     } finally {
@@ -400,6 +509,7 @@ test.describe('meeting path', () => {
     test.setTimeout(240_000);
     const { app, main, cleanup } = await bootMeetingApp('silent');
     const protectedNow = () => onBarWindow(app, (win) => win.isContentProtected());
+    const hiding = screenShareHiding(await main.evaluate(() => window.howdunnit.hostPlatform()));
     const hideChoice = () =>
       main.evaluate(() => window.howdunnit.settingsGet().then((s) => s.meeting.hideFromScreenShare));
     const write = (hide: boolean) =>
@@ -421,16 +531,20 @@ test.describe('meeting path', () => {
       await pressEnd(bar);
       await expectMeetingOver(app, main);
 
-      // Once the meeting is over the write is accepted, and the next bar is left out of capture.
+      // Once the meeting is over the write is accepted. The next bar is left out of capture only where hiding is available.
       expect(await write(true)).toBe('written');
       expect(await hideChoice()).toBe(true);
       bar = await startMeeting(app, main);
-      expect(await protectedNow()).toBe(true);
+      // On Linux isContentProtected() is always false, so this is not proof the call was skipped.
+      // overlay-platform.test.ts:98-107 is the guard that setContentProtection is not called.
+      expect(await protectedNow()).toBe(hiding !== 'unavailable');
 
-      // And back the other way: refused during the meeting, the running bar stays protected, the next bar is not.
+      // Refused during the meeting: the stored choice stays, and so does the protection this system applied.
       expect(await write(false)).not.toBe('written');
       expect(await hideChoice()).toBe(true);
-      expect(await protectedNow()).toBe(true);
+      // On Linux isContentProtected() is always false, so this is not proof the call was skipped.
+      // overlay-platform.test.ts:98-107 is the guard that setContentProtection is not called.
+      expect(await protectedNow()).toBe(hiding !== 'unavailable');
       await pressEnd(bar);
       await expectMeetingOver(app, main);
       expect(await write(false)).toBe('written');
@@ -625,7 +739,7 @@ test.describe('meeting path', () => {
       await expect.poll(testWindows, { timeout: 10_000 }).toBe(1);
       // The fake microphone beeps: the block shows it heard, from what the hidden window reported.
       await expect(main.getByTestId('audio-heard-mic')).toHaveText('Microphone heard', { timeout: 30_000 });
-      // PC audio: with no sound playing it is either not heard yet (the hint) or could not be opened on a machine with no sound device.
+      // This launch supplies silent PC audio, so the check offers that row on every host.
       await expect(
         main
           .getByTestId('audio-hint-pc')

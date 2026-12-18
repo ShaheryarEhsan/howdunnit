@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { ClaudeCodeSource } from '../../../../../src/main/brain/index/sources/claude-code';
 import type { SessionFile } from '../../../../../src/main/brain/index/sources/types';
 import { SECRET_MARK } from '../../../../../src/main/brain/index/sources/constants';
+import { OUTSIDE_MARK } from '../../../../../src/main/brain/index/sources/exchanges';
 
 const P = 'C:\\work\\example';
 let n = 0;
@@ -85,6 +86,42 @@ describe('ClaudeCodeSource.parse', () => {
       ['title', 'Session: Queue migration'],
     ]);
     expect(title).toBe('Queue migration');
+  });
+
+  it('keeps a timestamp tag and a system notification in a Claude prompt', async () => {
+    const raw =
+      '<timestamp>noon</timestamp>\n<system_notification>ping</system_notification>\n<user_query>keep this</user_query>\nKeep the tags.';
+    const parsed = await parse(
+      file([
+        rec({ type: 'user', message: { content: raw } }),
+        rec({ type: 'assistant', message: { content: [{ type: 'text', text: 'Noted.' }] } }),
+      ]),
+    );
+    const docs = parsed.docs.map((doc) => doc.text).join('\n');
+    const prompt = parsed.exchanges.map((row) => row.userText).join('\n');
+    expect(docs).toContain('<timestamp>noon</timestamp>');
+    expect(docs).toContain('<system_notification>ping</system_notification>');
+    expect(prompt).toContain('<timestamp>noon</timestamp>');
+    expect(prompt).toContain('<system_notification>ping</system_notification>');
+    expect(docs).toContain('<user_query>keep this</user_query>');
+    expect(prompt).toContain('<user_query>keep this</user_query>');
+    expect(prompt).toContain('Keep the tags.');
+  });
+
+  it('keeps a system notification in the middle of a Claude session on its own exchange', async () => {
+    const notice = '<system_notification>The user switched files.</system_notification>';
+    const parsed = await parse(
+      file([
+        rec({ type: 'user', message: { content: 'Why did we move off Redis?' } }),
+        rec({ type: 'assistant', message: { content: [{ type: 'text', text: 'Redis lost jobs.' }] } }),
+        rec({ type: 'user', message: { content: notice } }),
+        rec({ type: 'assistant', message: { content: [{ type: 'text', text: 'Noted the switch.' }] } }),
+      ]),
+    );
+    expect(parsed.exchanges).toHaveLength(2);
+    expect(parsed.exchanges[0]?.replyText).toBe('Redis lost jobs.');
+    expect(parsed.exchanges[1]?.userText).toContain(notice);
+    expect(parsed.exchanges[1]?.replyText).toBe('Noted the switch.');
   });
 
   it('does not index thinking blocks', async () => {
@@ -589,5 +626,59 @@ describe('ClaudeCodeSource.parse', () => {
       inProjectDir: true,
     });
     expect(p.docs.map((d) => d.text)).toEqual(['Assistant: Checked.']);
+  });
+});
+
+describe('POSIX tool paths', () => {
+  const root = '/home/someone/project-A';
+  const line = (uuid: string, body: Record<string, unknown>): string =>
+    JSON.stringify({ cwd: root, timestamp: '2026-10-01T10:00:00Z', uuid, ...body });
+  const use = (id: string, name: string, input: Record<string, unknown>): string =>
+    line(id, { type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
+  const result = (id: string, content: string): string =>
+    line(`${id}r`, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+
+  it('reduces a Read, an MCP file URI and a Users file URI outside the project', async () => {
+    const { docs } = await new ClaudeCodeSource(tempDir('cc-posix-')).parse(
+      file([
+        use('m1', 'mcp__fs__read_text_file', { uri: 'file:///home/someone/other/x.md' }),
+        result('m1', 'OTHER-MCP'),
+        use('u1', 'Read', { file_path: 'file:///Users/someone/other/x.txt' }),
+        result('u1', 'OTHER-USERS'),
+        use('r1', 'Read', { file_path: '/home/someone/other/notes.txt' }),
+        result('r1', 'OTHER-READ'),
+        use('i1', 'Read', { file_path: 'file:///home/someone/project-A/src/a.ts' }),
+        result('i1', 'INSIDE-READ'),
+      ]),
+      [root],
+    );
+    const texts = docs.filter((d) => d.kind === 'action').map((d) => d.text);
+    expect(texts[0]).toBe(`mcp__fs__read_text_file\n${OUTSIDE_MARK}`);
+    expect(texts[1]).toBe(`Read\n${OUTSIDE_MARK}`);
+    expect(texts[2]).toBe(`Read\n${OUTSIDE_MARK}`);
+    expect(texts.join('\n')).not.toContain('OTHER-MCP');
+    expect(texts.join('\n')).not.toContain('OTHER-USERS');
+    expect(texts.join('\n')).not.toContain('OTHER-READ');
+    expect(texts[3]).toContain('INSIDE-READ');
+  });
+
+  it('reduces a localhost file URI and a URI whose host is not localhost', async () => {
+    const { docs } = await new ClaudeCodeSource(tempDir('cc-host-')).parse(
+      file([
+        use('l1', 'Read', { file_path: 'file://localhost/home/someone/other/x.md' }),
+        result('l1', 'OTHER-LOCALHOST'),
+        use('h1', 'mcp__fs__read_text_file', { uri: 'file://server/share/x.md' }),
+        result('h1', 'OTHER-HOST'),
+        use('i1', 'Read', { file_path: 'file://Localhost/home/someone/project-A/src/a.ts' }),
+        result('i1', 'INSIDE-LOCALHOST'),
+      ]),
+      [root],
+    );
+    const texts = docs.filter((d) => d.kind === 'action').map((d) => d.text);
+    expect(texts[0]).toBe(`Read\n${OUTSIDE_MARK}`);
+    expect(texts[1]).toBe(`mcp__fs__read_text_file\n${OUTSIDE_MARK}`);
+    expect(texts.join('\n')).not.toContain('OTHER-LOCALHOST');
+    expect(texts.join('\n')).not.toContain('OTHER-HOST');
+    expect(texts[2]).toContain('INSIDE-LOCALHOST');
   });
 });

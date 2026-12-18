@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { IndexProgress } from '../../../../src/shared/types';
 import { IndexCancelledError, UserFacingError } from '../../../../src/main/ipc/user-facing-error';
 import {
+  PlanNeededError,
   ProjectConnect,
   type ConnectDeps,
   MSG_CONNECT_BUSY,
@@ -299,5 +300,40 @@ describe('ProjectConnect guards', () => {
     expect(b.d.report).not.toHaveBeenCalled();
     expect(JSON.stringify(err.mock.calls)).not.toContain('secret');
     err.mockRestore();
+  });
+});
+
+describe('an account with no plan yet', () => {
+  it('is told to choose a plan, and nothing is read, indexed or built', async () => {
+    const { d, calls } = deps({ planNeeded: vi.fn(async () => true), planGate: vi.fn(async () => 'No room.') });
+    const c = new ProjectConnect(d);
+    await expect(prep(c)).rejects.toBeInstanceOf(PlanNeededError);
+    expect(d.index).not.toHaveBeenCalled();
+    expect(d.planGate).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+    expect(c.inFlight).toBe(false);
+  });
+
+  it('an account with a plan goes on', async () => {
+    const { d } = deps({ planNeeded: vi.fn(async () => false) });
+    await prep(new ProjectConnect(d));
+    expect(d.index).toHaveBeenCalled();
+  });
+});
+
+describe('the plan gate before reading', () => {
+  it('a refusal shows its sentence and nothing is read, indexed or built', async () => {
+    const { d, calls } = deps({ planGate: vi.fn(async () => 'No room.') });
+    const c = new ProjectConnect(d);
+    await expect(prep(c)).rejects.toThrow('No room.');
+    expect(d.index).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+    expect(c.inFlight).toBe(false);
+  });
+
+  it('no gate or no refusal goes on as before', async () => {
+    const { d } = deps({ planGate: vi.fn(async () => null) });
+    await prep(new ProjectConnect(d));
+    expect(d.index).toHaveBeenCalled();
   });
 });

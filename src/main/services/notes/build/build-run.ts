@@ -61,6 +61,8 @@ export interface HistoryTally {
   leftOut: number;
   /** Set when a history pass gave up on a rate limit or an overload: the rest of the history is left for the next build. */
   busy: boolean;
+  /** Set when a history pass was refused by the account server for a reason waiting does not cure: the build ends with that reason. */
+  refused?: string;
   /** Pieces the passes have read so far, counted as each pass last reported them, so a pass that throws still counts against the 150. */
   piecesRead: number;
   /** The result of each pass; `historyPass` in the result is the two added together. */
@@ -102,6 +104,8 @@ export class BuildRun {
   readonly concurrency: { start: number; now: number };
   stage: StageName = 'map';
   refresh: { done: number; total: number; files: string[] } | null = null;
+  /** Topic pages left out of this build because the plan had no room for them. */
+  pagesCut = 0;
   ready = false;
   /** Replaced when the build begins, by the rows it expects. */
   rows: StageRows = createStageRows([]);
@@ -232,7 +236,7 @@ export class BuildRun {
     if (reason !== 'finished') this.keepSpent();
     const pages = this.counts();
     // A stop in the middle of a build says how far the notes got.
-    const base = message ?? STOP_MESSAGES[reason as Exclude<StopReason, 'finished' | 'error'>] ?? '';
+    const base = message ?? STOP_MESSAGES[reason as Exclude<StopReason, 'finished' | 'error' | 'plan-pages'>] ?? '';
     const progressed =
       ctx !== null &&
       pages.planned > 0 &&

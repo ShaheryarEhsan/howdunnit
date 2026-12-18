@@ -75,7 +75,10 @@ function setup(over: { mic?: (arg: unknown) => Promise<unknown>; display?: () =>
 
 describe('the options in the page address', () => {
   it('reads the microphone flag and a device id', () => {
-    expect(parseOptions('#mic=1&dev=abc%20d')).toEqual({ microphone: true, micDeviceId: 'abc d' });
+    expect(parseOptions('#mic=1&dev=abc%20d')).toEqual({
+      microphone: true,
+      micDeviceId: 'abc d',
+    });
     expect(parseOptions('mic=1')).toEqual({ microphone: true, micDeviceId: null });
     expect(parseOptions('#mic=0&dev=abc')).toEqual({ microphone: false, micDeviceId: null });
   });

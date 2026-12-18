@@ -4,6 +4,7 @@ import type { Plugin } from 'vite';
 import { resolve } from 'path';
 import { PROD_CSP, devCsp } from './src/shared/csp';
 import { copyGrammarsPlugin } from './scripts/copy-grammars.mjs';
+import { serverOriginFor } from './src/shared/server-origin';
 
 // Dev server only: relax the page policy just enough for Vite (inline refresh
 // preamble, HMR websocket). Built pages keep the strict policy untouched.
@@ -16,10 +17,33 @@ const devServerCsp = (): Plugin => ({
   },
 });
 
+// Which build this is, fixed when the app is built (see src/shared/flavour.ts).
+const flavour = process.env.HOWDUNNIT_FLAVOUR === 'store' ? 'store' : 'github';
+const define = { __HOWDUNNIT_FLAVOUR__: JSON.stringify(flavour) };
+
+// The account server's address, fixed at build time: the Store build's default, or the one a staging build names in HOWDUNNIT_SERVER_URL.
+// The GitHub build has none. Only the main process uses it.
+const mainDefine = {
+  ...define,
+  __HOWDUNNIT_SERVER_ORIGIN__: JSON.stringify(serverOriginFor(flavour, process.env.HOWDUNNIT_SERVER_URL) ?? ''),
+};
+
+// Where the build is written. Always out/ (the folder the installer packs) except for the Store build the end-to-end tests launch,
+// which tests/e2e/global-setup.ts makes into its own folder so a Store flavour can never be left where the installer reads.
+const outRoot = process.env.HOWDUNNIT_OUT_DIR;
+if (outRoot !== undefined && !/^[A-Za-z0-9_-]+$/.test(outRoot))
+  throw new Error('HOWDUNNIT_OUT_DIR must be a plain folder name (letters, digits, dash, underscore), not a path.');
+const outDirOf = (part: string): { outDir?: string } => (outRoot ? { outDir: resolve(__dirname, outRoot, part) } : {});
+
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin(), copyGrammarsPlugin()],
+    define: mainDefine,
+    plugins: [
+      externalizeDepsPlugin(),
+      copyGrammarsPlugin(outRoot ? resolve(__dirname, outRoot, 'main', 'grammars') : undefined),
+    ],
     build: {
+      ...outDirOf('main'),
       rollupOptions: {
         // Rule: a module imported by both test entries would land in out/main/chunks, which ships. Keep every file
         // under tests/e2e/app and tests/built/app used by one entry only; tests/built/packaged-files.test.ts scans the
@@ -38,13 +62,17 @@ export default defineConfig({
     },
   },
   preload: {
+    define,
     // A sandboxed preload can only require('electron'). It imports channel names from
     // shared/ipc-channels.ts, which has no imports, so nothing else is left to bundle.
     plugins: [externalizeDepsPlugin()],
+    build: outDirOf('preload'),
   },
   renderer: {
+    define,
     plugins: [react(), devServerCsp()],
     build: {
+      ...outDirOf('renderer'),
       rollupOptions: {
         input: {
           overlay: resolve(__dirname, 'src/renderer/overlay/index.html'),

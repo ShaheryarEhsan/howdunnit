@@ -11,10 +11,13 @@ import type {
   ToolSet,
 } from 'ai';
 import type { z } from 'zod';
+import { AccountRefusal } from '../../../shared/account-reasons';
 import type { Usage } from '../../../shared/types';
 import { ollamaUrls } from '../../../shared/provider-endpoints';
-import type { ProviderId } from '../../../shared/providers';
+import { howdunnitSpec } from '../../../shared/provider-specs/howdunnit';
+import { isAccountProviderId, type ProviderId } from '../../../shared/providers';
 import { PROVIDER_HOSTS } from './hosts';
+import { noRedirectFetch } from './no-redirect-fetch';
 import type { ProviderCapabilities } from './provider';
 import { makeUsage } from './prices';
 import { strictJsonSchema } from './strict-schema';
@@ -94,6 +97,8 @@ export interface RunAgentOptions {
    * so the growing conversation is read from the cache. Two breakpoints per request, the limit is 4.
    */
   cache?: boolean;
+  /** Extra request headers for every call of the run. Sent only to the account provider; any other provider ignores them. */
+  headers?: Record<string, string>;
 }
 
 export interface RunAgentResult {
@@ -156,6 +161,8 @@ function safeErrorMessage(err: unknown, apiKey: string): string {
 }
 
 function needKey(o: RunAgentOptions): string {
+  // The account's token is a sign-in, not a key the person types: its absence is the server's own `not_signed_in`.
+  if (!o.apiKey && isAccountProviderId(o.provider)) throw new AccountRefusal('not_signed_in');
   if (!o.apiKey) throw new Error(`An API key is required for ${o.provider}.`);
   return o.apiKey;
 }
@@ -170,6 +177,13 @@ function needUrl(o: RunAgentOptions): string {
  * key or address comes before the provider's package is loaded.
  */
 const MODEL_FACTORIES: Record<ProviderId, (o: RunAgentOptions) => Promise<LanguageModel>> = {
+  // The account provider's agent loop goes through our gateway at the address the context names; there is no default host, and a
+  // redirect fails the request rather than carrying the session token on.
+  howdunnit: async (o) => {
+    const apiKey = needKey(o);
+    const baseURL = needUrl(o) + howdunnitSpec.apiPath;
+    return (await import('@ai-sdk/anthropic')).createAnthropic({ apiKey, baseURL, fetch: noRedirectFetch })(o.model);
+  },
   anthropic: async (o) => {
     const apiKey = needKey(o);
     return (await import('@ai-sdk/anthropic')).createAnthropic({ apiKey, baseURL: PROVIDER_HOSTS.anthropic })(o.model);
@@ -290,6 +304,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     abortSignal: opts.signal,
     maxRetries: opts.maxRetries,
     maxOutputTokens: opts.maxOutputTokens,
+    ...(opts.headers && isAccountProviderId(opts.provider) ? { headers: opts.headers } : {}),
     ...(!opts.capabilities.cachedAgentSteps || opts.cache === false ? {} : { prepareStep: cachedStep }),
     // The Responses API stores requests by default; notes builds send project files, so ask OpenAI not to keep them.
     ...(opts.capabilities.storeOptOut ? { providerOptions: { openai: { store: false } } } : {}),

@@ -1,8 +1,10 @@
-import React, { useId, useState } from 'react';
-import type { Reference } from '../../shared/types';
+import React, { useId, useReducer, useState } from 'react';
+import type { FeedbackRating, Reference } from '../../shared/types';
+import { accountAvailable } from '../../shared/flavour';
 import { Icon, Mark } from './design/Icon';
 import { holdBack, liveStatus, statusLine, STATUS_CUT_SHORT, type AskState, type AskStatus } from './ask-state';
 import { answerCopyText, cleanIpcError } from './format';
+import { feedbackReducer, NO_FEEDBACK, type FeedbackState } from './feedback-state';
 import { renderMarkdown } from './markdown';
 import { useCopyTick } from './copy-tick';
 import { shownError, sourceLines, sourcesKey, type SourceLine } from './sources';
@@ -53,6 +55,87 @@ export function CopyActionsView({
         </span>
       )}
     </div>
+  );
+}
+
+/** The words of the notice, in the Store build whatever the provider. */
+export const AI_NOTICE = 'Answers are written by AI and can be wrong.';
+
+/** One short muted line, in the Store build only. */
+export function AiNotice(): React.JSX.Element | null {
+  if (!accountAvailable()) return null;
+  return (
+    <p className="hd-label ask-ai-notice" data-testid="ai-notice">
+      {AI_NOTICE}
+    </p>
+  );
+}
+
+const THUMBS: { rating: FeedbackRating; name: string; icon: 'thumb-up' | 'thumb-down' }[] = [
+  { rating: 'up', name: 'Good answer', icon: 'thumb-up' },
+  { rating: 'down', name: 'Bad answer', icon: 'thumb-down' },
+];
+
+/**
+ * The two thumbs under a finished answer. The chosen one shows pressed from the click on (`aria-pressed`); both are disabled while the
+ * rating travels; the tick and its accessible text appear once the server has it. The status region stays mounted so its text is announced.
+ */
+export function FeedbackView({
+  state,
+  onRate,
+}: {
+  state: FeedbackState;
+  onRate: (rating: FeedbackRating) => void;
+}): React.JSX.Element {
+  const shown = state.sending ?? state.confirmed;
+  const sent = state.sending === null && state.confirmed !== null;
+  return (
+    <div className="ask-feedback" data-testid="answer-feedback">
+      {THUMBS.map((t) => (
+        <button
+          key={t.rating}
+          type="button"
+          className="hd-iconbtn ask-feedback__btn"
+          data-testid={`feedback-${t.rating}`}
+          aria-label={t.name}
+          title={t.name}
+          aria-pressed={shown === t.rating}
+          // aria-disabled, not disabled: a disabled button drops keyboard focus, and the click is ignored while a rating travels.
+          aria-disabled={state.sending !== null ? true : undefined}
+          onClick={() => {
+            if (state.sending === null) onRate(t.rating);
+          }}
+        >
+          <Icon name={t.icon} size={18} />
+        </button>
+      ))}
+      <span role="status" className="ask-feedback__sent" data-testid="feedback-sent">
+        {sent && (
+          <>
+            <Icon name="check" size={18} />
+            <span className="hd-visually-hidden">Thanks, sent</span>
+          </>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** Sends the rating through main, which looks the answer up by this id. A failure shows nothing new: the buttons are enabled again. */
+function AnswerFeedback({ feedbackId }: { feedbackId: string }): React.JSX.Element {
+  const [state, dispatch] = useReducer(feedbackReducer, NO_FEEDBACK);
+  return (
+    <FeedbackView
+      state={state}
+      onRate={(rating) => {
+        if (state.sending !== null || state.confirmed === rating) return;
+        dispatch({ type: 'send', rating });
+        window.howdunnit.answerFeedback(feedbackId, rating).then(
+          () => dispatch({ type: 'sent', rating }),
+          () => dispatch({ type: 'failed' }),
+        );
+      }}
+    />
   );
 }
 
@@ -158,17 +241,16 @@ function Sources({
     />
   );
 }
-/** The visible status line ("Thinking…", "Dunnit in 1.4s"): the first line inside the answer card. It has no live-region role; see StatusLive. */
+/** The visible status line ("Thinking…", "Not found"): the first line inside the answer card. A finished, found answer has none. It has no live-region role; see StatusLive. */
 export function StatusLine({
   status,
   notFound,
-  elapsedMs,
 }: {
   status: AskStatus;
   notFound: string | null;
-  elapsedMs: number | null;
 }): React.JSX.Element | null {
-  const text = statusLine(status, notFound, elapsedMs);
+  if (status === 'done' && notFound === null) return null;
+  const text = statusLine(status, notFound);
   if (!text) return null;
   return (
     <div className={`hd-label${status === 'done' ? ' hd-label--edge' : ''}`} data-testid="ask-status">
@@ -184,35 +266,25 @@ export function StatusLine({
 export function StatusLive({
   status,
   notFound,
-  elapsedMs,
   cutShort = false,
 }: {
   status: AskStatus;
   notFound: string | null;
-  elapsedMs: number | null;
   cutShort?: boolean;
 }): React.JSX.Element {
   return (
     <div className="hd-visually-hidden" role="status" aria-live="polite" data-testid="ask-status-live">
-      {liveStatus(status, notFound, elapsedMs, cutShort)}
+      {liveStatus(status, notFound, cutShort)}
     </div>
   );
 }
 
-export function AnswerView({
-  state,
-  question,
-  elapsedMs = null,
-}: {
-  state: AskState;
-  question?: string;
-  elapsedMs?: number | null;
-}): React.JSX.Element | null {
+export function AnswerView({ state, question }: { state: AskState; question?: string }): React.JSX.Element | null {
   if (state.status === 'idle') return null;
   const waiting = state.status === 'working' && holdBack(state.text);
   return (
     <div className="hd-answer" role="region" aria-label="Answer" data-testid="ask-answer">
-      <StatusLine status={state.status} notFound={state.notFound} elapsedMs={elapsedMs} />
+      <StatusLine status={state.status} notFound={state.notFound} />
       {question && <p className="hd-answer__q">{question}</p>}
       {state.notFound !== null && (
         <div className="ask-notfound" data-testid="not-found">
@@ -240,11 +312,13 @@ export function AnswerView({
         </div>
       )}
       <Sources references={state.references} projectId={state.projectId} />
-      {state.status === 'done' && state.notFound === null && state.text && (
-        <CopyAnswer key={state.text} text={state.text} cutShort={state.cutShort} />
-      )}
-      {state.status === 'done' && state.cost !== null && (
-        <div className="hd-label">~${state.cost.toFixed(4)} (estimate)</div>
+      {state.status === 'done' && (state.feedbackId !== null || (state.notFound === null && state.text)) && (
+        <div className="ask-answer-actions">
+          {state.notFound === null && state.text && (
+            <CopyAnswer key={state.text} text={state.text} cutShort={state.cutShort} />
+          )}
+          {state.feedbackId !== null && <AnswerFeedback key={state.feedbackId} feedbackId={state.feedbackId} />}
+        </div>
       )}
     </div>
   );

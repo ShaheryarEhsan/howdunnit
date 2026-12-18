@@ -27,6 +27,9 @@ const NAMES: IconName[] = [
   'moon',
   'stop',
   'external',
+  'thumb-up',
+  'thumb-down',
+  'check',
 ];
 
 const render = (el: React.ReactElement): string => renderToStaticMarkup(el);

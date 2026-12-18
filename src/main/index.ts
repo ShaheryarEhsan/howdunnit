@@ -1,7 +1,20 @@
-import { app, nativeTheme, session } from 'electron';
-import { registerIpc } from './ipc';
+import { spawn } from 'node:child_process';
+import { app, dialog, nativeTheme, session, shell } from 'electron';
+import { isE2eRun } from './test-loader';
+import { enforceSandbox } from './sandbox-guard';
+import { linuxPasswordStore } from './linux-launch';
+import { runX11Relaunch, x11RelaunchPlan } from './x11-relaunch';
+import { registerIpc, meetingActive } from './ipc';
+import { notifyAccountChanged } from './ipc/account';
 import { defaultSenderPolicy } from './ipc/handle';
-import { barWatch, configureServices, getMeeting, overlayGone } from './services/registry';
+import {
+  barWatch,
+  configureServices,
+  getMeeting,
+  overlayGone,
+  provideAccount,
+  serviceOverrides,
+} from './services/registry';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { registerLlmProvider } from './services/llm/registry';
@@ -17,9 +30,19 @@ import { installDisplayMediaHandler, electronDisplayMedia } from './windows/disp
 import { configureWindows } from './windows/open-overlay';
 import { audioTest, captureGate } from './windows/audio-test';
 import { installPermissionPolicy } from './windows/permissions';
-import { mainWindowId, markQuitting, openMainWindow, showMainWindow, syncMainWindowTheme } from './windows/main-window';
-import { getOverlay } from './windows/overlay';
+import {
+  isQuitting,
+  mainWindowId,
+  markQuitting,
+  openMainWindow,
+  showMainWindow,
+  syncMainWindowTheme,
+} from './windows/main-window';
+import { getOverlay, setBarQuitting, setDarwinHideApp } from './windows/overlay';
 import { claimSingleInstance } from './windows/single-instance';
+import { wireAccount } from './services/account/wire';
+import type { AccountService } from './services/account/account-service';
+import { accountAvailable } from '../shared/flavour';
 import { applyAppIdentity } from './windows/app-identity';
 import { initSecrets, loadDevEnvFile } from './services/config/secrets';
 import { onStartupFailure } from './startup-failure';
@@ -28,8 +51,64 @@ import { settings } from './services/config/settings';
 import { warmSemantic } from './services/notes/semantic';
 import { preloadPreparation } from './services/notes/preparation-preload';
 
+// A packaged Linux app outside KDE uses the gnome keyring. An unpackaged launch does so only when
+// HOWDUNNIT_PASSWORD_STORE names it, which is how the end-to-end job overrides Playwright's basic store.
+const passwordStore = linuxPasswordStore({
+  platform: process.platform,
+  packaged: app.isPackaged,
+  env: process.env,
+});
+if (passwordStore) app.commandLine.appendSwitch('password-store', passwordStore);
+
+// A packaged Linux app that was started with the sandbox off stops here, before any window.
+// The dialog waits until the app is ready: showErrorBox before that does not appear on Linux.
+const sandboxOff = enforceSandbox({
+  platform: process.platform,
+  packaged: app.isPackaged,
+  noSandboxSwitch: app.commandLine.hasSwitch('no-sandbox'),
+  env: process.env,
+  whenReady: () => app.whenReady(),
+  log: (line) => process.stderr.write(`${line}\n`),
+  showError: (title, message) => dialog.showErrorBox(title, message),
+  exit: (code) => app.exit(code),
+});
+// Wayland does not keep the meeting bar above other windows. A packaged launch with a DISPLAY starts again under XWayland.
+const x11 = x11RelaunchPlan({
+  platform: process.platform,
+  packaged: app.isPackaged,
+  e2e: isE2eRun(process.env, app.isPackaged),
+  argv: process.argv,
+  env: process.env,
+  execPath: process.execPath,
+});
+if (!sandboxOff && x11.relaunch) {
+  runX11Relaunch(x11, {
+    env: process.env,
+    spawn,
+    relaunch: (options) => app.relaunch(options),
+    exit: (code) => app.exit(code),
+  });
+}
+
 // One copy only (the lock is per user-data folder). A second launch quits at once and starts nothing; the first comes forward.
-const primary = claimSingleInstance(app, { showMain: () => showMainWindow(), overlay: getOverlay });
+// A link found on a second launch's arguments goes to the account service once it exists (Store build only; otherwise there is none).
+setBarQuitting(isQuitting);
+setDarwinHideApp({
+  on: (_event, listener) => {
+    // Electron 45's App types omit the macOS `hide` event. `app.hide()` still emits it.
+    (app as unknown as { on: (event: 'hide', listener: () => void) => void }).on('hide', listener);
+  },
+});
+let account: AccountService | null = null;
+const primary =
+  !sandboxOff &&
+  !x11.relaunch &&
+  claimSingleInstance(app, { showMain: () => showMainWindow(), overlay: getOverlay }, (link) => {
+    void account?.acceptLink(link);
+  });
+
+// The one place the account state reaches a page: the main window is told it changed and asks for the state again.
+const onAccountChange = (): void => notifyAccountChanged();
 
 // The taskbar groups the windows under the product's icon only when the app has its own id; set it before any window is made.
 if (primary) applyAppIdentity();
@@ -56,6 +135,20 @@ app
     if (!primary) return;
     loadDevEnvFile(app.isPackaged);
     await initSecrets();
+    account = wireAccount({
+      flavourOn: accountAvailable(),
+      app,
+      rt: { isPackaged: app.isPackaged, execPath: process.execPath, argv: process.argv },
+      openExternal: (url) => {
+        const stand = serviceOverrides().openExternal; // the end-to-end build's, never set in a real run
+        return stand ? stand(url) : shell.openExternal(url);
+      },
+      fetch,
+      now: Date.now,
+      meetingActive,
+      onChange: onAccountChange,
+    });
+    provideAccount(account);
 
     // Capture (display capture for loopback audio, and the microphone) is granted to two windows only: the bar, while a meeting listens, and the
     // hidden audio test window, while it exists (a check never runs during a meeting). The main window is never granted capture; its check for audio media answers yes (names of microphones only, T30). Nothing else is ever granted.
@@ -70,7 +163,7 @@ app
     });
     installDisplayMediaHandler(session.defaultSession, electronDisplayMedia(gate.allowed, pages));
 
-    registerIpc();
+    registerIpc(account);
     // A meeting ends whenever the overlay goes away or reloads: closed, crashed, or navigated. The overlay is created on demand.
     configureWindows({
       onOverlayGone: overlayGone,

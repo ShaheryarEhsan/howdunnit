@@ -77,9 +77,24 @@ test.describe('the bar collapses to a tile', () => {
           visible: true,
           alwaysOnTop: true,
           minimized: false,
-          minimizable: false,
           focusable: false,
+          ...(process.platform === 'linux' ? {} : { minimizable: false }),
         });
+        if (process.platform === 'linux') {
+          await onBarWindow(app, (win) => win.minimize());
+          await expect
+            .poll(
+              () =>
+                onBarWindow(app, (win) => ({
+                  minimized: win.isMinimized(),
+                  visible: win.isVisible(),
+                })),
+              { timeout: 2_000 },
+            )
+            .toEqual({ minimized: false, visible: true });
+          await expect(bar.getByTestId('bar-tile')).toBeVisible();
+          expect(await main.evaluate(() => window.howdunnit.meetingStatus())).toMatchObject({ state: 'listening' });
+        }
         expect([tile.bounds.x, tile.bounds.y]).toEqual([first.bounds.x, first.bounds.y]);
       });
 

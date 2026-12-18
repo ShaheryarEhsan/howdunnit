@@ -48,6 +48,7 @@ describe('consent', () => {
     // Typed over every public member except grantConsent, so a method added to the service stops compiling until its call is listed here.
     const calls: Record<Exclude<keyof NotesService, 'grantConsent'>, () => unknown> = {
       llmGap: () => svc.llmGap(),
+      agreed: () => svc.agreed('p1'),
       usable: () => svc.usable('p1'),
       status: () => svc.status('p1'),
       stop: () => svc.stop('p1'),
@@ -55,6 +56,9 @@ describe('consent', () => {
       reportProblem: () => svc.reportProblem('p1', 'A sentence.'),
       clearProblem: () => svc.clearProblem('p1'),
       build: () => svc.build('p1'),
+      planNeeded: () => svc.planNeeded(),
+      planRefusal: () => svc.planRefusal(),
+      planGate: () => svc.planGate('p1', { connecting: true }),
       onIndexed: () => svc.onIndexed('p1', { autoStart: true }),
       forget: () => svc.forget('p1'),
       delete: () => svc.delete('p1'),

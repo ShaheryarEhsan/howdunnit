@@ -7,6 +7,7 @@ import { MAX_REFERENCE_PATH_CHARS } from './constants';
 import { AUDIO_FORMAT, AUDIO_SOURCE_TAGS, SOURCE_NAMES, isAudioFrame } from './audio';
 import { IPC } from './ipc-channels';
 import { SECRET_IDS } from './secret-ids';
+import { LOWER_UUID } from './account-listening';
 
 export { IPC } from './ipc-channels';
 export type { IpcChannel } from './ipc-channels';
@@ -116,7 +117,40 @@ export const INVOKE_ARGS = {
   ]),
   // What the audio test's hidden window measured: a level of 0 to 3 per source (null: not opened), whether each source could not be opened, and the microphones Windows lists. The audio test's window only.
   [IPC.audioTestReport]: z.tuple([audioTestReportSchema]),
+  // The Howdunnit account. Registered only in the Store build. Main window only; the four that change state are refused while a meeting runs (T26).
+  [IPC.accountStatus]: z.tuple([]),
+  // An optional intent: 'sign-up' asks the server's sign-in page to open on its create-account side.
+  [IPC.accountSignIn]: z.union([z.tuple([]), z.tuple([z.object({ intent: z.enum(['sign-up', 'sign-in']) }).strict()])]),
+  [IPC.accountPasteCode]: z.tuple([z.string().max(200)]),
+  [IPC.accountSignOut]: z.tuple([]),
+  // The project ids the confirmation listed, never anything else. Main compares them with the prepared projects as they are now.
+  [IPC.accountUse]: z.tuple([z.object({ confirmedProjectIds: z.array(z.string().max(200)).max(500) }).strict()]),
+  [IPC.accountHostedProjects]: z.tuple([]),
+  // Plans and payment. The plans are read from the server; a checkout names a plan id and a period and nothing else, and main opens the page the server names (only on creem.io).
+  [IPC.accountPlans]: z.tuple([]),
+  [IPC.accountCheckout]: z.tuple([
+    z.object({ plan: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), period: z.enum(['month', 'year']) }).strict(),
+  ]),
+  [IPC.accountBilling]: z.tuple([]),
+  // A thumb on a finished answer: the id main gave the answer (`feedbackId` of its done payload) and the rating, never any text. Store build only.
+  [IPC.answerFeedback]: z.tuple([z.string().regex(LOWER_UUID), z.enum(['up', 'down'])]),
 } as const;
+
+/** The invoke channels that exist only in the Store build. */
+export const ACCOUNT_CHANNELS = [
+  IPC.accountStatus,
+  IPC.accountSignIn,
+  IPC.accountPasteCode,
+  IPC.accountSignOut,
+  IPC.accountUse,
+  IPC.accountHostedProjects,
+  IPC.accountPlans,
+  IPC.accountCheckout,
+  IPC.accountBilling,
+] as const;
+
+/** The invoke channels that exist only in the Store build but are not the account's own: the main window and the bar may both call them. */
+export const STORE_ONLY_CHANNELS = [IPC.answerFeedback] as const;
 
 export type InvokeChannel = keyof typeof INVOKE_ARGS;
 
@@ -177,5 +211,15 @@ export const CHANNEL_AUDIENCE: Record<InvokeChannel | SendChannel, Audience> = {
   [IPC.meetingSetSource]: 'bar',
   [IPC.audioTest]: 'main',
   [IPC.audioTestReport]: 'test',
+  [IPC.accountStatus]: 'main',
+  [IPC.accountSignIn]: 'main',
+  [IPC.accountPasteCode]: 'main',
+  [IPC.accountSignOut]: 'main',
+  [IPC.accountUse]: 'main',
+  [IPC.accountHostedProjects]: 'main',
+  [IPC.accountPlans]: 'main',
+  [IPC.accountCheckout]: 'main',
+  [IPC.accountBilling]: 'main',
+  [IPC.answerFeedback]: 'either',
   [IPC.sendMeetingAudio]: 'bar',
 };

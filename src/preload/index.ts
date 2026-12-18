@@ -1,8 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { AUDIO_FORMAT, type AudioSourceTag } from '../shared/audio';
 import { IPC } from '../shared/ipc-channels';
+import type { BillingPeriod, PlanList, PrepareOutcome } from '../shared/payments';
 import type {
+  AccountResult,
+  AccountStatus,
+  AccountSignInStarted,
+  AccountUseResult,
   AnswerDone,
+  FeedbackRating,
   AnswerErrorReason,
   AnswerEvent,
   AnswerQuestion,
@@ -55,7 +61,7 @@ const api = {
 
   projectPick: (): Promise<ProjectInfo | null> => ipcRenderer.invoke(IPC.projectPick),
   projectDisclosure: (id: string): Promise<PrepareDisclosure> => ipcRenderer.invoke(IPC.projectDisclosure, id),
-  projectPrepare: (req: { projectId: string; fingerprint: string }): Promise<void> =>
+  projectPrepare: (req: { projectId: string; fingerprint: string }): Promise<PrepareOutcome> =>
     ipcRenderer.invoke(IPC.projectPrepare, req),
   projectList: (): Promise<ProjectInfo[]> => ipcRenderer.invoke(IPC.projectList),
   projectCatchUp: (id: string): Promise<CatchUpResult> => ipcRenderer.invoke(IPC.projectCatchUp, id),
@@ -68,6 +74,9 @@ const api = {
   referenceReveal: (projectId: string, path: string): Promise<void> =>
     ipcRenderer.invoke(IPC.referenceReveal, projectId, path),
   answerCopy: (text: string): Promise<void> => ipcRenderer.invoke(IPC.answerCopy, text),
+  /** Rate a finished answer by the `feedbackId` of its done payload (Store build only; the GitHub build registers no handler). */
+  answerFeedback: (feedbackId: string, rating: FeedbackRating): Promise<void> =>
+    ipcRenderer.invoke(IPC.answerFeedback, feedbackId, rating),
   askStart: (projectId: string, question: string, requestId: number): Promise<AskOutcome> =>
     ipcRenderer.invoke(IPC.askStart, projectId, question, requestId),
   askCancel: (requestId: number): Promise<void> => ipcRenderer.invoke(IPC.askCancel, requestId),
@@ -110,6 +119,31 @@ const api = {
   /** The page now draws the tile (true) or the bar (false); main sets the window's size to match. The bar only. */
   overlayCollapse: (collapsed: boolean): Promise<void> => ipcRenderer.invoke(IPC.overlayCollapse, collapsed),
   appInfo: (): Promise<AppInfo> => ipcRenderer.invoke(IPC.appInfo),
+  /** The system the app is running on. Unknown systems are reported as Linux, the row that promises the least. */
+  hostPlatform: (): string => {
+    const platform = process.platform;
+    return platform === 'win32' || platform === 'darwin' ? platform : 'linux';
+  },
+
+  /** The Howdunnit account (Store build only; the GitHub build registers none of these). Main window only. */
+  accountStatus: (): Promise<AccountStatus> => ipcRenderer.invoke(IPC.accountStatus),
+  accountSignIn: (intent?: 'sign-up' | 'sign-in'): Promise<AccountSignInStarted> =>
+    intent ? ipcRenderer.invoke(IPC.accountSignIn, { intent }) : ipcRenderer.invoke(IPC.accountSignIn),
+  accountPasteCode: (code: string): Promise<AccountResult> => ipcRenderer.invoke(IPC.accountPasteCode, code),
+  accountSignOut: (): Promise<void> => ipcRenderer.invoke(IPC.accountSignOut),
+  /** Switch the answers provider to the account, after the person confirmed the prepared projects listed by accountHostedProjects. */
+  accountUse: (confirmedProjectIds: string[]): Promise<AccountUseResult> =>
+    ipcRenderer.invoke(IPC.accountUse, { confirmedProjectIds }),
+  accountHostedProjects: (): Promise<{ id: string; name: string }[]> => ipcRenderer.invoke(IPC.accountHostedProjects),
+  /** The plans the account server offers, with their prices (Store build only). */
+  accountPlans: (): Promise<PlanList> => ipcRenderer.invoke(IPC.accountPlans),
+  /** Starts a checkout for a plan from the list; main opens Creem's page in the browser. Resolves when it has. */
+  accountCheckout: (plan: string, period: BillingPeriod): Promise<void> =>
+    ipcRenderer.invoke(IPC.accountCheckout, { plan, period }),
+  /** Opens Creem's billing page for the account's plan in the browser. */
+  accountBilling: (): Promise<void> => ipcRenderer.invoke(IPC.accountBilling),
+  /** The account state changed (signed in or out, or a token the server no longer knows was cleared). Carries no payload: ask again. */
+  onAccountChanged: (cb: () => void) => listen<void>(IPC.evAccountChanged, () => cb()),
 
   onAnswerDelta: (cb: (e: AnswerEvent<{ text: string }>) => void) => listen(IPC.evAnswerDelta, cb),
   onAnswerReference: (cb: (e: AnswerEvent<{ reference: Reference }>) => void) => listen(IPC.evAnswerReference, cb),

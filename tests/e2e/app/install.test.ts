@@ -10,6 +10,40 @@ function run(env: NodeJS.ProcessEnv = {}) {
 describe('install (the end-to-end test build)', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('passes HOWDUNNIT_E2E_CURSOR_DIR through as cursorDir and leaves it unset otherwise', () => {
+    expect(run().overrides.cursorDir).toBeUndefined();
+    expect(run({ HOWDUNNIT_E2E_CURSOR_DIR: 'C:\\cursor-fixture' }).overrides.cursorDir).toBe('C:\\cursor-fixture');
+  });
+
+  it('omits fake media switches for real loopback and adds them for synthetic or silent runs', () => {
+    for (const env of [{}, { HOWDUNNIT_E2E_AUDIO: 'synthetic' }, { HOWDUNNIT_E2E_AUDIO: 'silent' }]) {
+      const { deps } = run(env);
+      expect(deps.appendSwitch.mock.calls.map((c) => c[0])).toEqual([
+        'use-fake-device-for-media-stream',
+        'use-fake-ui-for-media-stream',
+      ]);
+    }
+    const { overrides, deps } = run({ HOWDUNNIT_E2E_AUDIO: 'loopback' });
+    expect(overrides.captureSource).toBe('loopback');
+    expect(deps.appendSwitch).not.toHaveBeenCalled();
+  });
+
+  it('stands in for the system browser only with HOWDUNNIT_E2E_OPEN_EXTERNAL=capture, and records the addresses it was given', async () => {
+    const g = globalThis as { __howdunnitOpenedUrls?: string[] };
+    delete g.__howdunnitOpenedUrls;
+    for (const v of [undefined, '', '1', 'true']) {
+      expect(
+        run(v === undefined ? {} : { HOWDUNNIT_E2E_OPEN_EXTERNAL: v }).overrides.openExternal,
+        String(v),
+      ).toBeUndefined();
+      expect(g.__howdunnitOpenedUrls).toBeUndefined();
+    }
+    const { overrides } = run({ HOWDUNNIT_E2E_OPEN_EXTERNAL: 'capture' });
+    await overrides.openExternal!('http://127.0.0.1:1/app/sign-in?challenge=c');
+    expect(g.__howdunnitOpenedUrls).toEqual(['http://127.0.0.1:1/app/sign-in?challenge=c']);
+    delete g.__howdunnitOpenedUrls;
+  });
+
   it('reads a whole number of retries from 0 to 5 and ignores anything else', () => {
     expect(run().overrides.maxRetries).toBeUndefined();
     expect(run({ HOWDUNNIT_E2E_MAX_RETRIES: '0' }).overrides.maxRetries).toBe(0);

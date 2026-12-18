@@ -1,4 +1,13 @@
 import type { BrowserWindow } from 'electron';
+import { hostPlatform } from '../platform/host';
+import {
+  applyAlwaysOnTop,
+  applyContentProtection,
+  applyFocusable,
+  applySkipTaskbar,
+  applyVisibleOnAllWorkspaces,
+} from '../platform/window-chrome';
+import { screenShareForBar } from '../../shared/platform';
 import { settings } from '../services/config/settings';
 import { createSecureWindow } from './secure-window';
 import {
@@ -44,6 +53,102 @@ let lastHeight = 0;
 let barHeight = 0;
 /** Where the bar's top-left corner was when it collapsed. The bar returns to it (moved on screen if it must be). Null while the bar is drawn. */
 let restoreAt: { x: number; y: number } | null = null;
+/** A meeting is holding the bar: hiding or minimizing it brings it back, or ends the meeting if that loops. */
+let meetingActive = false;
+/** Times the bar was brought back, so a window manager that keeps minimizing it ends the meeting instead of looping. */
+let restoreTimes: number[] = [];
+let recheck: ReturnType<typeof setTimeout> | null = null;
+let darwinHideHooked = false;
+let hideApp: { on: (event: 'hide', listener: () => void) => void } | null = null;
+
+/** The Electron app, so a macOS Hide brings the listening bar back. Registered once, from the first bar. */
+export function setDarwinHideApp(electronApp: { on: (event: 'hide', listener: () => void) => void }): void {
+  hideApp = electronApp;
+}
+
+const RESTORE_WINDOW_MS = 10_000;
+const RECHECK_MS = 500;
+
+export function barStayAction(input: {
+  superseded: boolean;
+  destroyed: boolean;
+  meetingActive: boolean;
+  quitting: boolean;
+  visible: boolean;
+  minimized: boolean;
+  now: number;
+  restores: number[];
+}): 'noop' | 'show' | 'restore' | 'both' | 'close' {
+  if (input.superseded || input.destroyed || !input.meetingActive || input.quitting) return 'noop';
+  if (input.visible && !input.minimized) return 'noop';
+  const recent = input.restores.filter((at) => input.now >= at && input.now - at < RESTORE_WINDOW_MS);
+  if (recent.length >= 3) return 'close';
+  if (input.minimized && !input.visible) return 'both';
+  if (input.minimized) return 'restore';
+  return 'show';
+}
+
+let readQuitting = (): boolean => false;
+
+/** The main process tells the bar when the app is quitting, so a close during shutdown is not treated as a hide. */
+export function setBarQuitting(read: () => boolean): void {
+  readQuitting = read;
+}
+
+function clearRecheck(): void {
+  if (recheck === null) return;
+  clearTimeout(recheck);
+  recheck = null;
+}
+
+function keepBarOnScreen(win: BrowserWindow): void {
+  const now = Date.now();
+  const action = barStayAction({
+    superseded: overlay !== null && overlay !== win,
+    destroyed: win.isDestroyed(),
+    meetingActive,
+    quitting: readQuitting(),
+    visible: win.isVisible(),
+    minimized: win.isMinimized(),
+    now,
+    restores: restoreTimes,
+  });
+  if (action === 'close') {
+    clearRecheck();
+    win.close();
+    return;
+  }
+  if (action !== 'noop') {
+    restoreTimes = [...restoreTimes.filter((at) => now - at < RESTORE_WINDOW_MS), now];
+    const platform = hostPlatform();
+    if (platform === 'win32') {
+      // On Windows, restore() pulls keyboard focus off the user's app and blur() drops focus on the taskbar.
+      // showInactive() brings a hidden or minimized bar back without taking focus.
+      win.showInactive();
+    } else {
+      const restoring = (action === 'restore' || action === 'both') && win.isMinimized();
+      if (restoring) win.restore();
+      if (action === 'show' || action === 'both') win.showInactive();
+      // restore() takes the foreground on Linux. Give it back unless the bar is asking for typed input.
+      if (platform === 'linux' && restoring && !askInputOpen && typeof win.blur === 'function') win.blur();
+    }
+  }
+  // A hide that emits no event is still caught while a meeting listens. A visible bar schedules the same check.
+  clearRecheck();
+  if (!meetingActive) return;
+  recheck = setTimeout(() => {
+    recheck = null;
+    if (!win.isDestroyed()) keepBarOnScreen(win);
+  }, RECHECK_MS);
+}
+
+function watchDarwinHide(): void {
+  if (process.platform !== 'darwin' || darwinHideHooked || !hideApp) return;
+  darwinHideHooked = true;
+  hideApp.on('hide', () => {
+    if (overlay && !overlay.isDestroyed()) keepBarOnScreen(overlay);
+  });
+}
 
 export function getOverlay(): BrowserWindow | null {
   return overlay;
@@ -78,7 +183,7 @@ export interface OverlayHooks {
  * is on screen the bar sits at Electron's ordinary always-on-top level.
  */
 function setLevel(w: BrowserWindow): void {
-  w.setAlwaysOnTop(true, mainVisible ? 'floating' : 'screen-saver');
+  applyAlwaysOnTop(w, hostPlatform(), mainVisible ? 'floating' : 'screen-saver');
 }
 
 function syncOverlayLevel(): void {
@@ -115,6 +220,9 @@ export function createOverlay(
     'overlay',
     {
       ...intended,
+      // On macOS a regular NSWindow leaves the screen when another app enters native full screen unless the app drops
+      // its Dock icon. A non-activating panel stays over full-screen spaces while keeping the Dock icon.
+      ...(hostPlatform() === 'darwin' ? { type: 'panel' as const } : {}),
       frame: false,
       transparent: true,
       alwaysOnTop: true,
@@ -128,8 +236,11 @@ export function createOverlay(
       show: false,
     },
     (w) => {
-      // The agreed choice, set before the window can be shown, either way: on excludes it from screen capture (WDA_EXCLUDEFROMCAPTURE).
-      w.setContentProtection(opts.hideFromScreenShare);
+      // The agreed choice, set before the window can be shown. Unavailable systems turn a stored "hidden" into shown
+      // and do not call content protection (T12).
+      const share = screenShareForBar(hostPlatform(), opts.hideFromScreenShare);
+      applyContentProtection(w, hostPlatform(), share.hideFromScreenShare);
+      applyVisibleOnAllWorkspaces(w, hostPlatform());
       setLevel(w);
       // Shown without activation: it must never take focus from the app the user is in.
       w.once('ready-to-show', () => {
@@ -142,6 +253,9 @@ export function createOverlay(
     cfg.appearance.theme, // carried in the URL; the overlay page itself always renders dark
   );
   overlay = win;
+  meetingActive = false;
+  restoreTimes = [];
+  clearRecheck();
   collapsed = false;
   lastHeight = intended.height;
   restoreAt = null;
@@ -156,8 +270,11 @@ export function createOverlay(
   listening = false;
   askInputOpen = false;
   win.on('restore', () => {
-    overlay?.setSkipTaskbar(true);
+    if (overlay) applySkipTaskbar(overlay, hostPlatform(), true);
   });
+  win.on('minimize', () => keepBarOnScreen(win));
+  win.on('hide', () => keepBarOnScreen(win));
+  watchDarwinHide();
   // The hooks speak for the bar that exists. An old window's late event, once a newer bar has taken its place, must neither
   // end the newer meeting nor bring the main window forward over it.
   const superseded = (): boolean => overlay !== null && overlay !== win;
@@ -166,6 +283,7 @@ export function createOverlay(
   };
   for (const event of DISPLAY_EVENTS) screen.on(event, onScreenChange);
   win.on('closed', () => {
+    clearRecheck();
     for (const event of DISPLAY_EVENTS) screen.removeListener(event, onScreenChange);
     if (overlay === win) overlay = null;
     if (superseded()) return;
@@ -273,8 +391,8 @@ export function setOverlayCollapsed(next: boolean): void {
 
 function applyFocus(): void {
   if (!overlay || overlay.isDestroyed()) return;
-  overlay.setFocusable(!listening || askInputOpen);
-  if (!overlay.isMinimized()) overlay.setSkipTaskbar(true); // setFocusable can put the window on the taskbar
+  applyFocusable(overlay, hostPlatform(), !listening || askInputOpen);
+  if (!overlay.isMinimized()) applySkipTaskbar(overlay, hostPlatform(), true); // a focus change can put the window on the taskbar
 }
 
 /** Passive while a meeting listens; focusable again when it ends. */
@@ -286,7 +404,7 @@ export function setOverlayListening(on: boolean): void {
 
 /**
  * The Ask input opens (the user chose to type) or closes. While listening, opening makes the window focusable and
- * focuses it; closing makes it passive again. On Windows setFocusable(false) moves the OS foreground to the taskbar, not back to the meeting app. When not listening the window is focusable anyway.
+ * focuses it; closing makes it passive again. On Windows making the window unfocusable moves the OS foreground to the taskbar, not back to the meeting app. When not listening the window is focusable anyway.
  */
 export function setOverlayAskInput(open: boolean): void {
   if (!overlay || overlay.isDestroyed()) return;
@@ -303,6 +421,11 @@ export function setOverlayAskInput(open: boolean): void {
  * protected for as long as it exists.
  */
 export function setOverlayMeetingActive(on: boolean): void {
+  meetingActive = on;
+  if (!on) {
+    clearRecheck();
+    return;
+  }
   if (!overlay || overlay.isDestroyed()) return;
-  if (on && (!overlay.isVisible() || overlay.isMinimized())) overlay.showInactive();
+  keepBarOnScreen(overlay);
 }

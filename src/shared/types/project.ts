@@ -49,6 +49,10 @@ export interface CoverageSummary {
   /** False when no Claude Code sessions or memory notes were found: answers rely on code only. */
   historyAvailable: boolean;
   sessionsNotUsed: number;
+  /** Chats whose text could not be read this time. Absent on a summary stored before this was counted. */
+  unreadableChats?: number;
+  /** Fixed sentences to show once, such as Cursor chats being read for the first time. Absent on an older summary. */
+  notices?: string[];
   problems: string[];
   tookMs: number;
 }
@@ -94,7 +98,7 @@ export interface PrepareDisclosure {
   estimate: { lead: string; items: string[]; note: string };
   /** Hash of the provider, the model that writes the project notes and the endpoint, made in main. The sheet sends it back with the agreement. It holds no key. */
   fingerprint: string;
-  pricing: 'known' | 'free' | 'unknown';
+  pricing: 'known' | 'free' | 'unknown' | 'included';
   hasConsent: boolean;
   /** Why "Prepare project" cannot run now (no key, no model, indexing, meeting); null when it can. */
   blocked: string | null;
@@ -115,11 +119,14 @@ export interface CatchUpResult {
   cancelled?: boolean;
 }
 
+/** What stops the answers provider from being used: a stored key, a chosen model (an address, or a provider that cannot write notes), or a sign-in to the Howdunnit account. */
+export type NotesNeeds = 'key' | 'model' | 'sign-in';
+
 export interface NotesStatus {
   /** True when the chosen answers provider cannot be used for lack of a stored key or a chosen model (the same test as the "Add an API key" and "Choose a model" sentences). Not about the project. */
   needsKey: boolean;
   /** What is missing: a stored key, or a model (an address, or a provider that cannot write notes); null when the provider is usable. `needsKey` is true exactly when this is not null. */
-  needs: 'key' | 'model' | null;
+  needs: NotesNeeds | null;
   /** The display name of the chosen answers provider. */
   keyProvider: string;
   consent: NotesConsent | null;
@@ -145,7 +152,7 @@ export interface NotesStatus {
     rows?: BuildStageRow[];
     /** True once the system page is stored, or the build has reached the ready point without writing one. */
     ready?: boolean;
-    /** True when the provider's price is known, so the spend shown is a real figure. */
+    /** True when the provider's price is known, so main's spend figure (kept for its own records) is real. */
     priced?: boolean;
     /** True when this build listed its expected stages from its first report (a first or continued build), so times left are estimates. False for a catch-up. */
     estimated?: boolean;

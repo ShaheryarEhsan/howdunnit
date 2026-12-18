@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import { tempDir } from '../../../helpers/temp';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { PathLike, Stats, StatSyncOptions } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Store } from '../../../../src/main/brain/index/store';
@@ -9,7 +11,20 @@ import { createFixtureProject } from '../../../helpers/fixture-project';
 import { MSG_FOLDER_UNREADABLE } from '../../../../src/main/services/project/project-connect';
 import { DELETE_WHILE_INDEXING, STOP_WORK_FIRST } from '../../../../src/main/services/project/projects';
 
-const h = vi.hoisted(() => ({ dir: '', picked: null as string | null }));
+const h = vi.hoisted(() => ({ dir: '', picked: null as string | null, pretendDirectory: null as string | null }));
+// addProject stats the folder. A path this test cannot create (`/home/me/app`) is reported as a directory; every other path uses the real call.
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = (await importOriginal()) as { statSync: (path: PathLike, opts?: StatSyncOptions) => Stats };
+  return {
+    ...actual,
+    statSync: (target: PathLike, opts?: StatSyncOptions) => {
+      if (h.pretendDirectory !== null && String(target) === h.pretendDirectory) {
+        return { isDirectory: () => true } as Stats;
+      }
+      return opts === undefined ? actual.statSync(target) : actual.statSync(target, opts);
+    },
+  };
+});
 vi.mock('electron', () => ({
   app: { getPath: () => h.dir, isPackaged: false },
   dialog: {
@@ -23,6 +38,7 @@ beforeEach(() => {
   base = tempDir('projects-');
   h.dir = join(base, 'userData');
   h.picked = null;
+  h.pretendDirectory = null;
   mkdirSync(h.dir, { recursive: true });
   vi.resetModules();
 });
@@ -103,6 +119,73 @@ describe('adding projects', () => {
         .map((p) => p.id),
     ).toEqual([a.id]);
     expect(() => setActiveProject('0123456789abcdef')).toThrow('Unknown project.');
+  });
+
+  it('stores /home/me/app on a posix system and refuses that string on win32', async () => {
+    h.pretendDirectory = '/home/me/app';
+    const { addProject, listProjects } = await load();
+    let message = '';
+    let entry: { id: string; name: string; path: string } | undefined;
+    try {
+      entry = addProject('/home/me/app');
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    if (process.platform === 'win32') {
+      expect(message).toBe('That folder cannot be used.');
+      expect(entry).toBeUndefined();
+      return;
+    }
+    expect(message).toBe('');
+    expect(entry?.path).toBe('/home/me/app');
+    expect(entry?.name).toBe('app');
+    expect(entry?.id).toBe(createHash('sha1').update('/home/me/app').digest('hex').slice(0, 16));
+    expect(listProjects().map((p) => p.path)).toEqual(['/home/me/app']);
+  });
+
+  it('refuses a relative path, a parent segment, an empty string, a NUL and a path over 1024 characters', async () => {
+    const { addProject } = await load();
+    const folder = join(base, 'example');
+    mkdirSync(folder);
+    const nul = String.fromCharCode(0);
+    // join() would collapse the `..` before addProject saw it. The raw string is what is refused.
+    const parent = `${folder}${process.platform === 'win32' ? '\\..\\' : '/../'}example`;
+    const refused = ['rel/dir', parent, '', '/home/me/' + nul + 'app', '/' + 'a'.repeat(1024)];
+    for (const bad of refused) {
+      let message = '';
+      try {
+        addProject(bad);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message, JSON.stringify(bad)).toBe('That folder cannot be used.');
+    }
+  });
+
+  it('refuses one more project when the other system already fills the cap, and the file keeps both of those entries', async () => {
+    const native = Array.from({ length: 48 }, (_, i) => ({
+      id: `n${i}`,
+      name: 'N',
+      path: process.platform === 'win32' ? `C:\\work\\n${i}` : `/work/n${i}`,
+    }));
+    const foreign = [0, 1].map((i) => ({
+      id: `f${i}`,
+      name: 'F',
+      path: process.platform === 'win32' ? `/home/someone/extra-${i}` : `C:\\work\\f${i}`,
+    }));
+    writeFileSync(join(h.dir, 'settings.json'), JSON.stringify({ projects: [...native, ...foreign] }));
+    const { addProject } = await load();
+    const folder = join(base, 'one-more');
+    mkdirSync(folder);
+    let message = '';
+    try {
+      addProject(folder);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toBe('Too many projects.');
+    const onDisk = JSON.parse(readFileSync(join(h.dir, 'settings.json'), 'utf8')) as { projects: { id: string }[] };
+    expect(onDisk.projects.map((p) => p.id)).toEqual([...native.map((p) => p.id), 'f0', 'f1']);
   });
 });
 

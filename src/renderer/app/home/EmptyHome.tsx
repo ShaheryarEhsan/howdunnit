@@ -6,8 +6,8 @@ import { ConnectError } from './ConnectError';
 const LOOP_PATH =
   'M34 70 C 26 26, 140 6, 232 16 C 296 24, 298 84, 238 102 C 168 122, 48 114, 20 82 C 6 62, 44 36, 96 30';
 
-/** The one place the brand's film strip is used: decorative, tilted, and running off the right edge of the window. */
-function Strip(): React.JSX.Element {
+/** The brand's film strip: decorative, tilted, and running off the right edge of the window. Used by the empty home page and the first screen. */
+export function Strip(): React.JSX.Element {
   return (
     <div className="home-empty__strip">
       <div className="hd-strip hd-strip--tilt" aria-hidden="true">
@@ -54,11 +54,17 @@ export function EmptyHome({
   connecting,
   connectError = null,
   inert = false,
+  notice = null,
+  account = false,
 }: {
   onConnect: () => void;
   connecting: boolean;
   connectError?: string | null;
   inert?: boolean;
+  /** The account banner, when the account cannot be used: above the button that would start a project. */
+  notice?: React.ReactNode;
+  /** Answers use the Howdunnit account: the time estimate then names no model. */
+  account?: boolean;
 }): React.JSX.Element {
   return (
     <div className="home-empty" data-testid="home-empty" tabIndex={-1} inert={inert}>
@@ -67,9 +73,10 @@ export function EmptyHome({
           You haven&apos;t dunnit yet.
         </h1>
         <p className="body hd-muted">
-          Connect a project folder. Howdunnit reads the code and your Claude Code history for it, and writes project
-          notes and an index of the project, ready for your meetings.
+          Connect a project folder. Howdunnit reads the code and your Claude Code and Cursor history for it, and writes
+          project notes and an index of the project, ready for your meetings.
         </p>
+        {notice}
         {/* Picks the folder, then opens the prepare sheet: the person agrees there, not here. */}
         <button
           className="hd-btn hd-btn--primary"
@@ -83,7 +90,7 @@ export function EmptyHome({
         {connectError && <ConnectError message={connectError} />}
         {/* An estimate from the builds measured so far, not a promise. */}
         <p className="hd-label">
-          {`Takes about ${TYPICAL_PREPARE_MINUTES.min} to ${TYPICAL_PREPARE_MINUTES.max} minutes for a project of ${TYPICAL_PREPARE_MINUTES.featuresMin} to ${TYPICAL_PREPARE_MINUTES.featuresMax} features (an estimate from ${TYPICAL_PREPARE_MINUTES.n} builds on Claude).`}
+          {`Takes about ${TYPICAL_PREPARE_MINUTES.min} to ${TYPICAL_PREPARE_MINUTES.max} minutes for a project of ${TYPICAL_PREPARE_MINUTES.featuresMin} to ${TYPICAL_PREPARE_MINUTES.featuresMax} features (an estimate from ${TYPICAL_PREPARE_MINUTES.n} builds${account ? '' : ' on Claude'}).`}
         </p>
       </div>
       <Strip />

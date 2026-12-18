@@ -12,9 +12,12 @@ import {
   SETTINGS_NOT_WRITTEN,
   SETTINGS_REWRITTEN,
   finishedMessage,
+  HISTORY_BUSY,
+  planPagesMessage,
 } from './messages';
 import { clampConcurrency, writePages } from './page-pool';
 import { planPages } from './page-plan';
+import { fitQueue } from './plan-fit';
 import { readHistory } from './stage-history';
 import { runMapStage } from './stage-map';
 import { writeTopicPage } from './stage-page';
@@ -141,16 +144,30 @@ export async function buildNotes(deps: NotesBuildDeps): Promise<BuildResult> {
     // when it made the planner fail: a build that was stopped did not fail.
     const stopped = bc.checkStop();
     if (stopped) return run.ended(stopped);
+    if (run.reading.refused) {
+      bc.errorCategory = run.reading.refused;
+      return run.ended('error');
+    }
     if (planned !== 'failed' && planned !== 'stored') return run.ended(planned);
     // Only a first map can fail (an update never does): with no valid functionality handed in there is nothing to write.
     if (planned === 'failed') return run.result('error', MAP_FAILED);
     const plan = planPages(run);
     if (!plan) return run.result('nothing-to-do');
     // (3) The functionality pages and the settings page, side by side.
-    if (plan.queue.length > 0) {
-      run.enter('pages', plan.queue.length);
+    // On the account the plan's room is asked once: pages that do not fit are left as they are for Continue preparing, in queue order.
+    let queue = plan.queue;
+    const room = (await deps.pageRoom?.()) ?? null;
+    if (room) {
+      const fit = fitQueue(run.tree, queue, room);
+      queue = fit.kept;
+      run.pagesCut = fit.cut.filter((j) => j.topic !== null).length;
+      const keptStale = fit.kept.filter((j) => j.topic?.status === 'stale').length;
+      if (run.refresh) run.refresh = keptStale > 0 ? { ...run.refresh, total: keptStale } : null;
+    }
+    if (queue.length > 0) {
+      run.enter('pages', queue.length);
       const t0 = Date.now();
-      const pool = await writePages(run, plan.queue);
+      const pool = await writePages(run, queue);
       run.pagesWallMs = Date.now() - t0;
       if (pool.fatal !== undefined) throw pool.fatal;
       if (pool.stop) return run.ended(pool.stop);
@@ -169,8 +186,17 @@ export async function buildNotes(deps: NotesBuildDeps): Promise<BuildResult> {
       if (stats && stats.steps > 0) run.reading.history = stats;
       const late = bc.checkStop();
       if (late) return run.ended(late);
+      if (run.reading.refused) {
+        bc.errorCategory = run.reading.refused;
+        return run.ended('error');
+      }
     }
-    if (run.reading.busy) return run.result('history-busy');
+    if (run.reading.busy)
+      return run.result(
+        'history-busy',
+        run.pagesCut > 0 ? `${HISTORY_BUSY} ${planPagesMessage(run.pagesCut)}` : undefined,
+      );
+    if (run.pagesCut > 0) return run.result('plan-pages', planPagesMessage(run.pagesCut));
     if (bc.stages.length === 0 && run.reading.decisions === null && run.reading.history === null)
       return run.result('nothing-to-do');
     const pages = run.counts();

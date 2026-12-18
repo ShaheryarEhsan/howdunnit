@@ -111,9 +111,13 @@ input.hd-field:disabled {
   color: var(--ink);
   cursor: pointer;
 }
-.app-header__home:focus-visible {
+.app-header__home--static {
+  cursor: default;
+}
+/* Inside the control, so the ring is not cut by the window's top edge. */
+.app-header button:focus-visible {
   outline: var(--stroke-crop) solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 .shell__view:has(> .app-setup) {
@@ -218,6 +222,12 @@ input.hd-field:disabled {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
+}
+.home__connect {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
 }
 .home__heading {
   margin: 0;
@@ -749,6 +759,46 @@ div.app-key-banner__text {
 .home-empty__text .display-l {
   font-size: 64px;
 }
+.home-empty__panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+}
+.home-empty__panel .app-account__waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+/* The progress dot: a small green dot that breathes while the browser page is open. It holds still for people who ask for less motion. */
+.app-account__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--safelight);
+  animation: app-account-dot 1.2s ease-in-out infinite;
+}
+@keyframes app-account-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.7);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-account__dot {
+    animation: none;
+  }
+}
+.app-account__code {
+  flex-wrap: wrap;
+}
 .home-empty__strip {
   position: absolute;
   z-index: 1;
@@ -1216,4 +1266,172 @@ div.app-key-banner__text {
 .hd-infotip:focus-within .hd-infotip__bubble {
   visibility: visible;
   opacity: 1;
+}
+.app-setup__welcome {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+}
+.app-account {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3, 12px);
+}
+.app-account__code {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+/* The account banner: the sentence, then its buttons (or the sign-in panel in their place) on one row that wraps. */
+.home__key--account {
+  align-items: center;
+}
+/* While the sign-in panel is open in place of the buttons, it hangs from the top of the sentence. */
+.home__key--account:has(.home__signin) {
+  align-items: flex-start;
+}
+/* A heading focused by the app (on entering a view) is not a control: no ring. Controls keep theirs. */
+[data-view-heading]:focus,
+[data-view-heading]:focus-visible {
+  outline: none;
+}
+.home__key-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.home__signin {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.plan-meters {
+  display: grid;
+  gap: var(--space-2);
+  margin-block: var(--space-3);
+}
+.plan-meters__title {
+  margin: 0;
+  font-size: 1em;
+}
+.plan-meters__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.plan-meter {
+  display: grid;
+  grid-template-columns: 9em 1fr 10em;
+  align-items: center;
+  gap: var(--space-2);
+}
+.plan-meter__track {
+  height: 8px;
+  background: var(--hairline);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+}
+.plan-meter__fill {
+  width: var(--fill, 0%);
+  height: 100%;
+  background: var(--safelight);
+}
+.plan-meter__text {
+  text-align: right;
+}
+
+.plan-meters__reset {
+  margin: 0;
+}
+
+/* The plan step: a dialog over a dimmed layer, like the prepare sheet. Three cards in a row that wraps, a Monthly / Yearly switch above them. */
+.plan-step {
+  width: min(880px, 100%);
+  max-height: calc(100vh - 2 * var(--space-5));
+  box-sizing: border-box;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  box-shadow: var(--shadow-film);
+}
+.plan-step__title {
+  margin: 0;
+}
+.plan-step__title:focus {
+  outline: none;
+}
+.plan-step__period {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.plan-step__choice[aria-pressed='true'] {
+  background: var(--safelight);
+  color: var(--on-safelight);
+  border-color: var(--safelight);
+}
+.plan-step__cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+}
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface-raised);
+  border: var(--stroke-hairline) solid var(--hairline);
+  border-radius: var(--radius-m);
+}
+.plan-card__name,
+.plan-card__price {
+  margin: 0;
+}
+.plan-card__name {
+  font-family: var(--font-display);
+  font-size: 20px;
+}
+.plan-card__limits {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+}
+.plan-card__choose {
+  align-self: flex-start;
+}
+.plan-step__waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+.plan-step__error {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+}
+.plan-step__actions {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+/* Settings: the plan's renewal line and the buttons under the meters. */
+.plan-billing {
+  margin: 0;
 }

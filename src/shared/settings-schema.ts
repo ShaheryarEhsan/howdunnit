@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { isStoredProjectPath } from './path-rules';
 import { addressSpecs } from './provider-endpoints';
+import { isAccountProviderId } from './providers';
 import type { DeepPartial, ProjectEntry, Settings } from './types';
 
 // Every settings patch from a renderer is parsed with settingsPatchSchema.
@@ -55,13 +57,19 @@ const overlayPatch = section({
   fontSize: z.number().int().min(8).max(32),
 });
 
+const llmFields = {
+  provider: id,
+  // Empty is allowed: a provider with no default model (Ollama, an OpenAI-compatible address) starts with none, and the screens say one is needed.
+  model: z.string().max(128),
+  maxTokens: z.number().int().min(1).max(200_000),
+  endpoints: endpointsPatch,
+};
+
 const patchShape = {
+  // A page may never pick the account provider: main does that in account:use, after the confirmation.
   llm: section({
-    provider: id,
-    // Empty is allowed: a provider with no default model (Ollama, an OpenAI-compatible address) starts with none, and the screens say one is needed.
-    model: z.string().max(128),
-    maxTokens: z.number().int().min(1).max(200_000),
-    endpoints: endpointsPatch,
+    ...llmFields,
+    provider: id.refine((v) => !isAccountProviderId(v), { message: 'chosen through account:use' }),
   }),
   stt: section({
     provider: id,
@@ -106,17 +114,19 @@ export type BarSettingsPatch = z.infer<typeof barSettingsPatchSchema>;
 export const projectEntry = z.strictObject({
   id,
   name: z.string().min(1).max(200),
-  // Drive-absolute or UNC; rejects relative paths and device namespaces (UNC question-mark and dot prefixes).
-  path: z
-    .string()
-    .max(1024)
-    .regex(/^(?:[A-Za-z]:[\\/]|\\\\[^\\?.])/, 'must be an absolute path'),
+  // A Windows drive or UNC path, or a POSIX absolute path that does not start with "//".
+  // Either shape can be stored. Main drops the shape this system cannot open when it loads the file.
+  // This schema is also loaded where process.platform may not exist, so it does not choose one.
+  path: z.string().max(1024).refine(isStoredProjectPath, 'must be an absolute path'),
 });
+
+/** Stored settings: what a page may patch, except that the answers provider may also be the account provider main chose. */
+const storedShape = { ...patchShape, llm: section(llmFields) };
 
 /** What settings.json may hold: everything a renderer can patch, plus the project list that only main writes. */
 const storedSettingsSchema = z
   .strictObject({
-    ...patchShape,
+    ...storedShape,
     projects: z.array(projectEntry).max(50),
     activeProjectId: id.nullable(),
   })

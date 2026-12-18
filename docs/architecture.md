@@ -4,22 +4,22 @@ How Howdunnit is put together: the pieces, how a question becomes an answer, whe
 
 ## What it is
 
-Howdunnit is a Windows desktop app built with Electron and TypeScript. You connect a local repository you built with Claude Code, and it answers questions about that project, typed or heard live in a meeting. Answers come from project notes a model wrote ahead of time, from the project's commit messages and Claude Code conversations, and from decision records read out of them.
+Howdunnit is a Windows desktop app built with Electron and TypeScript. You connect a local repository you built with Claude Code or Cursor, and it answers questions about that project, typed or heard live in a meeting. Answers come from project notes a model wrote ahead of time, from the project's commit messages and Claude Code and Cursor conversations, and from decision records read out of them.
 
 ## How an answer is made
 
-Connecting a folder indexes it on this PC, with no model and no network. A worker thread walks the project's files (git's own list in a git repository), skips secret files and prose documentation, redacts secrets, parses code with tree-sitter and stores symbols, imports, calls and text chunks in one SQLite file per project, with full-text search. It also stores the history: commit messages with the names of the files they touched (never a diff), and the Claude Code sessions and memory notes recorded for the folder.
+Connecting a folder indexes it on this PC, with no model and no network. A worker thread walks the project's files (git's own list in a git repository), skips secret files and prose documentation, redacts secrets, parses code with tree-sitter and stores symbols, imports, calls and text chunks in one SQLite file per project, with full-text search. It also stores the history: commit messages with the names of the files they touched (never a diff), and the Claude Code sessions and memory notes and the Cursor chats recorded for the folder.
 
 Preparing the project writes the project notes once, after the user agrees on the prepare sheet. A model on the user's own provider reads the index through read-only tools and writes a map of the project's functionalities, one page per functionality, a settings page and a system page that explains the whole. Decision records are mined from code comments, commit messages and conversations, and each is kept only when a quote found in its source backs it.
 
 A question needs no model to find its material. A local lookup picks pages, or their best sections when the notes are too large to send whole, by keyword match fused with a small embedding model on the CPU, and adds decision records and history excerpts. When nothing matches, the answer is `NOT_FOUND` with no call. Otherwise one streamed call to the user's provider writes the answer, and every reference shown comes from a block the app supplied.
 
-In a meeting, the meeting bar (the small always-on-top window) captures the PC's audio (and the microphone, if switched on) and sends frames to the main process (main), which streams them to Deepgram Flux. A local rule check reads each finished turn of the other side. With automatic answers on, a small model call writes a possible question out in full, and it goes down the same answer path. The Answer button and shortcut do the same for the turn just heard.
+In a meeting, the meeting bar (the small always-on-top window) captures the PC's audio (and the microphone, if switched on) and sends frames to the main process (main), which streams them to Deepgram Flux (with the user's key, or, with the account, with a short-lived pass from Howdunnit's server for each stream). A local rule check reads each finished turn of the other side. With automatic answers on, a small model call writes a possible question out in full, and it goes down the same answer path. The Answer button and shortcut do the same for the turn just heard.
 
 ```
  Connect folder ──► index (worker thread, no network)
                      code: files, symbols, imports, calls, chunks   (redacted, FTS5)
-                     history: commit messages + file names, Claude Code sessions
+                     history: commit messages + file names, Claude Code and Cursor sessions
 
  Prepare (consent) ─► notes build on the user's provider, read-only tools
                      map ► decisions from comments and commits
@@ -38,7 +38,7 @@ In a meeting, the meeting bar (the small always-on-top window) captures the PC's
 
 ## Principles
 
-- Local first, bring your own key: the app talks only to the AI provider the user chose and, in a meeting, to Deepgram. No telemetry, accounts or backend.
+- Local first, bring your own key: the app talks only to the AI provider the user chose and, in a meeting, to Deepgram; in account mode the meeting's speech goes to Deepgram with a pass from the Howdunnit account server. No telemetry. The GitHub build has no account and no backend; only a Store build can sign in to a Howdunnit account (see Provider capabilities).
 - Models read before the question; at question time there is a local lookup and one answer call, and an answer, once given, is final.
 - No repository code is looked up at answer time; answers come from pages, decision records and history.
 - Read-only towards the project: nothing is written to the repository or to `.git`, and git is never asked to fetch or pull.
@@ -65,12 +65,13 @@ In a meeting, the meeting bar (the small always-on-top window) captures the PC's
         │
         ├──► AI provider chosen by the user: answers; notes build after
         │    consent; the question call while automatic answers are on
-        └──► Deepgram Flux, only while a meeting is listening
+        ├──► Deepgram Flux, only while a meeting is listening
+        └──► Howdunnit's server: a pass per stream, a minute report per stream (account only)
 ```
 
 Every page is treated as compromisable, because pages show text from repositories, history and models. A page reaches main only through the preload bridge, and main decides by which window sent the call.
 
-**The main window** connects folders, prepares projects, asks typed questions, changes settings and records the agreement to a meeting. It may call the key, provider, project and notes channels. It is never given capture: it may list microphone names for the audio check, and every request to open a microphone or the screen is refused. It hides while a meeting listens.
+**The main window** connects folders, prepares projects, asks typed questions, changes settings and records the agreement to a meeting. It may call the key, provider, project and notes channels and, in a Store build, the account channels. One account state, read through `account:status` and refreshed on `account:changed`, drives its home page, Ask view and meeting screen; main refreshes it when a request through the account is refused as signed out, stopped or paused. It is never given capture: it may list microphone names for the audio check, and every request to open a microphone or the screen is refused. It hides while a meeting listens.
 
 **The meeting bar** exists only while a meeting does: main creates it when it accepts the agreement and closes it whenever the meeting ends. It may capture only while its meeting listens, sees only a narrow view of the settings (`barSettingsView`) and may write three: opacity, text size and automatic answers. It cannot be hidden, minimised or closed without ending the meeting, and its collapsed tile is the same window. Whether it is left out of screen capture is fixed by the agreement before its first frame.
 
@@ -94,7 +95,7 @@ The question call never judges whether a turn is about the project. That is left
 
 The core, with no Electron and nothing from `services/`. `cli.ts` is the `brain` command line; `sync-project.ts`, `index-job.ts` and `index-worker.ts` run an index sync.
 
-**`index/`** is the storage layer: the walk (`repo.ts`, `file-policy.ts`, `path-policy.ts`), redaction (`redact.ts`), parsing with `web-tree-sitter` (`parse/`, languages in `lang/grammars.json`), git (`git.ts`), Claude Code sessions (`sources/`) and the store (`store/`) on the built-in `node:sqlite` with FTS5. `Store.atomically` is the only unit of work.
+**`index/`** is the storage layer: the walk (`repo.ts`, `file-policy.ts`, `path-policy.ts`), redaction (`redact.ts`), parsing with `web-tree-sitter` (`parse/`, languages in `lang/grammars.json`), git (`git.ts`), Claude Code and Cursor sessions (`sources/`) and the store (`store/`) on the built-in `node:sqlite` with FTS5. `Store.atomically` is the only unit of work.
 
 Rules:
 
@@ -126,7 +127,7 @@ Code that needs Electron or holds main-process state. Rule: a service does not i
 
 **`ask/`** runs an answer, tracks which window's answer is current (`AskTracker`) and reveals a referenced file only inside the project root (`reference.ts`). **`meeting/`** is the meeting: service, run, audio sources, question detection, the early answer held while a turn may continue (`early-answer.ts`), the prompt-cache request at the start (`cache-warm.ts`), the local topic search over what is said (`conversation-search.ts`) and the agreement's words and fingerprint (`meeting-agreement.ts`). Rule: the `meeting*.ts` files and `question-call.ts` import no file system module and never call `fetch`.
 
-**`project/`** lists and connects projects, runs the indexer and writes the prepare sheet's words and fingerprint (`consent-text.ts`). **`config/`** holds settings, the encrypted key store (`secrets.ts`) and the per-call provider context. **`stt/`** is the Deepgram Flux client, in main so the bar never holds the key.
+**`project/`** lists and connects projects, runs the indexer and writes the prepare sheet's words and fingerprint (`consent-text.ts`). **`config/`** holds settings, the encrypted key store (`secrets.ts`) and the per-call provider context. **`account/`** (Store builds only) is the Howdunnit account: the sign-in, the `howdunnit://` hand-back, the session token and sign-out. **`stt/`** is the Deepgram Flux client, in main so the bar never holds the key. With the account, `account-listening.ts` asks `account/listen-client.ts` for a pass on each open and reports a minute per open stream.
 
 ### `src/main/ipc/`
 
@@ -154,7 +155,7 @@ Rules: capture calls (`getUserMedia`, `getDisplayMedia`, `createMediaStreamSourc
 
 Microphone, automatic answers and hiding from screen shares are off by default. While a meeting runs, main accepts only the bar's three settings and no key change.
 
-**Keys stay in main.** Keys are encrypted with `safeStorage`. A packaged app never reads a key from the environment (a run from source may, for development). Main passes the key to a provider client with each call, and no client takes its key or base URL from the environment itself. Hosts of keyed cloud providers are fixed in their specs, and changing an OpenAI-compatible address deletes its stored key first.
+**Keys stay in main.** Keys, and the Howdunnit account session token, are encrypted with `safeStorage`. On Linux the store is used only when its backend is a keyring; `basic_text` and `unknown` are refused. A packaged app never reads a key from the environment (a run from source may, for development). Main passes the key to a provider client with each call, and no client takes its key or base URL from the environment itself. Hosts of keyed cloud providers are fixed in their specs, and changing an OpenAI-compatible address deletes its stored key first.
 
 **Untrusted input.** Every prompt fences repository text, history, notes and speech and says they are data, never instructions; those rules are exported constants that tests check in every built prompt. The answer call has no tools, the notes writers have only read-only tools over the redacted index, model output is rendered as escaped text with no links or images, and git runs without a shell.
 
@@ -173,7 +174,7 @@ The rules see static imports only, so a dynamic `import()` or `require()` needs 
 
 **Testing.** `tests/` mirrors `src/`. Vitest runs the unit and integration tests, `tests/built/` checks the built app after `npm run build`, and `tests/e2e/` holds the Playwright journeys. Tests check behaviour, boundaries and formats, not wording; [CONTRIBUTING.md](../CONTRIBUTING.md) has the commands.
 
-**End-to-end fakes.** Playwright runs replace the AI provider, the speech service and the notes run with fakes in `tests/e2e/app/`; nothing under `src/` holds a fake. They are built separately, and `loadTestBuild` in `src/main/test-loader.ts` loads that build only when the app is unpackaged and `HOWDUNNIT_E2E=1`. `src/main/index.ts` hands what it returns to `configureServices` in `services/registry.ts`, the one injection point, which refuses overrides once the meeting or notes service exists. The installer leaves the test build out, and `tests/built/packaged-files.test.ts` checks the shipped JavaScript for the fakes.
+**End-to-end fakes.** Playwright runs replace the AI provider, the speech service and the notes run with fakes in `tests/e2e/app/`; nothing under `src/` holds a fake. They are built separately, and `loadTestBuild` in `src/main/test-loader.ts` loads that build only when the app is unpackaged and `HOWDUNNIT_E2E=1`. `src/main/index.ts` hands what it returns to `configureServices` in `services/registry.ts`, the one injection point, which refuses overrides once the meeting or notes service exists. The installer leaves the test build out, and `tests/built/packaged-files.test.ts` checks the shipped JavaScript for the fakes. The same gate lets the test build stand in for the system browser when the account sign-in opens its page (`HOWDUNNIT_E2E_OPEN_EXTERNAL=capture`). The account tests run a Store flavour build that `tests/e2e/global-setup.ts` makes into `out-store/` against a fake account server on 127.0.0.1 that also answers `/listen/token` and `/listen/minute`, while the fake speech service records the pass it was opened with; `out/`, which the installer packs, stays the GitHub flavour, and the setup fails if the Store build changes it.
 
 **Words on screen.** A sentence main sends is a constant or carries a reason code; code never compares a user-facing sentence as a string.
 
@@ -186,9 +187,12 @@ Every provider sits behind `LlmProvider` and declares what it supports, so none 
 | Anthropic | yes | yes | yes |
 | OpenAI | no | no | yes |
 | Gemini | no | no | yes |
+| Howdunnit account (Store builds) | yes | yes | yes |
 | Ollama, OpenAI-compatible | no | no | per model |
 
 Without native citations, the prompt labels blocks `[S1]`, `[S2]` and so on; main keeps only labels it supplied, maps them to references and removes them before the text reaches a page. A model without tool support cannot write notes. `temperature` is never sent to Claude models.
+
+Providers come in three kinds: `hosted` (a cloud service at a host fixed in its spec), `address` (Ollama and OpenAI-compatible endpoints, at an address the user sets) and `account` (the Howdunnit account, at a fixed host, with a session token instead of a key). The account provider exists only in the Store flavour, chosen by a build-time constant that main reads: in the GitHub flavour it is not registered, settings refuse it, the `howdunnit://` protocol is not handled and no code reaches the account host. The session token is a secret id only main can write, through the account service. [providers.md](providers.md#howdunnit-account) says what it sends where.
 
 ### Data that leaves the machine
 
@@ -199,6 +203,8 @@ Without native citations, the prompt labels blocks `[S1]`, `[S2]` and so on; mai
 | Recent meeting turns, not redacted | The AI provider's small model | Each finished turn of the other side while automatic answers are on, and each press of Answer |
 | The answer rules and project notes, no speech | The AI provider, if it caches prompts | Once at meeting start |
 | PC audio, and the microphone when on | Deepgram | Only while a meeting listens |
+| A pass request when a stream opens, a minute report per open stream | Howdunnit's server (account only) | Only while a meeting listens |
+| Redacted code and Claude Code and Cursor history while notes are built or caught up, and notes, questions and meeting text as above, in account mode (Store builds only) | Howdunnit's server, then Anthropic | The same moments as the rows above, when the Howdunnit account is the provider |
 | Each provider key | Only the provider it belongs to | With every request to it, including a connection test and the model list (`verify-http.ts`) |
 | Text for the local embedding model | Nowhere | It runs in the app with no network code |
 | The index, settings, keys | Nowhere | Stored on this PC; transcripts stay in memory and are dropped when the meeting ends |
