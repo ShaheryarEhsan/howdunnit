@@ -127,6 +127,49 @@ describe('the setup screen', () => {
   });
 });
 
+describe('the GitHub build opens like the Store build', () => {
+  const noModel = (initialStep: 1 | 2, accountListed: boolean): string =>
+    renderToStaticMarkup(
+      React.createElement(Setup, {
+        settings: { ...DEFAULT_SETTINGS, llm: { ...DEFAULT_SETTINGS.llm, provider: 'ollama', model: '' } },
+        update: async () => undefined,
+        onFinished: () => undefined,
+        initialStep,
+        accountListed,
+      }),
+    );
+
+  const heading = (html: string): string => /<h1[^>]*>([^<]*)<\/h1>/.exec(html)?.[1] ?? '';
+
+  it('the first screen has the welcome heading and the answers key fields, and no account control or wording', () => {
+    const html = setup(1);
+    expect(heading(html)).not.toBe('');
+    expect(html).toContain('data-testid="setup-next"');
+    expect(html).toContain('data-testid="llm-provider"');
+    for (const id of ['welcome-create', 'welcome-sign-in', 'welcome-own-keys', 'setup-back-welcome']) {
+      expect(html).not.toContain(id);
+    }
+    expect(html).not.toMatch(/Howdunnit account|Create account|Sign in/);
+  });
+
+  it('keeps the same page and heading from the first screen to the second, without the account', () => {
+    expect(heading(setup(2))).toBe(heading(setup(1)));
+    expect(setup(2)).toContain('data-testid="setup-finish"');
+  });
+
+  it('with the account listed, own keys keep their own page, with their own heading', () => {
+    const html = noModel(1, true);
+    expect(heading(html)).not.toBe('');
+    expect(heading(html)).not.toBe(heading(setup(1)));
+  });
+
+  it('says a missing model once, under Next, not also under the field', () => {
+    const html = noModel(1, false);
+    expect(html).toContain('data-testid="setup-next-hint"');
+    expect(html).not.toContain('data-testid="llm-model-needed"');
+  });
+});
+
 describe('KeyField', () => {
   const render = (hasKey: boolean): string =>
     renderToStaticMarkup(React.createElement(KeyField, { providerId: 'anthropic', hasKey, onSaved: () => undefined }));

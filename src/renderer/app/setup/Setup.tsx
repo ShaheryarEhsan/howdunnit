@@ -6,38 +6,22 @@ import type { SettingsProps } from '../useSettings';
 import { LlmSection } from '../fields/LlmSection';
 import { SttSection } from '../fields/SttSection';
 import { useSttName } from '../fields/use-stt-name';
-import { afterSetupMove, focusViewHeading } from '../focus';
+import { focusViewHeading } from '../focus';
+import { Welcome } from '../account/Welcome';
 import { Strip } from '../home/EmptyHome';
-import { AccountPanel } from '../settings/AccountPanel';
-import { setupAccountStatus, type SetupAccountStatus } from '../settings/account-flow';
 import {
   KEYS_INTRO,
   backFromStep1,
   canAdvance,
   canSkip,
   finishHint,
-  PANEL_CLOSED,
-  finishesSetup,
   firstStep,
   keysModePatch,
   nextHint,
   previousStep,
+  WELCOME,
   type SetupStep,
 } from './setup-steps';
-
-/** Focuses the first control inside `root` once it is drawn (the panel reads the account first), trying again for a short while. */
-function focusFirstControl(root: () => HTMLElement | null): void {
-  let tries = 0;
-  const attempt = (): void => {
-    const target = root()?.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled])');
-    if (target) {
-      target.focus();
-      return;
-    }
-    if (++tries < 60) requestAnimationFrame(attempt);
-  };
-  attempt();
-}
 
 /**
  * First-run setup. In the Store build it opens on the welcome page, drawn as the empty home page is: Create account, Sign in, or
@@ -64,15 +48,10 @@ export function Setup({
   saveError?: string | null;
 }): React.JSX.Element {
   const [stepState, setStepState] = useState<SetupStep | undefined>(initialStep);
-  /** Set once Create account or Sign in was pressed: the panel then stands in place of the buttons. */
-  const [intent, setIntent] = useState<'sign-up' | 'sign-in' | undefined>(initialIntent);
   const step: SetupStep = stepState ?? firstStep(accountListed);
   const [llmVerify, setLlmVerify] = useState<VerifyResult | null>(null);
-  const [account, setAccount] = useState<SetupAccountStatus>('signed-out');
   const [sttVerify, setSttVerify] = useState<VerifyResult | null>(null);
   const sttName = useSttName(settings.stt.provider);
-  const signInButton = useRef<HTMLButtonElement>(null);
-  const panelRoot = useRef<HTMLDivElement>(null);
 
   const go = (next: SetupStep): void => {
     setLlmVerify(null);
@@ -80,23 +59,12 @@ export function Setup({
     setStepState(next);
   };
 
-  const chooseAccount = (chosen: 'sign-up' | 'sign-in'): void => {
-    setIntent(chosen);
-  };
-  const closePanel = (): void => {
-    setIntent(PANEL_CLOSED.intent);
-    setAccount(PANEL_CLOSED.account);
-  };
   const chooseKeys = (): void => {
     const patch = keysModePatch(settings.llm.provider);
     if (patch) void update(patch);
-    closePanel();
     go(1);
   };
-  const backToWelcome = (): void => {
-    closePanel();
-    go(0);
-  };
+  const backToWelcome = (): void => go(0);
 
   const finish = async (): Promise<void> => {
     // The update is optimistic: start it, then move on, so the saved flag and the view change land in one render.
@@ -104,15 +72,6 @@ export function Setup({
     onFinished();
     await p;
   };
-
-  // A signed-in account ends setup: the app goes home, where Connect a project is. Once only.
-  const finished = useRef(false);
-  const accountDone = finishesSetup({ status: account, inUse: isAccountProviderId(settings.llm.provider) });
-  useEffect(() => {
-    if (!accountDone || finished.current || step !== 0) return;
-    finished.current = true;
-    void finish();
-  }, [accountDone, step]);
 
   const answers = { verifyOk: !!llmVerify?.ok, modelStored: settings.llm.model.trim() !== '' };
   const transcription = { verifyOk: !!sttVerify?.ok, modelStored: true };
@@ -125,71 +84,120 @@ export function Setup({
     </p>
   ) : null;
 
-  const panel = step === 0 && intent !== undefined;
-  const moved = useRef<{ step: number; panel: boolean } | null>(null);
+  const moved = useRef<number | null>(null);
   useEffect(() => {
-    const here = { step, panel };
-    const move = afterSetupMove(moved.current, here);
-    if (move === 'heading') focusViewHeading();
-    else if (move === 'panel')
-      focusFirstControl(() => panelRoot.current?.querySelector<HTMLElement>('.app-account') ?? null);
-    else if (move === 'sign-in') signInButton.current?.focus();
-    moved.current = here;
-  }, [step, panel]);
+    if (moved.current !== null && moved.current !== step) focusViewHeading();
+    moved.current = step;
+  }, [step]);
 
   if (step === 0) {
+    return (
+      <Welcome
+        provider={settings.llm.provider}
+        initialIntent={initialIntent}
+        onSignedIn={() => void finish()}
+        onOwnKeys={chooseKeys}
+        extra={saveAlert}
+      />
+    );
+  }
+
+  const stepList = (
+    <ol className="app-steps">
+      {(['Answers', 'Transcription'] as const).map((label, i) => (
+        <li key={label} className="app-steps__item" aria-current={i + 1 === step ? 'step' : undefined}>
+          <span className={`app-steps__num ${i + 1 === step ? 'app-steps__num--current' : ''}`}>{i + 1}</span>
+          <span className="label">{label}</span>
+        </li>
+      ))}
+    </ol>
+  );
+
+  const keysBody = (
+    <div className="app-setup__body">
+      <LlmSection
+        settings={settings}
+        update={update}
+        onVerify={setLlmVerify}
+        hideAccount={accountListed}
+        hideModelHint
+      />
+      {hint && (
+        <p id="setup-next-hint" className="hd-muted body-s" data-testid="setup-next-hint">
+          {hint}
+        </p>
+      )}
+      {saveAlert}
+      <div className="app-setup__buttons">
+        {back !== null && (
+          <button className="hd-btn hd-btn--link" data-testid="setup-back-welcome" onClick={backToWelcome}>
+            Back
+          </button>
+        )}
+        <button
+          className="hd-btn hd-btn--primary"
+          data-testid="setup-next"
+          disabled={!canAdvance(1, answers)}
+          aria-describedby={hint ? 'setup-next-hint' : undefined}
+          onClick={() => go(2)}
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+
+  const transcriptionBody = (
+    <div className="app-setup__body">
+      <p className="body hd-muted">Turns what is said in a meeting into text.</p>
+      <SttSection settings={settings} update={update} onVerify={setSttVerify} />
+      <p className="body-s hd-muted">
+        In a meeting, everything your PC plays, including other apps and notifications, goes to {sttName} only while the
+        meeting is on and only after you agree. When you ask about what was said, the recent heard turns go with the
+        question to{' '}
+        {isAccountProviderId(settings.llm.provider) ? "Anthropic, through Howdunnit's server" : 'your AI provider'}.
+        Nothing heard is saved.
+      </p>
+      {doneHint && (
+        <p id="setup-finish-hint" className="hd-muted body-s" data-testid="setup-finish-hint">
+          {doneHint}
+        </p>
+      )}
+      {saveAlert}
+      <div className="app-setup__buttons">
+        <button className="hd-btn hd-btn--link" data-testid="setup-back" onClick={() => go(previousStep(2))}>
+          Back
+        </button>
+        {canSkip(2) && (
+          <button className="hd-btn hd-btn--secondary" data-testid="setup-skip" onClick={() => void finish()}>
+            Skip for now
+          </button>
+        )}
+        <button
+          className="hd-btn hd-btn--primary"
+          data-testid="setup-finish"
+          disabled={!canAdvance(2, transcription)}
+          aria-describedby={doneHint ? 'setup-finish-hint' : undefined}
+          onClick={() => void finish()}
+        >
+          Finish
+        </button>
+      </div>
+    </div>
+  );
+
+  // Without the account both screens keep the welcome page's layout, so the page does not change under the person between steps: the
+  // answers key's fields where the account buttons would be, then the transcription.
+  if (!accountListed) {
     return (
       <div className="home-empty" data-testid="setup">
         <div className="home-empty__text">
           <h1 className="display-l" tabIndex={-1} data-view-heading>
-            You dunnit. Now for the how.
+            {WELCOME.heading}
           </h1>
-          <p className="body hd-muted">
-            Sign in and Howdunnit reads your project&apos;s code and its Claude Code and Cursor history, writes project
-            notes, and answers questions about the project in your meetings. Your code is read on this PC; redacted
-            parts go through Howdunnit&apos;s server to Anthropic.
-          </p>
-          {intent === undefined ? (
-            <>
-              <div className="app-setup__welcome">
-                <button
-                  className="hd-btn hd-btn--primary"
-                  data-testid="welcome-create"
-                  onClick={() => chooseAccount('sign-up')}
-                >
-                  Create account
-                </button>
-                <button
-                  ref={signInButton}
-                  className="hd-btn hd-btn--secondary"
-                  data-testid="welcome-sign-in"
-                  onClick={() => chooseAccount('sign-in')}
-                >
-                  Sign in
-                </button>
-              </div>
-              <button className="hd-btn hd-btn--link" data-testid="welcome-own-keys" onClick={chooseKeys}>
-                Use your own API keys
-              </button>
-            </>
-          ) : (
-            <div ref={panelRoot} className="home-empty__panel">
-              <AccountPanel
-                listed
-                chosen
-                inUse={isAccountProviderId(settings.llm.provider)}
-                layout="plain"
-                startIntent={intent}
-                autoUse
-                hideIntro
-                onStatus={(s) => setAccount(setupAccountStatus(s))}
-              />
-              {saveAlert}
-              <button className="hd-btn hd-btn--link" data-testid="welcome-back" onClick={closePanel}>
-                Back
-              </button>
-            </div>
-          )}
+          <p className="body hd-muted">{WELCOME.lead}</p>
+          {stepList}
+          {step === 1 ? keysBody : transcriptionBody}
         </div>
         <Strip />
       </div>
@@ -203,81 +211,11 @@ export function Setup({
       </h1>
       <p className="lead hd-muted">{KEYS_INTRO.lead}</p>
 
-      <ol className="app-steps">
-        {(['Answers', 'Transcription'] as const).map((label, i) => (
-          <li key={label} className="app-steps__item" aria-current={i + 1 === step ? 'step' : undefined}>
-            <span className={`app-steps__num ${i + 1 === step ? 'app-steps__num--current' : ''}`}>{i + 1}</span>
-            <span className="label">{label}</span>
-          </li>
-        ))}
-      </ol>
+      {stepList}
 
-      {step === 1 && (
-        <div className="app-setup__body">
-          <LlmSection settings={settings} update={update} onVerify={setLlmVerify} hideAccount={accountListed} />
-          {hint && (
-            <p id="setup-next-hint" className="hd-muted body-s" data-testid="setup-next-hint">
-              {hint}
-            </p>
-          )}
-          {saveAlert}
-          <div className="app-setup__buttons">
-            {back !== null && (
-              <button className="hd-btn hd-btn--link" data-testid="setup-back-welcome" onClick={backToWelcome}>
-                Back
-              </button>
-            )}
-            <button
-              className="hd-btn hd-btn--primary"
-              data-testid="setup-next"
-              disabled={!canAdvance(1, answers)}
-              aria-describedby={hint ? 'setup-next-hint' : undefined}
-              onClick={() => go(2)}
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      )}
+      {step === 1 && keysBody}
 
-      {step === 2 && (
-        <div className="app-setup__body">
-          <p className="body hd-muted">Turns what is said in a meeting into text.</p>
-          <SttSection settings={settings} update={update} onVerify={setSttVerify} />
-          <p className="body-s hd-muted">
-            In a meeting, everything your PC plays, including other apps and notifications, goes to {sttName} only while
-            the meeting is on and only after you agree. When you ask about what was said, the recent heard turns go with
-            the question to{' '}
-            {isAccountProviderId(settings.llm.provider) ? "Anthropic, through Howdunnit's server" : 'your AI provider'}.
-            Nothing heard is saved.
-          </p>
-          {doneHint && (
-            <p id="setup-finish-hint" className="hd-muted body-s" data-testid="setup-finish-hint">
-              {doneHint}
-            </p>
-          )}
-          {saveAlert}
-          <div className="app-setup__buttons">
-            <button className="hd-btn hd-btn--link" data-testid="setup-back" onClick={() => go(previousStep(2))}>
-              Back
-            </button>
-            {canSkip(2) && (
-              <button className="hd-btn hd-btn--secondary" data-testid="setup-skip" onClick={() => void finish()}>
-                Skip for now
-              </button>
-            )}
-            <button
-              className="hd-btn hd-btn--primary"
-              data-testid="setup-finish"
-              disabled={!canAdvance(2, transcription)}
-              aria-describedby={doneHint ? 'setup-finish-hint' : undefined}
-              onClick={() => void finish()}
-            >
-              Finish
-            </button>
-          </div>
-        </div>
-      )}
+      {step === 2 && transcriptionBody}
     </section>
   );
 }

@@ -111,9 +111,13 @@ input.hd-field:disabled {
   color: var(--ink);
   cursor: pointer;
 }
-.app-header__home:focus-visible {
+.app-header__home--static {
+  cursor: default;
+}
+/* Inside the control, so the ring is not cut by the window's top edge. */
+.app-header button:focus-visible {
   outline: var(--stroke-crop) solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 .shell__view:has(> .app-setup) {
@@ -218,6 +222,12 @@ input.hd-field:disabled {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
+}
+.home__connect {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
 }
 .home__heading {
   margin: 0;
@@ -756,7 +766,37 @@ div.app-key-banner__text {
   gap: var(--space-3);
   width: 100%;
 }
-.home-empty__panel .app-account__code {
+.home-empty__panel .app-account__waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+/* The progress dot: a small green dot that breathes while the browser page is open. It holds still for people who ask for less motion. */
+.app-account__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--safelight);
+  animation: app-account-dot 1.2s ease-in-out infinite;
+}
+@keyframes app-account-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.7);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-account__dot {
+    animation: none;
+  }
+}
+.app-account__code {
   flex-wrap: wrap;
 }
 .home-empty__strip {
@@ -1242,4 +1282,30 @@ div.app-key-banner__text {
   display: flex;
   align-items: center;
   gap: var(--space-2, 8px);
+}
+
+/* The account banner: the sentence, then its buttons (or the sign-in panel in their place) on one row that wraps. */
+.home__key--account {
+  align-items: center;
+}
+/* While the sign-in panel is open in place of the buttons, it hangs from the top of the sentence. */
+.home__key--account:has(.home__signin) {
+  align-items: flex-start;
+}
+/* A heading focused by the app (on entering a view) is not a control: no ring. Controls keep theirs. */
+[data-view-heading]:focus,
+[data-view-heading]:focus-visible {
+  outline: none;
+}
+.home__key-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.home__signin {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
 }

@@ -12,6 +12,7 @@ import {
   afterSetupMove,
   afterStopChange,
   afterViewChange,
+  afterAccountBlockChange,
 } from '../../../src/renderer/app/focus';
 import { pollWhileVisible } from '../../../src/renderer/common/poll';
 import { watchSettings } from '../../../src/renderer/app/useSettings';
@@ -54,8 +55,9 @@ describe('where focus goes when the prepare sheet closes', () => {
 });
 
 describe('where focus goes on a change of view', () => {
-  it('moves to the new heading on a change, not on first load, not when nothing changed', () => {
-    expect(afterViewChange(null, 'home', false)).toBe('none');
+  it('moves to the heading on first load and on a change, not when nothing changed', () => {
+    expect(afterViewChange(null, 'home', false)).toBe('heading');
+    expect(afterViewChange(null, 'setup', false)).toBe('heading');
     expect(afterViewChange('home', 'home', false)).toBe('none');
     expect(afterViewChange('home', 'ask', false)).toBe('heading');
     expect(afterViewChange('ask', 'settings', false)).toBe('heading');
@@ -65,6 +67,7 @@ describe('where focus goes on a change of view', () => {
   });
   it('a request that carries its own target keeps it', () => {
     expect(afterViewChange('home', 'settings', true)).toBe('none');
+    expect(afterViewChange(null, 'settings', true)).toBe('none');
   });
 });
 
@@ -234,5 +237,15 @@ describe('where focus goes when first-run setup changes screen', () => {
   it('moves into the panel when it appears, and back to Sign in when it goes', () => {
     expect(afterSetupMove(welcome, { step: 0, panel: true })).toBe('panel');
     expect(afterSetupMove({ step: 0, panel: true }, welcome)).toBe('sign-in');
+  });
+});
+
+describe('where focus goes on Ask when what the account allows changes', () => {
+  it('moves to the banner when focus was lost or still on the view heading the app put it on', () => {
+    expect(afterAccountBlockChange('none')).toBe('banner');
+    expect(afterAccountBlockChange('heading')).toBe('banner');
+  });
+  it('stays on any other control the person chose', () => {
+    expect(afterAccountBlockChange('other')).toBe('none');
   });
 });

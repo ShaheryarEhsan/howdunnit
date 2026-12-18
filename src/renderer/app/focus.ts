@@ -32,9 +32,9 @@ export function afterStopChange(
   return hadFocus && previous !== null && next === null ? 'heading' : 'none';
 }
 
-/** A change of view moves focus to the new view's top heading; the first load does not, and a request that brings its own target keeps it. */
+/** The first load and a change of view move focus to the view's top heading; a request that brings its own target keeps it. */
 export function afterViewChange(previous: AppView | null, next: AppView, ownTarget: boolean): 'heading' | 'none' {
-  if (previous === null || previous === next || ownTarget) return 'none';
+  if (previous === next || ownTarget) return 'none';
   return 'heading';
 }
 
@@ -50,6 +50,16 @@ export function afterSetupMove(
   if (previous.step !== next.step) return 'heading';
   if (previous.panel === next.panel) return 'none';
   return next.panel ? 'panel' : 'sign-in';
+}
+
+/**
+ * Where focus goes on Ask when what the account allows changes (signed out, stopped, paused). The box starts afresh then. Focus that
+ * was lost with the old box, or that is still on the view heading where opening the view put it, moves to the banner's first button
+ * (Sign in when signed out); a control the person moved to keeps it. A server-ended session can arrive before or after the person
+ * types, so both places count.
+ */
+export function afterAccountBlockChange(focus: 'none' | 'heading' | 'other'): 'banner' | 'none' {
+  return focus === 'other' ? 'none' : 'banner';
 }
 
 /** Focus the first view heading that is on screen. A view that is still loading has none yet, so this tries again for a short while. */
@@ -70,10 +80,12 @@ export function focusViewHeading(): void {
 
 /**
  * Where focus goes on the before-you-start screen. After a refusal (the words were read again) it moves to Start meeting once that is
- * enabled; a switch, the first load and a retry leave it where it is.
+ * enabled, and so does a block lifting; a switch, the first load and a retry leave it where it is.
  */
 export function afterMeetingStartChange(previous: MeetingStartState, next: MeetingStartState): 'start' | 'none' {
   if (previous.step !== 'ready' || next.step !== 'ready') return 'none';
   if (next.busy !== null) return 'none';
+  // A block that is gone (the sign-in landed here): Start meeting is the next thing to do.
+  if (previous.disclosure.blocked && !next.disclosure.blocked) return 'start';
   return previous.busy?.kind === 'reading' && next.error !== null ? 'start' : 'none';
 }
