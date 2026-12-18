@@ -209,13 +209,21 @@ jobs:
             exit 1
           fi
           pactl load-module module-null-sink sink_name=howdunnit_null sink_properties=device.description=HowdunnitNull
-          pactl set-default-sink howdunnit_null
-          for _ in $(seq 1 20); do
-            if [ "$(pactl get-default-sink 2>/dev/null || true)" = "howdunnit_null" ]; then
+          configured=0
+          for _ in $(seq 1 40); do
+            if pactl list short sinks 2>/dev/null | grep -q 'howdunnit_null' && \
+               pactl set-default-sink howdunnit_null >/dev/null 2>&1 && \
+               [ "$(pactl get-default-sink 2>/dev/null || true)" = "howdunnit_null" ]; then
+              configured=1
               break
             fi
             sleep 0.25
           done
+          if [ "$configured" != 1 ]; then
+            pactl list short sinks || true
+            cat /tmp/pipewire.log /tmp/wireplumber.log /tmp/pipewire-pulse.log || true
+            exit 1
+          fi
           pactl info
           pactl list short sources
           # Mirror a packaged Wayland session relaunched on XWayland so display-media cannot rely on a desktop portal.
