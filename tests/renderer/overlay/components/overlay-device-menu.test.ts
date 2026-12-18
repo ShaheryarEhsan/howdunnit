@@ -97,6 +97,14 @@ describe('the system-audio menu on a Mac', () => {
     delete (globalThis as { window?: unknown }).window;
   });
 
+  it('on Linux the microphone menu does not blame Windows', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'linux' } };
+    const html = menu({ kind: 'mic', listState: 'no-names' });
+    expect(html).toContain('Microphone names are shown once the microphone is on.');
+    expect(html).not.toMatch(/Windows/);
+    delete (globalThis as { window?: unknown }).window;
+  });
+
   it('says this Mac plays the audio, not Windows', () => {
     (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'darwin' } };
     const html = menu({ kind: 'pc' });

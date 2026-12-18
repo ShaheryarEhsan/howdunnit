@@ -474,11 +474,11 @@ describe('meeting capture', () => {
   describe('when PC audio is unavailable', () => {
     const unavailable = 'unavailable' as CaptureSource;
 
-    it('does not open the loopback, streams the microphone, and rejects so the notice is reported', async () => {
+    it('does not open the loopback, streams the microphone, and does not throw', async () => {
       const mic = track();
       mocks.openMicrophone.mockResolvedValue(streamOf([mic]));
       mocks.startPcmCapture.mockResolvedValue({ stop: vi.fn() });
-      await expect(beginCapture(unavailable)).rejects.toThrow('pc-unavailable');
+      await expect(beginCapture(unavailable)).resolves.toBeUndefined();
       expect(mocks.openLoopback).not.toHaveBeenCalled();
       expect(mocks.openMicrophone).toHaveBeenCalledTimes(1);
       const sent = new ArrayBuffer(2560);
@@ -487,13 +487,13 @@ describe('meeting capture', () => {
     });
 
     it('opens no microphone when the meeting has it off, and still does not request loopback', async () => {
-      await expect(beginCapture(unavailable, { microphone: false })).rejects.toThrow('pc-unavailable');
+      await expect(beginCapture(unavailable, { microphone: false })).resolves.toBeUndefined();
       expect(mocks.openLoopback).not.toHaveBeenCalled();
       expect(mocks.openMicrophone).not.toHaveBeenCalled();
     });
 
     it('a later try of PC audio still does not request loopback', async () => {
-      await expect(startSource('pc', { source: unavailable })).rejects.toThrow('pc-unavailable');
+      await expect(startSource('pc', { source: unavailable })).resolves.toBe(false);
       expect(mocks.openLoopback).not.toHaveBeenCalled();
     });
   });

@@ -382,6 +382,7 @@ test.describe('meeting path', () => {
       await expect(
         bar.evaluate(() => window.howdunnit.settingsSet({ meeting: { hideFromScreenShare: false } } as never)),
       ).rejects.toThrow();
+      if (hiding !== 'unavailable') expect(await protectedNow()).toBe(true);
       await pressEnd(bar);
       await expectMeetingOver(app, main);
     } finally {

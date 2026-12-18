@@ -67,6 +67,12 @@ describe('meetingDisclosure', () => {
     expect(on).not.toMatch(/PC audio|Mac audio|switch it on/i);
   });
 
+  it('omits the auto-answer row when this host cannot hear system audio', () => {
+    const sheet = meetingDisclosure({ ...base, hearsSystemAudio: false });
+    expect(sheet.map).toHaveLength(3);
+    expect(sheet.map.some((row) => /auto-answer/i.test(`${row.label} ${row.text}`))).toBe(false);
+  });
+
   it('microphone off changes what the audio row says it sends now, and still names the speech provider', () => {
     const on = rows()[0]!;
     const off = rows({ microphone: false })[0]!;

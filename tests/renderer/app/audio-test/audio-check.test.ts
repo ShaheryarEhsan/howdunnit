@@ -497,6 +497,22 @@ describe('the block, drawn', () => {
     }
   });
 
+  it('with the microphone off and no system audio, the test cannot start', () => {
+    (globalThis as { window?: unknown }).window = {
+      howdunnit: { hostPlatform: () => 'linux', pcAudioMode: () => 'unavailable' },
+    };
+    try {
+      const html = draw({}, { microphone: false });
+      expect(html).toContain('data-testid="audio-check-nothing"');
+      expect(html).toContain('Switch the microphone on to test audio.');
+      expect(html).toMatch(
+        /data-testid="audio-test-toggle"[^>]*disabled|disabled=""[^>]*data-testid="audio-test-toggle"/,
+      );
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
   it('on Linux the audio check does not offer a PC audio chime', () => {
     (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'linux' } };
     try {

@@ -36,16 +36,10 @@ describe('linux PC audio is unavailable and the meeting goes on', () => {
     );
     const started = await s.svc.start(OVERLAY);
     expect(started).toMatchObject({ ok: true, source: 'unavailable', microphone: true });
-    expect(s.svc.status()).toMatchObject({ state: 'listening', pcUnavailable: false, microphone: true });
+    expect(s.svc.status()).toMatchObject({ state: 'listening', pcOn: false, pcUnavailable: false, microphone: true });
     s.svc.captureFailed(OVERLAY);
-    const notices = s.transcripts.filter((t) => t.noticeCodes?.includes('pc-unavailable'));
-    expect(notices).toHaveLength(1);
-    expect(notices[0]?.noticeCodes).toEqual(['pc-unavailable']);
-    s.svc.captureFailed(OVERLAY);
-    expect(s.transcripts.filter((t) => (t.noticeCodes ?? []).filter((c) => c === 'pc-unavailable').length > 1)).toEqual(
-      [],
-    );
-    expect(s.svc.status()).toMatchObject({ state: 'listening', pcUnavailable: true });
+    expect(s.transcripts.filter((t) => t.noticeCodes?.includes('pc-unavailable'))).toEqual([]);
+    expect(s.svc.status()).toMatchObject({ pcOn: false, pcUnavailable: false });
     expect(s.svc.acceptAudio(OVERLAY, frame(), 'you')).toBe(true);
     expect(sessions[1]?.sendAudio).toHaveBeenCalledTimes(1);
     expect(sessions[0]?.sendAudio).not.toHaveBeenCalled();
