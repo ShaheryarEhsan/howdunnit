@@ -1,6 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { servicesNamedIn } from '../../../helpers/account-wording';
 import { EmptyHome } from '../../../../src/renderer/app/home/EmptyHome';
 import { HomeLoadError, HomeView, MeetingEndedNotice } from '../../../../src/renderer/app/home/Home';
 import { ProgressRows } from '../../../../src/renderer/app/home/ProgressRows';
@@ -176,6 +177,40 @@ describe('the empty home', () => {
     const { min, max, featuresMin, featuresMax } = TYPICAL_PREPARE_MINUTES;
     expect(html).toContain(`${min} to ${max} minutes`);
     expect(html).toContain(`${featuresMin} to ${featuresMax} features`);
+  });
+});
+
+describe('the empty home estimate', () => {
+  const estimate = (account: boolean): string =>
+    renderToStaticMarkup(React.createElement(EmptyHome, { onConnect: noop, connecting: false, account }));
+  it('names the model it was measured on with own keys, and no service with the account', () => {
+    expect(estimate(false)).toContain('Claude');
+    const html = estimate(true);
+    expect(servicesNamedIn(html)).toEqual([]);
+    expect(html).toContain(`${TYPICAL_PREPARE_MINUTES.n} builds`);
+  });
+});
+
+describe('the home page with no project passes the account to the empty home', () => {
+  const empty = (provider: string): string =>
+    renderToStaticMarkup(
+      React.createElement(HomeView, {
+        projects: [],
+        notes: {},
+        progress: null,
+        connecting: false,
+        connectError: null,
+        onConnect: noop,
+        onChanged: noop,
+        onAsk: noop,
+        onPrepare: noop,
+        provider,
+      }),
+    );
+  it('drops the model from the estimate for the account and keeps it for own keys', () => {
+    expect(empty('howdunnit')).toContain('builds');
+    expect(empty('howdunnit')).not.toContain('on Claude');
+    expect(empty('anthropic')).toContain('builds on Claude');
   });
 });
 

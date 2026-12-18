@@ -1,12 +1,17 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { LISTEN_UNREACHABLE_SENTENCE } from '../../../shared/account-reasons';
+import { listensThroughAccount } from '../../../shared/account-listening';
 import { IPC } from '../../../shared/ipc-contract';
 import { isMeetingRunning } from '../../../shared/meeting-state';
 import { defaultCaptureSource, pcAudioMode, systemVersionOf } from '../../../shared/pc-audio';
+import { DEEPGRAM } from '../../../shared/stt-providers';
 import type { CaptureSource, MeetingEnded } from '../../../shared/types';
 import { getMainWindow, hideMainWindow } from '../../windows/main-window';
 import { closeBar, createBar, type BarWatch } from '../../windows/open-overlay';
 import { getOverlay, setOverlayListening, setOverlayMeetingActive } from '../../windows/overlay';
 import { overlayWebContentsId } from '../../windows/overlay-id';
+import { createListenClient } from '../account/listen-client';
 import { askQuestion } from '../ask/ask';
 import { askTracker } from '../ask/ask-tracker';
 import { warmAnswerCache } from './cache-warm';
@@ -16,7 +21,7 @@ import { callContextForProject, topicSearchForProject } from './conversation-sea
 import { startEarlyAnswer } from './early-answer';
 import { answerDestination } from '../llm/destination';
 import { getLlmProvider } from '../llm/registry';
-import type { MeetingService, MeetingDeps, MeetingEnd } from './meeting';
+import { openFailedMessage, type MeetingService, type MeetingDeps, type MeetingEnd } from './meeting';
 import { MSG_NOT_STARTED, createAgreementStore, type AgreementStore, type LiveInputs } from './meeting-agreement';
 import { endMeetingAnswer } from './meeting-ask';
 import type { NotesService } from '../notes/notes';
@@ -25,6 +30,7 @@ import { askQuestionCall, defaultQuestionCallDeps } from './question-call';
 import { getSecret } from '../config/secrets';
 import { warmSemantic } from '../notes/semantic';
 import { settings } from '../config/settings';
+import { accountListening } from '../stt/account-listening';
 import { getSttProvider } from '../stt/registry';
 
 function sendToOverlay(channel: string, payload: unknown): void {
@@ -38,7 +44,12 @@ export interface MeetingOverrides {
   sttProviderId?: string;
 }
 
-const sttProviderNow = (o: MeetingOverrides) => getSttProvider(o.sttProviderId ?? settings().get().stt.provider);
+/** Answers use the account in the Store build, so meetings listen through it: Deepgram, paid by Howdunnit, no key of the user's. */
+const listensNow = (): boolean => listensThroughAccount(settings().get().llm.provider);
+
+/** The speech provider: in account mode Deepgram (or the test build's fake); otherwise the one the settings name. */
+const sttProviderNow = (o: MeetingOverrides) =>
+  getSttProvider(o.sttProviderId ?? (listensNow() ? DEEPGRAM.id : settings().get().stt.provider));
 
 /** The macOS version, from Electron when this is the app and from `sw_vers` when a test runs under Node. */
 function hostOsVersion(): string {
@@ -81,7 +92,7 @@ function liveInputs(notes: () => Pick<NotesService, 'llmGap'>, o: MeetingOverrid
     sttName: stt.name,
     providerName,
     destination: answerDestination(s.llm),
-    hasKey: !stt.needsApiKey || getSecret(stt.id) !== null,
+    hasKey: listensNow() || !stt.needsApiKey || getSecret(stt.id) !== null,
     blocked: notes().llmGap()?.sentence ?? null,
     hearsSystemAudio: pcAudioMode(process.platform, hostOsVersion(), process.arch) === 'loopback',
     platform: process.platform,
@@ -143,8 +154,13 @@ export function realMeetingDeps(
 ): MeetingDeps {
   return {
     overlayId: overlayWebContentsId,
-    sttProvider: () => sttProviderNow(o),
+    // Read at each start. In account mode each meeting gets its own number, and each stream it opens asks the account server for a pass.
+    sttProvider: () => {
+      const inner = sttProviderNow(o);
+      return listensNow() ? accountListening(inner, createListenClient(), { meetingId: randomUUID() }) : inner;
+    },
     sttName: () => sttProviderNow(o).name,
+    openFailedMessage: () => (listensNow() ? LISTEN_UNREACHABLE_SENTENCE : openFailedMessage(sttProviderNow(o).name)),
     hasKey: () => liveInputs(shared.notes, o).hasKey,
     // Nothing is bypassed for a test build: the end-to-end tests agree through meeting:agree like the screen does.
     takeAgreement: () => agreements.take(),
