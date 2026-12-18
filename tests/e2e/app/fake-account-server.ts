@@ -33,6 +33,21 @@ export interface FakeAccountServer {
   passes: string[];
   /** While set, both /listen routes refuse with this code. */
   setListenRefusal(code: string | null): void;
+  /** What /app/account reports as used and as limits; each call changes only the fields given. */
+  setUsage(
+    partial: Partial<{ meetingMinutes: number; typedQuestions: number; newPages: number; pageUpdates: number }>,
+  ): void;
+  setLimits(
+    partial: Partial<{
+      meetingMinutes: number;
+      typedQuestions: number;
+      newPages: number;
+      pageUpdates: number;
+      projects: number;
+    }>,
+  ): void;
+  /** While set, /v1/messages refuses with this code (a plan refusal, status 402). */
+  setMessagesRefusal(code: string | null): void;
   /** Requests for one path. */
   to(path: string): RecordedRequest[];
   close(): Promise<void>;
@@ -127,6 +142,31 @@ function firstDocumentTitle(body: string): string {
   return '';
 }
 
+/** The body of POST /app/feedback as the real server reads it: exactly seven fields, each within its limits. */
+function validFeedback(body: string): boolean {
+  try {
+    const b = JSON.parse(body) as Record<string, unknown>;
+    return (
+      Object.keys(b).sort().join() ===
+        'answerId,answer,answeredAt,model,notFound,question,rating'.split(',').sort().join() &&
+      typeof b.answerId === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(b.answerId) &&
+      (b.rating === 'up' || b.rating === 'down') &&
+      typeof b.question === 'string' &&
+      b.question.length >= 1 &&
+      b.question.length <= 4000 &&
+      typeof b.answer === 'string' &&
+      b.answer.length <= 20000 &&
+      typeof b.notFound === 'boolean' &&
+      typeof b.model === 'string' &&
+      /^[A-Za-z0-9._:-]{1,100}$/.test(b.model) &&
+      Number.isInteger(b.answeredAt)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function startFakeAccountServer(
   email = 'person@example.test',
   initialStatus: 'active' | 'pending' | 'stopped' = 'active',
@@ -139,6 +179,9 @@ export async function startFakeAccountServer(
   let revoked = false;
   const passes: string[] = [];
   let listenRefusal: string | null = null;
+  let messagesRefusal: string | null = null;
+  const limits = { meetingMinutes: 240, typedQuestions: 500, newPages: 30, pageUpdates: 60, projects: 2 };
+  const used = { meetingMinutes: 0, typedQuestions: 0, newPages: 0, pageUpdates: 0 };
 
   const server: Server = createServer((req, res) => {
     void (async () => {
@@ -183,7 +226,15 @@ export async function startFakeAccountServer(
       if (req.method === 'GET' && url.pathname === '/app/account') {
         if (!authed) return send(res, 401, { error: 'unauthorized' });
         if (paused) return send(res, 403, { type: 'error', error: { type: 'hosted_paused', message: 'paused' } });
-        send(res, 200, { email, status: accountStatus, allowanceUsedMicros: 0, allowanceMicros: 5_000_000 });
+        const funded = accountStatus === 'active';
+        send(res, 200, {
+          email,
+          status: accountStatus,
+          plan: funded ? { id: 'starter', name: 'Starter' } : null,
+          limits: funded ? limits : null,
+          used,
+          resetsAt: '2027-01-01T00:00:00.000Z',
+        });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/app/sign-out') {
@@ -217,8 +268,16 @@ export async function startFakeAccountServer(
         passes.push(pass);
         return send(res, 200, { token: pass, expiresIn: 30, tag: 'fake_tag', sessionId: randomUUID() });
       }
+      if (req.method === 'POST' && url.pathname === '/app/feedback') {
+        if (!authed) return send(res, 401, { error: 'unauthorized' });
+        if (!validFeedback(body)) return send(res, 400, { type: 'error', error: { type: 'request_not_allowed' } });
+        res.writeHead(204);
+        res.end();
+        return;
+      }
       if (req.method === 'POST' && url.pathname === '/v1/messages') {
         if (!authed) return send(res, 401, { type: 'error', error: { type: 'authentication_error', message: 'no' } });
+        if (messagesRefusal !== null) return send(res, 402, { type: 'error', error: { type: messagesRefusal } });
         streamAnswer(res, firstDocumentTitle(body));
         return;
       }
@@ -240,6 +299,15 @@ export async function startFakeAccountServer(
     passes,
     setListenRefusal(code) {
       listenRefusal = code;
+    },
+    setUsage(partial) {
+      Object.assign(used, partial);
+    },
+    setLimits(partial) {
+      Object.assign(limits, partial);
+    },
+    setMessagesRefusal(code) {
+      messagesRefusal = code;
     },
     setAccountStatus(status) {
       accountStatus = status;

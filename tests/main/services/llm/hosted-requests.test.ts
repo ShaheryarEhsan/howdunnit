@@ -11,12 +11,14 @@
 //   history     src/main/services/notes/build/stage-history.ts:50 runAgent with MINING_MAX_OUTPUT_TOKENS
 //   models, models-verify   anthropic.ts listModels (GET /v1/models?limit=50) and verify (GET /v1/models?limit=1)
 //   listen-token, listen-token-mic, listen-minute   src/main/services/account/listen-client.ts
+//   feedback    src/main/services/account/feedback-client.ts (a thumb on a finished answer)
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ app: { getPath: () => '', isPackaged: false }, safeStorage: {} }));
 // The account provider exists only in the Store build.
 vi.mock('../../../../src/shared/flavour', () => ({ FLAVOUR: 'store', accountAvailable: () => true }));
 
+import { sendFeedback } from '../../../../src/main/services/account/feedback-client';
 import { createListenClient } from '../../../../src/main/services/account/listen-client';
 import { buildCachePrefixRequest, prepareAsk } from '../../../../src/main/brain/answer/pipeline';
 import { Store } from '../../../../src/main/brain/index/store';
@@ -38,6 +40,16 @@ const HOST = 'https://api.howdunnit.com';
 const SONNET = 'claude-sonnet-5-5';
 const HAIKU = 'claude-haiku-5-5';
 const FIXTURES = '../../../fixtures/hosted-requests';
+/** The only requests that carry the page key: every request of a topic-page write, its tool rounds included. */
+const PAGE_WRITES: readonly string[] = [
+  'notes-trace',
+  'notes-trace-tool-round',
+  'notes-page-write',
+  'notes-page-write-tool-round',
+  'notes-page-single',
+  'notes-page-single-tool-round',
+];
+const carriesPageKey = (rec: Record): boolean => Object.keys(rec.headers).includes('x-howdunnit-page');
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -382,6 +394,15 @@ describe('the requests the account provider sends', () => {
       return runs;
     }
 
+    it("the settings writer's trace run sends no page key", async () => {
+      const o = (await collectRuns())['settings-trace'];
+      expect(o.headers?.['x-howdunnit-page']).toBeUndefined();
+      const seen = stubFetch(() => message([{ type: 'text', text: 'done' }], 'end_turn'));
+      await runAgent({ ...o, maxRetries: 0, signal: undefined });
+      expect(seen.length).toBeGreaterThan(0);
+      for (const r of seen) expect(carriesPageKey(r)).toBe(false);
+    });
+
     it('records every kind of notes request', async () => {
       const runs = await collectRuns();
       expect(Object.keys(runs).sort()).toEqual([...NOTES_KINDS, 'settings-trace'].sort());
@@ -409,8 +430,13 @@ describe('the requests the account provider sends', () => {
         await runAgent({ ...o, maxRetries: 0, signal: undefined });
         expect(seen).toHaveLength(tools.length > 0 ? 2 : 1);
         expect(seen[0].path).toBe('/v1/messages');
-        await snapshot(FIXTURE_OF[kind], seen[0]);
-        if (seen[1]) await snapshot(`${FIXTURE_OF[kind]}-tool-round`, seen[1]);
+        const name = FIXTURE_OF[kind];
+        expect(carriesPageKey(seen[0]), name).toBe(PAGE_WRITES.includes(name));
+        await snapshot(name, seen[0]);
+        if (seen[1]) {
+          expect(carriesPageKey(seen[1]), `${name}-tool-round`).toBe(PAGE_WRITES.includes(`${name}-tool-round`));
+          await snapshot(`${name}-tool-round`, seen[1]);
+        }
       }
     });
   });
@@ -438,5 +464,22 @@ describe('the requests the account provider sends', () => {
     await snapshot('listen-token', seen[0]);
     await snapshot('listen-token-mic', seen[1]);
     await snapshot('listen-minute', seen[2]);
+  });
+
+  it('feedback: a thumb on a finished answer', async () => {
+    const seen = stubFetch(() => new Response(null, { status: 204 }));
+    await sendFeedback(
+      {
+        id: '0b6f8a7e-3c1d-4f5a-9e2b-7d4c1a2b3c4d',
+        question: 'q',
+        answer: 'a',
+        notFound: false,
+        model: SONNET,
+        answeredAt: 1_700_000_000_000,
+      },
+      'up',
+      { origin: () => HOST, credential: () => TOKEN, fetch, timeoutMs: 1000 },
+    );
+    await snapshot('feedback', seen[0]);
   });
 });

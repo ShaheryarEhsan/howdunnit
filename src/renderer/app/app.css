@@ -1309,3 +1309,44 @@ div.app-key-banner__text {
   align-items: flex-start;
   gap: var(--space-2);
 }
+
+.plan-meters {
+  display: grid;
+  gap: var(--space-2);
+  margin-block: var(--space-3);
+}
+.plan-meters__title {
+  margin: 0;
+  font-size: 1em;
+}
+.plan-meters__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.plan-meter {
+  display: grid;
+  grid-template-columns: 9em 1fr 10em;
+  align-items: center;
+  gap: var(--space-2);
+}
+.plan-meter__track {
+  height: 8px;
+  background: var(--hairline);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+}
+.plan-meter__fill {
+  width: var(--fill, 0%);
+  height: 100%;
+  background: var(--safelight);
+}
+.plan-meter__text {
+  text-align: right;
+}
+
+.plan-meters__reset {
+  margin: 0;
+}
