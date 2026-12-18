@@ -96,7 +96,7 @@ async function capture(reply: { meetingId: number; source: CaptureSource; microp
     // Replaced or ended meanwhile: whatever did that owns the meeting now, this failure is stale.
     if (mine !== captureGen) return;
     // The user pressed PC audio off while it was still opening: it stays off, and there is nothing to report.
-    if (pressedOff.pc) return;
+    if (pressedOff.pc || reply.source === 'unavailable') return;
     // `capturing` keeps this meeting's number, so no state event starts the capture again, and whatever did open (the microphone) stays open.
     useOverlayStore.getState().setFailed('pc', true);
     await window.howdunnit.meetingCaptureFailed().catch(ignore);

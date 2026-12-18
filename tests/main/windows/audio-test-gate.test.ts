@@ -84,6 +84,29 @@ describe('the audio test gate: starting', () => {
     expect(gate.start(MAIN, { microphone: false, micDeviceId: null }).granted).toBe(false);
   });
 
+  it('refuses a start when the microphone is off and this host cannot hear system audio', () => {
+    const notes: AudioTestStatus[] = [];
+    const calls: string[] = [];
+    const blocked = new AudioTestGate({
+      mainId: () => MAIN,
+      meetingBusy: () => false,
+      now: () => 1_000_000,
+      open: () => {
+        calls.push('open');
+        return TEST_WINDOW;
+      },
+      destroy: () => undefined,
+      notify: (s) => void notes.push(s),
+      systemAudio: () => false,
+    });
+    expect(blocked.start(MAIN, { microphone: false, micDeviceId: null })).toMatchObject({
+      granted: false,
+      reason: 'nothing',
+    });
+    expect(calls).toEqual([]);
+    expect(blocked.start(MAIN, { microphone: true, micDeviceId: null }).granted).toBe(true);
+  });
+
   it('refuses a start while a meeting is starting or running, with a code and a sentence', () => {
     const { gate, state, calls } = make();
     state.busy = true;

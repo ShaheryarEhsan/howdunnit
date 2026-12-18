@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { ModelInfo, ProviderInfo, VerifyResult } from '../../../shared/types';
 import { endpointOf } from '../../../shared/provider-endpoints';
+import { ollamaHint } from '../../../shared/provider-specs/ollama';
+import { rendererPlatform } from '../../common/host-platform';
 import { DEFAULT_PROVIDER, isAccountProviderId, specOf } from '../../../shared/providers';
 import { Icon, Mark } from '../../common/design/Icon';
 import { cleanIpcError } from '../../common/format';
@@ -228,7 +230,7 @@ export function LlmSection({
                   else void saved.then(reload);
                 }}
               />
-              <div className="hint">{spec.field.hint}</div>
+              <div className="hint">{spec.id === 'ollama' ? ollamaHint(rendererPlatform()) : spec.field.hint}</div>
             </div>
             {spec.keyed && (
               <KeyField

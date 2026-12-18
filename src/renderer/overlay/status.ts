@@ -1,4 +1,4 @@
-import { rendererPlatform } from '../common/host-platform';
+import { rendererPlatform, pcAudioUnavailable } from '../common/host-platform';
 import {
   MIC_UNAVAILABLE_NOTICE,
   PC_UNAVAILABLE_NOTICE,
@@ -59,7 +59,7 @@ export function sourceState(m: MeetingStatus, failed: CaptureFailed, name: Sourc
 /** The reasons for a notice line now: what main reports (by code) and what the page could not open itself. The PC audio comes first. */
 export function noticeCodesShown(fromMain: readonly MeetingNoticeCode[], failed: CaptureFailed): MeetingNoticeCode[] {
   const out: MeetingNoticeCode[] = [];
-  if (failed.pc || fromMain.includes('pc-unavailable')) out.push('pc-unavailable');
+  if ((failed.pc || fromMain.includes('pc-unavailable')) && !pcAudioUnavailable()) out.push('pc-unavailable');
   if (failed.mic || fromMain.includes('mic-unavailable')) out.push('mic-unavailable');
   return out;
 }
@@ -77,7 +77,7 @@ export const AUTO_PAUSED_LINE = 'Auto answer paused: the AI provider changed. Pr
  * The small line under the bar. Automatic answers follow the setting, a live switch; a pause (the provider changed after the agreement)
  * is shown only while the setting is on.
  */
-export function autoLine(settingOn: boolean, paused: boolean): string {
-  if (!settingOn) return 'Auto answer off';
+export function autoLine(settingOn: boolean, paused: boolean, unavailable = false): string {
+  if (unavailable || !settingOn) return 'Auto answer off';
   return paused ? AUTO_PAUSED_LINE : 'Auto answer on';
 }

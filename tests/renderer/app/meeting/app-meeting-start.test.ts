@@ -723,7 +723,9 @@ describe('what a Linux meeting hears', () => {
   });
 
   it('says the meeting hears only the microphone and asks to switch it on', () => {
-    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'linux' } };
+    (globalThis as { window?: unknown }).window = {
+      howdunnit: { hostPlatform: () => 'linux', pcAudioMode: () => 'unavailable' },
+    };
     const html = view(
       { step: 'ready', disclosure: disclosure({ microphone: false }), error: null, busy: null },
       { settingsMicrophone: false },

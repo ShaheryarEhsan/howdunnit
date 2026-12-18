@@ -8,6 +8,7 @@ import {
 } from '../../../shared/skip-labels';
 import type { CoverageSummary } from '../../../shared/types';
 import type { Coverage, ExclusionReason } from '../types';
+import { computerWord } from '../../../shared/platform';
 import { Store } from './store';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
@@ -27,8 +28,8 @@ const HISTORY_UNREAD: Record<string, string> = {
  * Shown once, after the first sync that adds Cursor chats to a project indexed before they were read. The agreement is
  * not asked for again: it covers the project's history. The number is the only variable part.
  */
-export function cursorNoticeLine(n: number): string {
-  return `History now includes ${n} Cursor ${n === 1 ? 'chat' : 'chats'} for this folder. They are handled like Claude Code sessions: secrets removed, kept on this PC, and sent to your AI provider only for the project notes and answers.`;
+export function cursorNoticeLine(n: number, platform = 'win32'): string {
+  return `History now includes ${n} Cursor ${n === 1 ? 'chat' : 'chats'} for this folder. They are handled like Claude Code sessions: secrets removed, kept on this ${computerWord(platform)}, and sent to your AI provider only for the project notes and answers.`;
 }
 
 const REASONS: Record<ExclusionReason, string> = {

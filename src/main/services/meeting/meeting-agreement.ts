@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { MSG_AGREE_RUNNING, MSG_SETTINGS_CHANGED } from '../../../shared/constants';
-import { ACCOUNT_NAME } from '../project/consent-text';
+import { computerWord } from '../../../shared/platform';
 import type { MeetingDisclosure } from '../../../shared/types';
+import { ACCOUNT_NAME } from '../project/consent-text';
 
 // The agreement to listen. The before-you-start screen shows words written here, from the settings as they are now, and sends back
 // only their fingerprint. Main then keeps a note that lasts 30 seconds and is used once; a meeting starts only with a fresh note.
@@ -93,7 +94,7 @@ export function meetingDisclosure(i: MeetingDisclosureInput): MeetingDisclosure 
     : i.answersHost
       ? `${i.providerName} at ${i.answersHost}`
       : i.answersHere
-        ? `${i.providerName} on this PC`
+        ? `${i.providerName} on this ${computerWord(i.platform ?? 'win32')}`
         : i.providerName;
   const audio = i.platform === 'darwin' ? 'Mac audio' : 'PC audio';
   const heard =
@@ -118,16 +119,16 @@ export function meetingDisclosure(i: MeetingDisclosureInput): MeetingDisclosure 
           : ''),
     },
   ];
-  // Automatic answers are a live switch, so their row is always there: what is sent now, or what switching them on sends. What is judged
-  // is each turn the others speak together with the turns before it from both sides, so your own words go too once your microphone is on.
-  const judged =
-    'What others say, as it is heard, to find questions, with the turns just before it. Your own words are among them when your microphone is on.';
-  map.push({
-    label: `Also to ${name}`,
-    text: i.autoAnswer
-      ? judged
-      : `If you switch auto-answer on during the meeting: ${judged.charAt(0).toLowerCase()}${judged.slice(1)}`,
-  });
+  if (i.hearsSystemAudio !== false) {
+    const judged =
+      'What others say, as it is heard, to find questions, with the turns just before it. Your own words are among them when your microphone is on.';
+    map.push({
+      label: `Also to ${name}`,
+      text: i.autoAnswer
+        ? judged
+        : `If you switch auto-answer on during the meeting: ${judged.charAt(0).toLowerCase()}${judged.slice(1)}`,
+    });
+  }
   map.push({ label: 'Kept by Howdunnit', text: 'No meeting transcript or answers after the meeting ends.' });
   return {
     projectName: i.projectName,

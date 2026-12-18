@@ -26,4 +26,4 @@ export type AudioTestStatus =
 /** The reply of the audio-test channel. `endsAt` is on the clock of main (milliseconds since 1970). A refusal carries a code and a sentence. */
 export type AudioTestReply =
   | { granted: true; testId: number; endsAt: number }
-  | { granted: false; reason: 'meeting' | 'window' | 'failed'; message: string };
+  | { granted: false; reason: 'meeting' | 'window' | 'failed' | 'nothing'; message: string };

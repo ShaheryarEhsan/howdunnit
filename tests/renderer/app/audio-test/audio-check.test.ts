@@ -514,7 +514,9 @@ describe('the block, drawn', () => {
   });
 
   it('on Linux the audio check does not offer a PC audio chime', () => {
-    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'linux' } };
+    (globalThis as { window?: unknown }).window = {
+      howdunnit: { hostPlatform: () => 'linux', pcAudioMode: () => 'unavailable' },
+    };
     try {
       const html = draw({});
       expect(html).not.toContain('data-testid="audio-check-pc"');

@@ -27,6 +27,8 @@ export interface AudioTestDeps {
   destroy(): void;
   /** Pushes a message to the main window. */
   notify(status: AudioTestStatus): void;
+  /** False when this host cannot capture the other side's audio. Absent means it can. */
+  systemAudio?(): boolean;
 }
 
 /** No report is passed on sooner than this after the one before, whatever it carries (a faster one is held, and the latest held one goes on when the floor allows). */
@@ -47,6 +49,8 @@ export class AudioTestGate {
     this.finish();
     if (this.deps.meetingBusy()) return { granted: false, reason: 'meeting', message: MSG_AUDIO_TEST_MEETING };
     if (this.deps.mainId() !== senderId) return { granted: false, reason: 'window', message: MSG_AUDIO_TEST_WINDOW };
+    if (!options.microphone && this.deps.systemAudio?.() === false)
+      return { granted: false, reason: 'nothing', message: 'Switch the microphone on to test audio.' };
     const testId = ++this.lastTestId;
     let windowId: number;
     try {

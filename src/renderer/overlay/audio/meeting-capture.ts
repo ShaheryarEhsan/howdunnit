@@ -76,7 +76,7 @@ async function openPc(source: CaptureSource, onUnavailable?: () => void): Promis
   const part = parts.pc;
   const mine = ++part.gen;
   const send = frameSender('others');
-  if (source === 'unavailable') throw new Error('pc-unavailable');
+  if (source === 'unavailable') return false;
   if (source !== 'loopback')
     return adopt(part, mine, await startPcmCapture({ kind: source === 'silent' ? 'silence' : 'tone' }, send));
   const stream = await openLoopback(navigator.mediaDevices);
@@ -209,7 +209,7 @@ export async function beginCapture(source: CaptureSource, opts: BeginOptions = {
   let pcFailed = false;
   let pcError: unknown;
   try {
-    await openPc(source, opts.onPcUnavailable);
+    if (source !== 'unavailable') await openPc(source, opts.onPcUnavailable);
   } catch (err) {
     pcFailed = true;
     pcError = err;
@@ -250,7 +250,9 @@ export async function startSource(
     // a stop that threw has still stopped the rest; the new start goes on
   }
   return name === 'pc'
-    ? openPc(opts.source ?? 'loopback', opts.onPcUnavailable)
+    ? opts.source === 'unavailable'
+      ? Promise.resolve(false)
+      : openPc(opts.source ?? 'loopback', opts.onPcUnavailable)
     : openMic({ deviceId: opts.deviceId, saved: opts.micDevice ?? null });
 }
 

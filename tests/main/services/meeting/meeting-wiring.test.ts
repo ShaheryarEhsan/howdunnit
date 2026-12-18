@@ -11,6 +11,10 @@ import { PREPARE_FIRST } from '../../../../src/main/services/project/consent-tex
 import { MEETING_ENDED } from '../../../../src/main/services/meeting/meeting-ask';
 import { MSG_NOTHING_HEARD } from '../../../../src/main/services/meeting/meeting-types';
 
+vi.mock('../../../../src/main/platform/pc-audio-host', () => ({
+  hostPcAudioMode: () => 'loopback',
+}));
+
 type Fn = Mock<(...a: unknown[]) => unknown>;
 
 const savedHost = {

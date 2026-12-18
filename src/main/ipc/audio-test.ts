@@ -6,6 +6,7 @@ import { configureAudioTest, type AudioTestDeps } from '../windows/audio-test';
 import { destroyAudioTestWindow, openAudioTestWindow } from '../windows/audio-test-window';
 import { handle } from './handle';
 import { getMeeting } from '../services/registry';
+import { hostPcAudioMode } from '../platform/pc-audio-host';
 
 const realDeps = (): AudioTestDeps => ({
   mainId: mainWindowId,
@@ -22,6 +23,7 @@ const realDeps = (): AudioTestDeps => ({
       // the window is going away: nothing is left to tell
     }
   },
+  systemAudio: () => hostPcAudioMode() === 'loopback',
 });
 
 /**

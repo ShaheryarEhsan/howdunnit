@@ -7,9 +7,9 @@ export const MICROPHONE_SWITCH = {
   tip: 'On: your voice is transcribed too, shown as You. Off: PC audio only. The meeting bar can switch it during a meeting.',
 } as const;
 
-/** The microphone switch's explanation. Linux hears nothing until the microphone is on. macOS names Mac audio. */
-export function microphoneTip(platform: string): string {
-  if (platform === 'linux')
+/** The microphone switch's explanation. A host with no system audio hears nothing until the microphone is on. macOS names Mac audio. */
+export function microphoneTip(platform: string, systemAudio: 'loopback' | 'unavailable' = 'loopback'): string {
+  if (systemAudio === 'unavailable')
     return 'Off: the meeting hears nothing until you switch this on. On: your voice is transcribed, shown as You. The meeting bar can switch it during a meeting.';
   if (platform === 'darwin')
     return 'On: your voice is transcribed too, shown as You. Off: Mac audio only. The meeting bar can switch it during a meeting.';
@@ -26,7 +26,12 @@ export const SCREEN_SHARE_SWITCH = {
   tip: 'On: screen shares that respect Windows capture exclusion leave the bar out. Off: people you share your screen with see the bar.',
 } as const;
 
-/** macOS sets the flag, and some screen-share apps still capture the bar. */
+/** The screen-share switch's explanation. macOS does not name Windows capture exclusion. */
+export function screenShareTip(platform: string): string {
+  if (platform === 'darwin')
+    return 'On: the bar is left out of most screen shares. Off: people you share your screen with see the bar.';
+  return SCREEN_SHARE_SWITCH.tip;
+}
 export const SCREEN_SHARE_PARTIAL = 'Some screen-share apps still capture the meeting bar.';
 
 /** Linux does not offer the switch. The sentence names no control. */

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useReducer, useRef } from 'react';
 import type { SavedMicrophone } from '../../common/devices';
 import { useMicrophones } from './microphones';
-import { rendererPlatform } from '../../common/host-platform';
+import { rendererPlatform, pcAudioUnavailable } from '../../common/host-platform';
 import { hostPlatformOf, systemAudioName } from '../../../shared/platform';
 import { Mark } from '../../common/design/Icon';
 import { Success } from '../../common/Success';
@@ -45,7 +45,12 @@ function audioCheckWords(platform: string): AudioCheckWords {
   return {
     ...AUDIO_CHECK_WORDS,
     pc: audio,
-    defaultMic: hostPlatformOf(platform) === 'darwin' ? 'Mac default' : AUDIO_CHECK_WORDS.defaultMic,
+    defaultMic:
+      hostPlatformOf(platform) === 'darwin'
+        ? 'Mac default'
+        : hostPlatformOf(platform) === 'linux'
+          ? 'System default'
+          : AUDIO_CHECK_WORDS.defaultMic,
     pcHeard: `${audio} heard`,
     pcAnySound: `Play any sound to check ${audio}.`,
     pcError: `${audio} could not be opened.`,
@@ -131,7 +136,8 @@ export function AudioCheckView(p: AudioCheckViewProps): React.JSX.Element {
   const current = state.micFellBack ? DEFAULT_VALUE : (p.savedMic?.id ?? DEFAULT_VALUE);
   const pcInstruction = state.pcChimeMissed ? words.pcAnySound : words.pcChime;
   // Linux cannot capture system audio, so the check does not offer that row or its chime.
-  const offerSystemAudio = rendererPlatform() !== 'linux';
+  const offerSystemAudio = !pcAudioUnavailable();
+  const nothingToTest = !offerSystemAudio && !p.microphone;
   return (
     <section className="audio-check" data-testid="audio-check" aria-labelledby={`${selectId}-h`}>
       <h2 id={`${selectId}-h`} className="label audio-check__heading">
@@ -186,11 +192,16 @@ export function AudioCheckView(p: AudioCheckViewProps): React.JSX.Element {
           type="button"
           className="hd-btn hd-btn--secondary"
           data-testid="audio-test-toggle"
-          disabled={p.disabled && !running}
+          disabled={(p.disabled && !running) || nothingToTest}
           onClick={p.onToggle}
         >
           {running ? words.stop : words.test}
         </button>
+        {nothingToTest && (
+          <p className="body-s hd-muted" data-testid="audio-check-nothing">
+            Switch the microphone on to test audio.
+          </p>
+        )}
         {state.endedBy === 'timeout' && (
           <span className="body-s hd-muted" role="status" data-testid="audio-test-timeout">
             {words.timeout}

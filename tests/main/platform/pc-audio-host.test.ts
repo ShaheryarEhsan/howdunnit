@@ -4,12 +4,8 @@ import { pcAudioModeFromArgv as fromArgv } from '../../../src/shared/pc-audio';
 
 describe('hostPcAudioMode', () => {
   it('uses the process version, not a kernel version, and follows pcAudioMode', () => {
-    expect(
-      hostPcAudioMode({ platform: 'darwin', arch: 'arm64', getSystemVersion: () => '14.2' }),
-    ).toBe('loopback');
-    expect(
-      hostPcAudioMode({ platform: 'darwin', arch: 'arm64', getSystemVersion: () => '14.1' }),
-    ).toBe('unavailable');
+    expect(hostPcAudioMode({ platform: 'darwin', arch: 'arm64', getSystemVersion: () => '14.2' })).toBe('loopback');
+    expect(hostPcAudioMode({ platform: 'darwin', arch: 'arm64', getSystemVersion: () => '14.1' })).toBe('unavailable');
     expect(hostPcAudioMode({ platform: 'linux', arch: 'x64', getSystemVersion: () => '' })).toBe('unavailable');
     expect(hostPcAudioMode({ platform: 'win32', arch: 'x64', getSystemVersion: () => '' })).toBe('loopback');
     expect(hostPcAudioMode({ platform: 'darwin', arch: 'x64', getSystemVersion: () => '15.0' })).toBe('unavailable');

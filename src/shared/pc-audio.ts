@@ -49,3 +49,16 @@ function parseMacVersion(raw: string): { major: number; minor: number } | null {
   if (!match) return null;
   return { major: Number(match[1]), minor: Number(match[2]) };
 }
+
+const PC_AUDIO_ARG = '--howdunnit-pc-audio=';
+
+/** The mode a window was given. A missing argument is loopback; any other value is unavailable. */
+export function pcAudioModeFromArgv(argv: readonly string[]): PcAudioMode {
+  const hit = argv.find((arg) => arg.startsWith(PC_AUDIO_ARG));
+  if (!hit) return 'loopback';
+  return hit.slice(PC_AUDIO_ARG.length) === 'loopback' ? 'loopback' : 'unavailable';
+}
+
+export function pcAudioArgument(mode: PcAudioMode): string {
+  return `${PC_AUDIO_ARG}${mode}`;
+}

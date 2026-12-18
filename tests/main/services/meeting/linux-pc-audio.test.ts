@@ -41,10 +41,9 @@ describe('linux PC audio is unavailable and the meeting goes on', () => {
     expect(s.transcripts.filter((t) => t.noticeCodes?.includes('pc-unavailable'))).toEqual([]);
     expect(s.svc.status()).toMatchObject({ pcOn: false, pcUnavailable: false });
     expect(s.svc.acceptAudio(OVERLAY, frame(), 'you')).toBe(true);
-    expect(sessions[1]?.sendAudio).toHaveBeenCalledTimes(1);
-    expect(sessions[0]?.sendAudio).not.toHaveBeenCalled();
+    expect(sessions[0]?.sendAudio).toHaveBeenCalledTimes(1);
     expect(s.svc.acceptAudio(OVERLAY, frame(), 'others')).toBe(true);
-    expect(sessions[0]?.sendAudio).not.toHaveBeenCalled();
+    expect(sessions[0]?.sendAudio).toHaveBeenCalledTimes(1);
     expect(
       askProject(OVERLAY, 'sent-id', {
         overlayId: OVERLAY,

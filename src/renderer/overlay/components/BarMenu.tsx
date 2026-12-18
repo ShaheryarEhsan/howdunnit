@@ -1,5 +1,7 @@
 import React, { useId, useRef } from 'react';
 import { Switch } from '../../common/Switch';
+import { AUTO_ANSWER_UNAVAILABLE } from '../../common/auto-answer';
+import { pcAudioUnavailable } from '../../common/host-platform';
 import { FONT_SIZE_RANGE, OPACITY_RANGE, clampFontSize, opacityShown } from '../../common/meeting-bar';
 import { CommitRange } from '../../common/CommitRange';
 import { useDismiss } from '../../common/useDismiss';
@@ -35,13 +37,19 @@ export function BarMenu(p: BarMenuProps): React.JSX.Element {
           Auto answer
         </span>
         <Switch
-          checked={p.autoOn}
-          onChange={p.onAuto}
+          checked={pcAudioUnavailable() ? false : p.autoOn}
+          onChange={pcAudioUnavailable() ? () => undefined : p.onAuto}
+          disabled={pcAudioUnavailable()}
           label="Auto answer"
           labelledBy={labelId}
           testId="menu-auto-answer"
         />
       </div>
+      {pcAudioUnavailable() && (
+        <p className="bar-menu__text" data-testid="auto-answer-unavailable">
+          {AUTO_ANSWER_UNAVAILABLE}
+        </p>
+      )}
       <CommitRange
         look="bar"
         {...OPACITY_RANGE}

@@ -133,7 +133,12 @@ describe('listening through the account', () => {
   it('a refused PC pass at the start comes back with its code; a plain failure with none', async () => {
     const r = rig();
     vi.mocked(r.provider.open).mockRejectedValueOnce(new ListenRefusal('listening_paused'));
-    expect(await r.audio.openAtStart(r.provider)).toEqual({ pc: null, mic: null, refused: 'listening_paused' });
+    expect(await r.audio.openAtStart(r.provider)).toEqual({
+      pc: null,
+      mic: null,
+      refused: 'listening_paused',
+      pcSkipped: false,
+    });
     const r2 = rig();
     vi.mocked(r2.provider.open).mockRejectedValueOnce(new Error('open-failed'));
     expect((await r2.audio.openAtStart(r2.provider)).refused).toBeNull();

@@ -3,7 +3,8 @@ import type { Settings } from '../../../../shared/types';
 import type { SettingsProps } from '../../useSettings';
 import { AudioCheck, useAudioCheck } from '../../audio-test/AudioCheck';
 import { SettingSwitch, SettingsGroup } from '../controls';
-import { rendererPlatform } from '../../../common/host-platform';
+import { rendererPlatform, pcAudioUnavailable } from '../../../common/host-platform';
+import { AUTO_ANSWER_UNAVAILABLE } from '../../../common/auto-answer';
 import { AUTO_ANSWER_SWITCH, MICROPHONE_SWITCH, microphoneTip } from '../meeting-switch-words';
 import { ScreenShareSwitch } from '../screen-share-switch';
 
@@ -48,15 +49,21 @@ export function MeetingsView({
           testId="microphone"
           checked={settings.meeting.microphone}
           onChange={() => toggleMicrophone(settings, update)}
-          tip={microphoneTip(rendererPlatform())}
+          tip={microphoneTip(rendererPlatform(), pcAudioUnavailable() ? 'unavailable' : 'loopback')}
         />
         <SettingSwitch
           label={AUTO_ANSWER_SWITCH.label}
           testId="auto-answer"
-          checked={settings.meeting.autoAnswer}
+          checked={pcAudioUnavailable() ? false : settings.meeting.autoAnswer}
           onChange={() => toggleAutoAnswer(settings, update)}
+          disabled={pcAudioUnavailable()}
           tip={AUTO_ANSWER_SWITCH.tip}
         />
+        {pcAudioUnavailable() && (
+          <p className="body-s hd-muted" data-testid="auto-answer-unavailable">
+            {AUTO_ANSWER_UNAVAILABLE}
+          </p>
+        )}
         <ScreenShareSwitch
           checked={settings.meeting.hideFromScreenShare}
           onChange={() => toggleHideFromScreenShare(settings, update)}

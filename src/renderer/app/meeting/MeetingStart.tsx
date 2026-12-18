@@ -2,7 +2,8 @@ import React, { useEffect, useReducer, useRef } from 'react';
 import type { MeetingDisclosure } from '../../../shared/types';
 import { Icon, Mark } from '../../common/design/Icon';
 import { SettingSwitch } from '../settings/controls';
-import { rendererPlatform } from '../../common/host-platform';
+import { AUTO_ANSWER_UNAVAILABLE } from '../../common/auto-answer';
+import { rendererPlatform, pcAudioUnavailable } from '../../common/host-platform';
 import { AUTO_ANSWER_SWITCH, MICROPHONE_SWITCH, microphoneTip } from '../settings/meeting-switch-words';
 import { ScreenShareSwitch } from '../settings/screen-share-switch';
 import type { SettingsProps } from '../useSettings';
@@ -124,7 +125,7 @@ export function MeetingStartView(p: MeetingStartViewProps): React.JSX.Element {
         <div className="meeting-start__switches">
           <SettingSwitch
             label={MICROPHONE_SWITCH.label}
-            tip={microphoneTip(rendererPlatform())}
+            tip={microphoneTip(rendererPlatform(), pcAudioUnavailable() ? 'unavailable' : 'loopback')}
             checked={microphone}
             onChange={p.onMicrophone}
             disabled={waiting}
@@ -133,9 +134,9 @@ export function MeetingStartView(p: MeetingStartViewProps): React.JSX.Element {
           <SettingSwitch
             label={AUTO_ANSWER_SWITCH.label}
             tip={AUTO_ANSWER_SWITCH.tip}
-            checked={autoAnswer}
+            checked={pcAudioUnavailable() ? false : autoAnswer}
             onChange={p.onAutoAnswer}
-            disabled={waiting}
+            disabled={waiting || pcAudioUnavailable()}
             testId="meeting-auto-answer"
           />
           <ScreenShareSwitch
@@ -145,7 +146,12 @@ export function MeetingStartView(p: MeetingStartViewProps): React.JSX.Element {
             testId="meeting-hide-from-share"
           />
         </div>
-        {rendererPlatform() === 'linux' && (
+        {pcAudioUnavailable() && (
+          <p className="body-s hd-muted" data-testid="auto-answer-unavailable">
+            {AUTO_ANSWER_UNAVAILABLE}
+          </p>
+        )}
+        {pcAudioUnavailable() && (
           <p className="body-s hd-muted" data-testid="meeting-hears">
             {microphone
               ? 'The meeting hears only the microphone.'

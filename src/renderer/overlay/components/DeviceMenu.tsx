@@ -22,6 +22,13 @@ export const MIC_LIST_SENTENCES = {
   empty: 'The microphone list is empty.',
 } as const;
 
+/** macOS and Linux do not name Windows. */
+export function micNamesSentence(platform: string): string {
+  return platform === 'win32'
+    ? MIC_LIST_SENTENCES['no-names']
+    : 'Microphone names are shown once the microphone is on.';
+}
+
 export interface DeviceMenuProps {
   kind: SourceName;
   /** The microphones Windows lists (with names), for the microphone menu. */
@@ -63,7 +70,7 @@ export function DeviceMenu(p: DeviceMenuProps): React.JSX.Element {
         </>
       ) : p.listState === 'loading' ? null : p.listState !== 'choices' ? (
         <p className="bar-menu__text" data-testid="mic-choices-empty" data-list-state={p.listState}>
-          {MIC_LIST_SENTENCES[p.listState]}
+          {p.listState === 'no-names' ? micNamesSentence(rendererPlatform()) : MIC_LIST_SENTENCES[p.listState]}
         </p>
       ) : (
         <ul className="bar-menu__list" data-testid="mic-choices">

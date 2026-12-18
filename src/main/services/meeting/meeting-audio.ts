@@ -56,15 +56,29 @@ export class AudioSources {
     private readonly host: AudioHost,
     /** The microphone's starting value, from the agreement. */
     private readonly startMic: boolean,
+    /** False when this host cannot capture the other side's audio. End-to-end synthetic audio stays true. */
+    private readonly pcSupported = true,
   ) {
     this.micOn = startMic;
+    this.pcOn = pcSupported;
   }
 
   /** Opens both streams at once at the start; the microphone's only when it starts on. Null for one that did not open. */
   async openAtStart(
     provider: SttProvider,
-  ): Promise<{ pc: SttSession | null; mic: SttSession | null; refused: ListenReason | null }> {
+  ): Promise<{ pc: SttSession | null; mic: SttSession | null; refused: ListenReason | null; pcSkipped: boolean }> {
     this.provider = provider;
+    if (!this.pcSupported) {
+      this.pcOn = false;
+      if (!this.startMic) return { pc: null, mic: null, refused: null, pcSkipped: true };
+      try {
+        const mic = await provider.open(this.handlersFor('mic', ++this.epoch.mic), 'mic');
+        return { pc: null, mic, refused: null, pcSkipped: true };
+      } catch (err) {
+        const refused = err instanceof ListenRefusal ? err.reason : null;
+        return { pc: null, mic: null, refused, pcSkipped: true };
+      }
+    }
     // Both sessions open at once with the same key; the microphone one is optional.
     const [pc, mic] = await Promise.allSettled([
       provider.open(this.handlersFor('pc', ++this.epoch.pc), 'pc'),
@@ -77,11 +91,12 @@ export class AudioSources {
       pc: pc.status === 'fulfilled' ? pc.value : null,
       mic: mic.status === 'fulfilled' ? mic.value : null,
       refused,
+      pcSkipped: false,
     };
   }
 
   /** The start went through: these are the meeting's streams. A microphone that did not open is unavailable; a PC capture that failed while starting stays closed. */
-  keep(pc: SttSession, mic: SttSession | null): void {
+  keep(pc: SttSession | null, mic: SttSession | null): void {
     // A microphone stream that closed while the start was still going has no speech left in it: it is not adopted as the meeting's.
     const dropped = this.micClosedAtStart !== null && this.micClosedAtStart === this.epoch.mic;
     this.micClosedAtStart = null;
@@ -91,6 +106,10 @@ export class AudioSources {
     this.micUnavailable = this.micOn && !this.micSession;
     // The page could not capture the PC's audio while the meeting was still starting: its stream stays closed.
     if (this.pcUnavailable) this.closeSource('pc');
+    if (!this.pcSupported) {
+      this.pcOn = false;
+      this.pcUnavailable = false;
+    }
   }
 
   /**
@@ -98,6 +117,7 @@ export class AudioSources {
    * "unavailable", so a source that failed gets another try), also for a microphone that was off when the meeting started.
    */
   setOn(source: SourceName, on: boolean): boolean {
+    if (source === 'pc' && !this.pcSupported) return true;
     if (source === 'pc') this.pcOn = on;
     else this.micOn = on;
     // Off and on both start from "not unavailable": a source that is off has nothing to fail, and one pressed on gets a clean try.
@@ -111,7 +131,7 @@ export class AudioSources {
 
   /** The page could not capture the PC's audio. */
   captureFailed(): void {
-    if (!this.pcOn) return; // switched off by the user: there is nothing to capture, so nothing failed
+    if (!this.pcSupported || !this.pcOn) return;
     this.pcUnavailable = true;
     if (!this.host.listening()) return; // a start still opening finishes without this stream, see keep()
     this.closeSource('pc');
