@@ -53,7 +53,7 @@ unset ELECTRON_RUN_AS_NODE
 unset ELECTRON_DISABLE_SANDBOX
 
 # The deb links /usr/bin/howdunnit at /opt/howdunnit/howdunnit, so argv[0] is the symlink.
-# Match the real executable. An exact --no-sandbox argument is the failure; --no-zygote-sandbox is not.
+# Match the real executable. --no-sandbox and --no-sandbox=<value> are the failure; --no-zygote-sandbox is not.
 python_scan() {
   python3 - "$1" << 'PY'
 import glob, os
@@ -81,7 +81,7 @@ for path in glob.glob('/proc/[0-9]*/cmdline'):
     seen += 1
     if '--type=renderer' in tokens:
         renderer = True
-    if '--no-sandbox' in tokens:
+    if any(t == '--no-sandbox' or t.startswith('--no-sandbox=') for t in tokens):
         bad.append(tokens)
 if bad:
     raise SystemExit('sandbox off: ' + repr(bad))
@@ -134,3 +134,4 @@ home_desktop="${HOME}/.local/share/applications/howdunnit.desktop"
 rm -f "$home_desktop"
 HOWDUNNIT_SETUP_NO_OPEN=1 npm run setup
 test ! -e "$home_desktop"
+dpkg -s howdunnit

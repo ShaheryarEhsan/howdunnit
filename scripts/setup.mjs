@@ -2,7 +2,8 @@
 //
 // The package is made here, from the cloned source, and installed from here. Nothing is downloaded through a browser.
 // Windows gets the same installed app a downloaded installer would give: Start Menu entry, icon, and an uninstall entry.
-// Linux copies an AppImage into ~/.local/bin and a desktop file into ~/.local/share/applications.
+// Debian and Ubuntu install the deb, which adds the AppArmor profile the sandbox needs.
+// Other Linux distros copy an AppImage into ~/.local/bin and a desktop file into ~/.local/share/applications.
 // macOS copies the app bundle into ~/Applications. macOS builds are Apple Silicon (arm64) only.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -374,9 +375,44 @@ function installDebianPackage(ctx, open) {
   const legacy = installLocation('linux', ctx.home, ctx.productName);
   if (legacy.executable) rmSync(legacy.executable, { force: true });
   if (legacy.desktop) rmSync(legacy.desktop, { force: true });
-  if (!open) return { code: 0, changed: true, opened: false };
+  const installedDeb = { installedAt: '/usr/bin/howdunnit', installMode: 'deb' };
+  if (!open) return { code: 0, changed: true, opened: false, ...installedDeb };
   launch(ctx, 'linux', '/usr/bin/howdunnit');
-  return { code: 0, changed: true, opened: true };
+  return { code: 0, changed: true, opened: true, ...installedDeb };
+}
+
+/** The lines `main` prints. A deb install names /usr/bin/howdunnit, not the AppImage setup removes. */
+export function setupResultText(result, info) {
+  if (result.problem) return { error: result.problem };
+  if (result.code !== 0) {
+    if (result.installError) return { error: result.installError };
+    if (result.sudoFailed) {
+      return {
+        error: '\nInstalling the deb was cancelled or sudo apt-get install failed. Nothing else was changed.',
+      };
+    }
+    if (result.failedStep) {
+      const run = result.run;
+      return {
+        error: `\n${result.failedStep.label} failed${run.error ? `: ${run.error.message}` : ` (exit code ${run.status})`}. Nothing else was changed.`,
+      };
+    }
+    return { error: '\nThe packed file is missing. Nothing else was changed.' };
+  }
+  if (info.platform === 'win32') {
+    return {
+      log: result.opened
+        ? `\nhowdunnit ${info.version} is installed and opening. Next time, open it from the Start Menu.`
+        : `\nhowdunnit ${info.version} is installed. Open it from the Start Menu.`,
+    };
+  }
+  const location = installLocation(info.platform, info.home, info.productName);
+  const where = result.installedAt ?? (info.platform === 'linux' ? location.executable : location.app);
+  return {
+    log: result.opened
+      ? `\nhowdunnit ${info.version} is installed and opening from ${where}.`
+      : `\nhowdunnit ${info.version} is installed at ${where}.`,
+  };
 }
 
 function main() {
@@ -397,40 +433,17 @@ function main() {
     spawnSync,
     spawn,
   });
-  if (result.problem) {
-    console.error(result.problem);
+  const text = setupResultText(result, {
+    platform: process.platform,
+    version,
+    home: homedir(),
+    productName: build.productName,
+  });
+  if (text.error) {
+    console.error(text.error);
     process.exit(1);
   }
-  if (result.code !== 0) {
-    if (result.installError) {
-      console.error(result.installError);
-      process.exit(1);
-    }
-    if (result.failedStep) {
-      const run = result.run;
-      console.error(
-        `\n${result.failedStep.label} failed${run.error ? `: ${run.error.message}` : ` (exit code ${run.status})`}. Nothing else was changed.`,
-      );
-    } else {
-      console.error('\nThe packed file is missing. Nothing else was changed.');
-    }
-    process.exit(1);
-  }
-  if (process.platform === 'win32') {
-    console.log(
-      result.opened
-        ? `\nhowdunnit ${version} is installed and opening. Next time, open it from the Start Menu.`
-        : `\nhowdunnit ${version} is installed. Open it from the Start Menu.`,
-    );
-    return;
-  }
-  const location = installLocation(process.platform, homedir(), build.productName);
-  const where = process.platform === 'linux' ? location.executable : location.app;
-  console.log(
-    result.opened
-      ? `\nhowdunnit ${version} is installed and opening from ${where}.`
-      : `\nhowdunnit ${version} is installed at ${where}.`,
-  );
+  console.log(text.log);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

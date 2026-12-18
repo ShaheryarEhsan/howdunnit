@@ -15,7 +15,7 @@ export function sandboxOffReason(input: {
   env: NodeJS.ProcessEnv;
 }): SandboxOffReason | null {
   if (input.platform !== 'linux' || !input.packaged) return null;
-  if (input.argv.includes('--no-sandbox')) return 'no-sandbox-flag';
+  if (input.argv.some((arg) => arg === '--no-sandbox' || arg.startsWith('--no-sandbox='))) return 'no-sandbox-flag';
   const disable = input.env.ELECTRON_DISABLE_SANDBOX;
   if (typeof disable === 'string' && disable !== '') return 'disable-sandbox-env';
   return null;
