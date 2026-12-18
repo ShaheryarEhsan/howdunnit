@@ -46,11 +46,19 @@ const h = vi.hoisted(() => {
         log('show');
       },
       showInactive: () => {
+        state.visible = true;
         state.minimized = false;
         log('showInactive');
       },
-      restore: () => void (state.minimized = false),
-      hide: () => log('hide'),
+      restore: () => {
+        state.minimized = false;
+        log('restore');
+      },
+      close: () => log('close'),
+      hide: () => {
+        state.visible = false;
+        log('hide');
+      },
       isVisible: () => state.visible,
       isMinimized: () => state.minimized,
       setFocusable: (b: boolean) => log(`focusable:${b}`),
@@ -312,6 +320,71 @@ describe('overlay guard lines', () => {
     h.state.calls.length = 0;
     overlay.setOverlayMeetingActive(true);
     expect(h.state.calls).toEqual(['showInactive']);
+  });
+
+  it('a minimized bar comes back while the meeting listens, and a hidden one is shown without focus', () => {
+    overlay.createOverlay({}, WORK, screen, SHOWN);
+    overlay.setOverlayMeetingActive(true);
+    h.state.calls.length = 0;
+    h.state.minimized = true;
+    h.state.visible = true;
+    h.state.win!.fire('minimize');
+    expect(h.state.minimized).toBe(false);
+    h.state.visible = false;
+    h.state.minimized = false;
+    h.state.calls.length = 0;
+    h.state.win!.fire('hide');
+    expect(h.state.calls).toContain('showInactive');
+    expect(h.state.visible).toBe(true);
+  });
+
+  it('does not bring the bar back when the meeting is over, the app is quitting, or the window is already on screen', () => {
+    const action = (overlay as unknown as { barStayAction?: (input: Record<string, unknown>) => string }).barStayAction;
+    expect(action).toEqual(expect.any(Function));
+    const onScreen = {
+      superseded: false,
+      destroyed: false,
+      meetingActive: true,
+      quitting: false,
+      visible: true,
+      minimized: false,
+      now: 1_000,
+      restores: [] as number[],
+    };
+    expect(action?.(onScreen)).toBe('noop');
+    expect(action?.({ ...onScreen, quitting: true, visible: false, minimized: true })).toBe('noop');
+    expect(action?.({ ...onScreen, meetingActive: false, visible: false })).toBe('noop');
+    expect(action?.({ ...onScreen, superseded: true, minimized: true })).toBe('noop');
+    expect(action?.({ ...onScreen, destroyed: true, minimized: true })).toBe('noop');
+  });
+
+  it('closes the bar after more than three restores in ten seconds', () => {
+    overlay.createOverlay({}, WORK, screen, SHOWN);
+    overlay.setOverlayMeetingActive(true);
+    h.state.calls.length = 0;
+    for (let i = 0; i < 4; i++) {
+      h.state.minimized = true;
+      h.state.visible = true;
+      h.state.win!.fire('minimize');
+    }
+    expect(h.state.calls).toContain('close');
+  });
+
+  it('checks again 500ms later in case the window manager minimizes the bar again', () => {
+    vi.useFakeTimers();
+    try {
+      overlay.createOverlay({}, WORK, screen, SHOWN);
+      overlay.setOverlayMeetingActive(true);
+      h.state.minimized = true;
+      h.state.visible = true;
+      h.state.win!.fire('minimize');
+      expect(h.state.minimized).toBe(false);
+      h.state.minimized = true;
+      vi.advanceTimersByTime(500);
+      expect(h.state.minimized).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a minimized bar is shown inactive when the meeting starts', () => {

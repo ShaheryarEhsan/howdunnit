@@ -32,6 +32,10 @@ export interface LoaderEnv extends InstallDeps {
  * The one place the end-to-end gate is checked: unpackaged and HOWDUNNIT_E2E=1. Returns the test build's overrides for
  * `configureServices` (services/registry.ts), or null when it was not loaded.
  */
+export function isE2eRun(_env: NodeJS.ProcessEnv, _isPackaged: boolean): boolean {
+  return false;
+}
+
 export function loadTestBuild(o: LoaderEnv): ServiceOverrides | null {
   if (o.isPackaged || o.env.HOWDUNNIT_E2E !== '1') return null;
   const path = join(o.dir, 'testing', 'install.js');

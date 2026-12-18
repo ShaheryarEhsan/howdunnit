@@ -24,6 +24,7 @@ type Location = { executable?: string; desktop?: string; app?: string };
 type Opened = { command: string; args: string[]; options: { env?: NodeJS.ProcessEnv; detached?: boolean } };
 type SetupResult = { code: number; changed?: boolean; opened?: boolean; installError?: string };
 type PerformCtx = {
+  debianLike?: boolean;
   platform: string;
   arch: string;
   nodeVersion: string;
@@ -37,8 +38,11 @@ type PerformCtx = {
   exists?: (path: string) => boolean;
   spawnSync?: (command: string, args: string[], options: unknown) => { status: number | null; error?: Error };
   spawn?: (command: string, args: string[], options: Opened['options']) => { unref: () => void };
+  log?: (line: string) => void;
 };
 type SetupExtras = {
+  isDebianLike?: (text: string) => boolean;
+  setupSteps?: (...args: unknown[]) => { command: string; args: string[] }[];
   installLocation?: (platform: string, home: string, productName: string) => Location;
   placeInstall?: (platform: string, home: string, productName: string, source: PlaceSource) => void;
   packedMacApp?: (build: typeof pkg.build, productName: string, arch: string) => string;
@@ -565,5 +569,100 @@ describe('npm run setup', () => {
     ]);
     expect(opened[0].options.detached).toBe(true);
     expect(opened[0].options.env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
+  });
+
+  it('reads Debian and Ubuntu from os-release, and not another distribution', async () => {
+    const { isDebianLike } = await loadExtras();
+    const detect = required(isDebianLike, 'isDebianLike') as (text: string) => boolean;
+    expect(detect('ID=ubuntu\nID_LIKE=debian\n')).toBe(true);
+    expect(detect('ID=debian\n')).toBe(true);
+    expect(detect('ID=linuxmint\nID_LIKE="ubuntu debian"\n')).toBe(true);
+    expect(detect('ID=fedora\nID_LIKE="rhel fedora"\n')).toBe(false);
+    expect(detect('ID=arch\n')).toBe(false);
+  });
+
+  it('on Debian packs a deb, installs it with sudo, removes a legacy AppImage, and opens /usr/bin/howdunnit', async () => {
+    const { performSetup, setupSteps: stepsOf } = await loadExtras();
+    const run = required(performSetup, 'performSetup');
+    const steps = (required(stepsOf, 'setupSteps') as (...args: unknown[]) => { command: string; args: string[] }[])(
+      '9.8.7',
+      pkg.build,
+      'x64',
+      'linux',
+      true,
+    );
+    expect(steps.map((step) => [step.command, ...step.args].join(' '))).toEqual([
+      'npm run build',
+      'npx electron-builder --linux deb --x64 --publish never',
+    ]);
+    const cwd = tempDir('setup-deb-');
+    const home = join(tempDir('setup-deb-home-'), 'My Folder');
+    const deb = join(cwd, 'release', 'howdunnit-Setup-9.8.7-amd64.deb');
+    mkdirSync(join(cwd, 'release'), { recursive: true });
+    writeFileSync(deb, 'deb-bytes');
+    const legacyBin = join(home, '.local', 'bin', `${name}.AppImage`);
+    const legacyDesktop = join(home, '.local', 'share', 'applications', `${name}.desktop`);
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+    mkdirSync(join(home, '.local', 'share', 'applications'), { recursive: true });
+    writeFileSync(legacyBin, 'old-appimage');
+    writeFileSync(legacyDesktop, 'old-desktop');
+    const commands: string[] = [];
+    const logs: string[] = [];
+    const opened: Opened[] = [];
+    const result = run({
+      platform: 'linux',
+      arch: 'x64',
+      nodeVersion: '24.22.1',
+      version: '9.8.7',
+      build: pkg.build,
+      productName: name,
+      env: {},
+      home,
+      cwd,
+      debianLike: true,
+      log: (line) => logs.push(line),
+      spawnSync: (command, args) => {
+        commands.push([command, ...args].join(' '));
+        return { status: 0 };
+      },
+      spawn: (command, args, options) => {
+        opened.push({ command, args, options });
+        return { unref() {} };
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(logs.join('\n')).toMatch(/sudo|AppArmor|sandbox/i);
+    expect(commands).toContain(`sudo apt-get install -y ${deb}`);
+    expect(existsSync(legacyBin)).toBe(false);
+    expect(existsSync(legacyDesktop)).toBe(false);
+    expect(opened.map((call) => call.command)).toEqual(['/usr/bin/howdunnit']);
+  });
+
+  it('a failed sudo does not install an AppImage', async () => {
+    const { performSetup } = await loadExtras();
+    const run = required(performSetup, 'performSetup');
+    const cwd = tempDir('setup-sudo-fail-');
+    const home = join(tempDir('setup-sudo-home-'), 'person');
+    mkdirSync(join(cwd, 'release'), { recursive: true });
+    writeFileSync(join(cwd, 'release', 'howdunnit-Setup-9.8.7-amd64.deb'), 'deb-bytes');
+    const result = run({
+      platform: 'linux',
+      arch: 'x64',
+      nodeVersion: '24.22.1',
+      version: '9.8.7',
+      build: pkg.build,
+      productName: name,
+      env: { HOWDUNNIT_SETUP_NO_OPEN: '1' },
+      home,
+      cwd,
+      debianLike: true,
+      spawnSync: (command) => ({ status: command === 'sudo' ? 1 : 0 }),
+      spawn: () => {
+        throw new Error('spawn should not be called');
+      },
+    });
+    expect(result.code).not.toBe(0);
+    expect(existsSync(join(home, '.local', 'bin', `${name}.AppImage`))).toBe(false);
+    expect(existsSync(join(home, '.local', 'share', 'applications', `${name}.desktop`))).toBe(false);
   });
 });

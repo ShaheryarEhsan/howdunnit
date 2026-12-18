@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
-import { loadTestBuild } from '../../src/main/test-loader';
+import { isE2eRun, loadTestBuild } from '../../src/main/test-loader';
 
 const base = {
   dir: 'D:/app/out/main',
@@ -9,6 +9,16 @@ const base = {
   registerSttProvider: vi.fn(),
   appendSwitch: vi.fn(),
 };
+
+describe('isE2eRun', () => {
+  it('is only an unpackaged run whose HOWDUNNIT_E2E is exactly 1', () => {
+    expect(isE2eRun({ HOWDUNNIT_E2E: '1' }, false)).toBe(true);
+    expect(isE2eRun({ HOWDUNNIT_E2E: '1' }, true)).toBe(false);
+    expect(isE2eRun({}, false)).toBe(false);
+    expect(isE2eRun({ HOWDUNNIT_E2E: 'true' }, false)).toBe(false);
+    expect(isE2eRun({ HOWDUNNIT_E2E: '' }, false)).toBe(false);
+  });
+});
 
 describe('loadTestBuild', () => {
   it('never loads the test build in a packaged app', () => {

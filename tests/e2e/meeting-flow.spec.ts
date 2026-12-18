@@ -110,7 +110,37 @@ test.describe('meeting path', () => {
           onTop: win.isAlwaysOnTop(),
           minimizable: win.isMinimizable(),
         }));
-        expect(facts).toEqual({ onTop: true, minimizable: false });
+        expect(facts.onTop).toBe(true);
+        if (process.platform === 'linux') {
+          await onBarWindow(app, (win) => win.minimize());
+          await expect
+            .poll(
+              () =>
+                onBarWindow(app, (win) => ({
+                  minimized: win.isMinimized(),
+                  visible: win.isVisible(),
+                })),
+              { timeout: 2_000 },
+            )
+            .toEqual({ minimized: false, visible: true });
+          expect(await main.evaluate(() => window.howdunnit.meetingStatus())).toMatchObject({ state: 'listening' });
+        } else {
+          expect(facts.minimizable).toBe(false);
+        }
+        if (process.platform === 'darwin') {
+          await app.evaluate(({ app: electronApp }) => electronApp.hide());
+          await expect
+            .poll(
+              () =>
+                onBarWindow(app, (win) => ({
+                  minimized: win.isMinimized(),
+                  visible: win.isVisible(),
+                })),
+              { timeout: 2_000 },
+            )
+            .toEqual({ minimized: false, visible: true });
+          expect(await main.evaluate(() => window.howdunnit.meetingStatus())).toMatchObject({ state: 'listening' });
+        }
       });
 
       await test.step('the main window cannot start a second meeting or agree to one', async () => {

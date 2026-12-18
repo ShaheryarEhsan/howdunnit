@@ -1,0 +1,21 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { fromRoot } from '../helpers/paths';
+
+describe('ubuntu installed sandbox check', () => {
+  it('runs the installed-app script and does not pass --no-sandbox to that step', () => {
+    const workflow = readFileSync(fromRoot('.github/workflows/ci.yml'), 'utf8');
+    expect(workflow).toContain('scripts/ci-linux-installed-sandbox.sh');
+    const step = workflow.slice(workflow.indexOf('scripts/ci-linux-installed-sandbox.sh'));
+    expect(step.slice(0, 400)).not.toContain('--no-sandbox');
+    const script = readFileSync(fromRoot('scripts/ci-linux-installed-sandbox.sh'), 'utf8');
+    expect(script).toContain('/etc/apparmor.d/howdunnit');
+    expect(script).toContain('sandbox-off (no-sandbox-flag)');
+    expect(script).toContain('sandbox-off (disable-sandbox-env)');
+    expect(script).toContain('HOWDUNNIT_SETUP_NO_OPEN=1');
+    const positive = script
+      .split('\n')
+      .find((line) => line.includes('/usr/bin/howdunnit') && !line.includes('--no-sandbox'));
+    expect(positive).toBeTruthy();
+  });
+});

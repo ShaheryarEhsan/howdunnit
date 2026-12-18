@@ -41,6 +41,9 @@ describe('linux package config', () => {
     expect(typeof linux?.icon).toBe('string');
     expect(linux?.icon !== undefined && existsSync(fromRoot(linux.icon))).toBe(true);
     expect(linux?.maintainer).toMatch(/<[^>\s]+@[^>\s]+>/);
+    expect(linux?.maintainer).not.toMatch(/example\.com/);
+    expect(linux?.maintainer).toBe('howdunnit contributors <TehreemFarooqi@users.noreply.github.com>');
+    expect((linux as { executableArgs?: string[] } | undefined)?.executableArgs).toEqual(['--ozone-platform=x11']);
   });
 
   it('keeps the Linux runtime for this arch and drops darwin, win32 and the other Linux arch', () => {
