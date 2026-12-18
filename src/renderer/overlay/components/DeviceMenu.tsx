@@ -8,10 +8,12 @@ import { useDismiss } from '../../common/useDismiss';
 export const PC_AUDIO_SENTENCE =
   "Howdunnit hears what Windows plays on its default output. Change it in Windows' sound settings.";
 
-/** macOS names this Mac. Every other host keeps the Windows sentence. */
+/** macOS names this Mac. Linux names no operating system. Windows keeps its own sentence. */
 export function systemAudioSentence(platform: string): string {
   if (platform === 'darwin')
     return 'Howdunnit hears what this Mac plays on its default output. Change it in System Settings.';
+  if (platform === 'linux')
+    return 'Howdunnit hears what this computer plays on its default output. Change it in the sound settings.';
   return PC_AUDIO_SENTENCE;
 }
 

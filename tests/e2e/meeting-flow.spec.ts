@@ -682,20 +682,14 @@ test.describe('meeting path', () => {
       await expect.poll(testWindows, { timeout: 10_000 }).toBe(1);
       // The fake microphone beeps: the block shows it heard, from what the hidden window reported.
       await expect(main.getByTestId('audio-heard-mic')).toHaveText('Microphone heard', { timeout: 30_000 });
-      if (process.platform === 'linux') {
-        // Linux hears only the microphone, so the check does not offer system audio or its chime.
-        await expect(main.getByTestId('audio-check-pc')).toHaveCount(0);
-        await expect(main.getByText('Plays a short chime.')).toHaveCount(0);
-      } else {
-        // System audio: with no sound playing it is either not heard yet or could not be opened.
-        await expect(
-          main
-            .getByTestId('audio-hint-pc')
-            .or(main.getByTestId('audio-error-pc'))
-            .or(main.getByTestId('audio-heard-pc'))
-            .first(),
-        ).toBeVisible();
-      }
+      // This launch supplies silent PC audio, so the check offers that row on every host.
+      await expect(
+        main
+          .getByTestId('audio-hint-pc')
+          .or(main.getByTestId('audio-error-pc'))
+          .or(main.getByTestId('audio-heard-pc'))
+          .first(),
+      ).toBeVisible();
       await main.getByTestId('audio-test-toggle').click();
       await expect(main.getByTestId('audio-test-toggle')).toHaveText('Test audio');
       await expect.poll(testWindows, { timeout: 10_000 }).toBe(0); // the window is gone, which is what stops the capture

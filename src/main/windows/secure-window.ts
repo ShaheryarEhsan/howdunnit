@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ThemeSetting } from '../../shared/types';
 import { pcAudioArgument } from '../../shared/pc-audio';
-import { hostPcAudioMode } from '../platform/pc-audio-host';
+import { sharedPcAudioMode } from '../platform/pc-audio-host';
 
 // The only way the app creates a window. Web preferences are fixed here and
 // cannot be overridden by a caller.
@@ -23,7 +23,7 @@ export function secureWebPreferences(preloadPath: string): Electron.WebPreferenc
     nodeIntegrationInWorker: false,
     nodeIntegrationInSubFrames: false,
     spellcheck: false,
-    additionalArguments: [pcAudioArgument(hostPcAudioMode())],
+    additionalArguments: [pcAudioArgument(sharedPcAudioMode())],
   };
 }
 

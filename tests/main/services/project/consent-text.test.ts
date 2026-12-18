@@ -285,7 +285,7 @@ describe('"on this PC" only when the model really runs on this PC', () => {
     expect(prepareDisclosure({ ...base, endpoint: 'http://10.0.0.5:11434' }).estimate.items[0]).toContain(
       '10.0.0.5:11434',
     );
-    expect(prepareDisclosure(base).estimate.items[0]).toContain('on this PC');
+    expect(prepareDisclosure({ ...base, platform: 'win32' }).estimate.items[0]).toContain('on this PC');
   });
 });
 

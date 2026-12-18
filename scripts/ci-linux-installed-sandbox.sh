@@ -126,7 +126,7 @@ refuse() {
   # A GTK dialog's title is often "Error" or "(has no name)", so the check is a new mapped window
   # and the absence of a renderer, not the word Howdunnit (the main window would match that).
   timeout 25 xvfb-run -a python3 - "$@" << 'PY'
-import glob, os, subprocess, sys, time
+import glob, os, re, subprocess, sys, time
 args = sys.argv[1:]
 binary = '/opt/howdunnit/howdunnit'
 
@@ -144,7 +144,9 @@ def mapped(text, wid):
     for line in text.splitlines():
         if wid not in line:
             continue
-        if 'x' in line and '+' in line:
+        # A 1x1 helper is not the error box. A dialog of any size is accepted separately.
+        match = re.search(r'(\d+)x(\d+)\+', line)
+        if match and int(match.group(1)) > 1 and int(match.group(2)) > 1:
             return True
     return False
 

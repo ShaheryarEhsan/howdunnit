@@ -61,41 +61,28 @@ beforeEach(async () => {
 });
 
 describe('secureWebPreferences', () => {
-  it('tells an unpackaged end-to-end window that synthetic or silent pc audio is loopback', () => {
+  it('tells the window that a supplied pc source is loopback, including on linux', async () => {
     const saved = Object.getOwnPropertyDescriptor(process, 'platform');
-    const prevE2e = process.env.HOWDUNNIT_E2E;
-    const prevAudio = process.env.HOWDUNNIT_E2E_AUDIO;
     Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+    const { setReportedCaptureSource } = await import('../../../src/main/platform/pc-audio-host');
     try {
-      process.env.HOWDUNNIT_E2E = '1';
-      for (const audio of ['synthetic', 'silent', undefined] as const) {
-        if (audio === undefined) delete process.env.HOWDUNNIT_E2E_AUDIO;
-        else process.env.HOWDUNNIT_E2E_AUDIO = audio;
-        expect(mod.secureWebPreferences('/p/preload.js').additionalArguments, String(audio)).toEqual([
+      for (const source of ['synthetic', 'silent', 'loopback'] as const) {
+        setReportedCaptureSource(source);
+        expect(mod.secureWebPreferences('/p/preload.js').additionalArguments, source).toEqual([
           '--howdunnit-pc-audio=loopback',
         ]);
       }
-      process.env.HOWDUNNIT_E2E_AUDIO = 'unavailable';
+      setReportedCaptureSource('unavailable');
       expect(mod.secureWebPreferences('/p/preload.js').additionalArguments).toEqual([
         '--howdunnit-pc-audio=unavailable',
       ]);
-      h.packaged = true;
-      process.env.HOWDUNNIT_E2E_AUDIO = 'synthetic';
-      expect(mod.secureWebPreferences('/p/preload.js').additionalArguments).toEqual([
-        '--howdunnit-pc-audio=unavailable',
-      ]);
-      delete process.env.HOWDUNNIT_E2E;
-      h.packaged = false;
+      setReportedCaptureSource(undefined);
       expect(mod.secureWebPreferences('/p/preload.js').additionalArguments).toEqual([
         '--howdunnit-pc-audio=unavailable',
       ]);
     } finally {
+      setReportedCaptureSource(undefined);
       if (saved) Object.defineProperty(process, 'platform', saved);
-      if (prevE2e === undefined) delete process.env.HOWDUNNIT_E2E;
-      else process.env.HOWDUNNIT_E2E = prevE2e;
-      if (prevAudio === undefined) delete process.env.HOWDUNNIT_E2E_AUDIO;
-      else process.env.HOWDUNNIT_E2E_AUDIO = prevAudio;
-      h.packaged = false;
     }
   });
 

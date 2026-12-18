@@ -243,11 +243,13 @@ export function prepareDisclosure(i: {
   fingerprint: string;
   endpoint?: string;
   notes: Pick<NotesStatus, 'consent' | 'blocked'>;
+  platform?: string;
 }): PrepareDisclosure {
   const d = disclosure({
     providerId: i.providerId,
     providerName: i.providerName,
     pricing: i.pricing,
+    platform: i.platform ?? process.platform,
     ...(i.endpoint ? { endpoint: i.endpoint } : {}),
   });
   return {

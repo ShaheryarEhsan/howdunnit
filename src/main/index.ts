@@ -2,6 +2,7 @@ import { app, dialog, nativeTheme, session, shell } from 'electron';
 import { isE2eRun } from './test-loader';
 import { enforceSandbox } from './sandbox-guard';
 import { linuxPasswordStore } from './linux-launch';
+import { setReportedCaptureSource } from './platform/pc-audio-host';
 import { x11RelaunchPlan } from './x11-relaunch';
 import { registerIpc, meetingActive } from './ipc';
 import { notifyAccountChanged } from './ipc/account';
@@ -121,7 +122,10 @@ if (primary) {
     registerSttProvider,
     appendSwitch: (name) => app.commandLine.appendSwitch(name),
   });
-  if (overrides) configureServices(overrides);
+  if (overrides) {
+    configureServices(overrides);
+    setReportedCaptureSource(overrides.captureSource);
+  }
 }
 
 app

@@ -116,7 +116,7 @@ export function formatCoverage(c: Coverage): string {
   }
   if (c.malformedLines) lines.push(`  Skipped ${plural(c.malformedLines, 'unreadable line')} in session files.`);
   if (c.unreadableChats) lines.push(`  ${unreadableChatLine(c.unreadableChats)}`);
-  if (c.cursorNotice) lines.push(`  ${cursorNoticeLine(c.cursorNotice)}`);
+  if (c.cursorNotice) lines.push(`  ${cursorNoticeLine(c.cursorNotice, process.platform)}`);
   const unknown = Object.entries(c.unknownRecordTypes);
   if (unknown.length)
     lines.push(`  Ignored unrecognised record types: ${unknown.map(([t, n]) => `${t} ×${n}`).join(', ')}`);
@@ -155,7 +155,7 @@ export function coverageSummary(c: Coverage): CoverageSummary {
     historyAvailable: c.historyAvailable,
     sessionsNotUsed: c.excludedSessions.length,
     unreadableChats: c.unreadableChats ?? 0,
-    ...(c.cursorNotice ? { notices: [cursorNoticeLine(c.cursorNotice)] } : {}),
+    ...(c.cursorNotice ? { notices: [cursorNoticeLine(c.cursorNotice, process.platform)] } : {}),
     problems,
     tookMs: c.tookMs,
   };

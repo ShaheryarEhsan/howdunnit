@@ -140,7 +140,7 @@ export function barView(i: BarInput): BarView {
     pc: sourceControl(i.meeting, i.failed, 'pc'),
     mic: sourceControl(i.meeting, i.failed, 'mic'),
     autoLine: autoLine(settingOn, i.autoPaused, pcAudioUnavailable()),
-    autoOn: settingOn,
+    autoOn: pcAudioUnavailable() ? false : settingOn,
     // Nothing has been heard while connecting, so there is nothing to answer yet; a typed question waits for the meeting like it.
     answerEnabled: listening && hasProject && !i.answering,
     // Like Answer, only while listening: the typed field makes the window focusable, which must wait until the meeting is on.

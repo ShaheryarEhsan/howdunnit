@@ -56,9 +56,12 @@ vi.mock('../../../../src/main/services/notes/semantic-sync', () => ({ holdIndex:
 vi.mock('../../../../src/main/services/project/indexer', () => ({ isIndexing: vi.fn() }));
 vi.mock('../../../../src/main/brain/index/store', () => ({ Store: class {} }));
 
-const live = async () => {
+const live = async (captureSource?: 'loopback' | 'synthetic' | 'silent' | 'unavailable') => {
   const { realAgreeDeps } = await import('../../../../src/main/services/meeting/meeting-wiring');
-  return realAgreeDeps(() => ({ llmGap: () => null, usable: () => true })).live();
+  return realAgreeDeps(
+    () => ({ llmGap: () => null, usable: () => true }),
+    captureSource ? { captureSource } : {},
+  ).live();
 };
 
 beforeEach(() => {
@@ -104,18 +107,15 @@ describe('what the before-you-start screen is written from', () => {
     expect((await live()).answersHost).toBeNull();
   });
 
-  it('an unpackaged end-to-end run that supplies pc audio answers automatically on linux', async () => {
+  it('a supplied pc source answers automatically on linux', async () => {
     await onLinux(async () => {
       h.autoAnswer = true;
-      vi.stubEnv('HOWDUNNIT_E2E', '1');
       for (const audio of ['synthetic', 'silent'] as const) {
-        vi.stubEnv('HOWDUNNIT_E2E_AUDIO', audio);
-        const inputs = await live();
+        const inputs = await live(audio);
         expect(inputs.autoAnswer, audio).toBe(true);
         expect(inputs.hearsSystemAudio, audio).toBe(true);
       }
-      vi.stubEnv('HOWDUNNIT_E2E_AUDIO', 'unavailable');
-      const refused = await live();
+      const refused = await live('unavailable');
       expect(refused.autoAnswer).toBe(false);
       expect(refused.hearsSystemAudio).toBe(false);
     });

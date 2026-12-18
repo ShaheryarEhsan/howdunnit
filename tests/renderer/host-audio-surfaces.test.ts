@@ -210,9 +210,7 @@ describe('wording that names the computer', () => {
       }),
     );
     expect(appearance).toContain(theme);
-    const answers = render(
-      React.createElement(LlmSection, { settings: settings(), update: async () => undefined }),
-    );
+    const answers = render(React.createElement(LlmSection, { settings: settings(), update: async () => undefined }));
     expect(answers).toContain(hint);
     if (platform === 'darwin') expect(answers).not.toContain('this PC');
   });
