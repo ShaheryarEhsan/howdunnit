@@ -119,6 +119,7 @@ export interface BarState {
   focusable: boolean | undefined;
   minimized: boolean;
   minimizable: boolean;
+  visibleOnAllWorkspaces: boolean;
   bounds: { x: number; y: number; width: number; height: number };
 }
 
@@ -168,6 +169,7 @@ export function barState(app: ElectronApplication): Promise<BarState | null> {
     focusable: (win as unknown as { isFocusable?: () => boolean }).isFocusable?.(),
     minimized: win.isMinimized(),
     minimizable: win.isMinimizable(),
+    visibleOnAllWorkspaces: win.isVisibleOnAllWorkspaces(),
     bounds: win.getBounds(),
   }));
 }

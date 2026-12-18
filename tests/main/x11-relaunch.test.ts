@@ -68,6 +68,27 @@ describe('x11RelaunchPlan', () => {
     ).toBe(false);
   });
 
+  it('relaunches the AppImage by its own path, and never relaunches an unpackaged app', () => {
+    const image = x11RelaunchPlan({
+      platform: 'linux',
+      packaged: true,
+      e2e: false,
+      argv,
+      env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0', APPIMAGE: '/home/me/howdunnit.AppImage' },
+    });
+    expect(image.relaunch).toBe(true);
+    expect(image.execPath).toBe('/home/me/howdunnit.AppImage');
+    expect(
+      x11RelaunchPlan({
+        platform: 'linux',
+        packaged: false,
+        e2e: false,
+        argv,
+        env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' },
+      }).relaunch,
+    ).toBe(false);
+  });
+
   it('stays off for an end-to-end run and for every system but Linux', () => {
     expect(
       x11RelaunchPlan({

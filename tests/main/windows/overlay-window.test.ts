@@ -395,7 +395,21 @@ describe('overlay guard lines', () => {
     }
   });
 
-  it('a minimized bar is shown inactive when the meeting starts', () => {
+  it('brings a hidden bar back while a meeting listens, even when hide emits no event', () => {
+    vi.useFakeTimers();
+    try {
+      overlay.createOverlay({}, WORK, screen, SHOWN);
+      overlay.setOverlayMeetingActive(true);
+      h.state.visible = false;
+      h.state.calls.length = 0;
+      vi.advanceTimersByTime(500);
+      expect(h.state.calls).toContain('showInactive');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a minimized bar is restored, not merely shown, when the meeting starts', () => {
     overlay.createOverlay({}, WORK, screen, SHOWN);
     h.state.minimized = true;
     h.state.calls.length = 0;

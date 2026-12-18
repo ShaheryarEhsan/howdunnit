@@ -101,6 +101,7 @@ test.describe('meeting path', () => {
       await test.step('the window facts while listening', async () => {
         const state = await barState(app);
         expect(state).toMatchObject({ visible: true, alwaysOnTop: true, focusable: false, minimized: false });
+        if (process.platform === 'darwin') expect(state!.visibleOnAllWorkspaces).toBe(true);
         expect((await mainWindowState(app)).visible).toBe(false); // the main window hides once the app is listening
       });
 

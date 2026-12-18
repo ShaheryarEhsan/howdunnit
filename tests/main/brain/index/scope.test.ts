@@ -261,6 +261,14 @@ describe('POSIX absolute paths', () => {
     }
   });
 
+  it('does not count device files as outside the project', () => {
+    for (const path of ['/dev/null', '/dev/stdin', '/dev/stdout', '/dev/stderr', '/dev/fd/2']) {
+      expect(outsidePath(path, POSIX_ROOT, [POSIX_ROOT]), path).toBe(false);
+    }
+    const paths = commandPaths('npm test 2>/dev/null', POSIX_ROOT);
+    expect(paths.some((path) => outsidePath(path, POSIX_ROOT, [POSIX_ROOT]))).toBe(false);
+  });
+
   it('does not report the program it runs, and mirrors install folders', () => {
     expect(commandPaths('/usr/bin/git status', POSIX_ROOT)).toEqual([]);
     expect(commandPaths('/opt/homebrew/bin/node app.js', POSIX_ROOT)).toEqual([]);

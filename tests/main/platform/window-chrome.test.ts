@@ -5,6 +5,7 @@ import {
   applyContentProtection,
   applyFocusable,
   applySkipTaskbar,
+  applyVisibleOnAllWorkspaces,
 } from '../../../src/main/platform/window-chrome';
 
 interface ChromeCall {
@@ -72,16 +73,22 @@ describe('window chrome on win32', () => {
 });
 
 describe('window chrome on darwin', () => {
-  it('passes the always-on-top level and does not call setVisibleOnAllWorkspaces', () => {
-    // Not checked on a Mac, so the table does not add setVisibleOnAllWorkspaces.
+  it('passes the always-on-top level and stays visible on a full-screen Space', () => {
     const bar = chrome();
     applyAlwaysOnTop(bar.win, 'darwin', 'screen-saver');
     applyAlwaysOnTop(bar.win, 'darwin', 'floating');
+    applyVisibleOnAllWorkspaces(bar.win, 'darwin');
     expect(bar.calls).toEqual([
       { name: 'setAlwaysOnTop', args: [true, 'screen-saver'] },
       { name: 'setAlwaysOnTop', args: [true, 'floating'] },
+      {
+        name: 'setVisibleOnAllWorkspaces',
+        args: [true, { visibleOnFullScreen: true, skipTransformProcessType: true }],
+      },
     ]);
-    expect(names(bar.calls)).not.toContain('setVisibleOnAllWorkspaces');
+    const linux = chrome();
+    applyVisibleOnAllWorkspaces(linux.win, 'linux');
+    expect(names(linux.calls)).not.toContain('setVisibleOnAllWorkspaces');
   });
 
   it('uses the macOS methods for capture, Dock and focus', () => {
@@ -159,7 +166,7 @@ describe('a platform call that throws', () => {
       setSkipTaskbar: boom('setSkipTaskbar'),
       setFocusable: boom('setFocusable'),
     };
-    expect(() => applyContentProtection(win, 'win32', true)).not.toThrow();
+    expect(() => applyContentProtection(win, 'win32', true)).toThrow(/setContentProtection failed/);
     expect(() => applyAlwaysOnTop(win, 'darwin', 'screen-saver')).not.toThrow();
     expect(() => applySkipTaskbar(win, 'win32', true)).not.toThrow();
     expect(() => applyFocusable(win, 'win32', false)).not.toThrow();

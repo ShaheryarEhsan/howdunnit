@@ -272,6 +272,12 @@ describe('checkKnownFailures', () => {
     expect(result.allowed.join('\n')).toContain('group collapses');
   });
 
+  it('fails when the report contains no tests', () => {
+    const result = check({ testResults: [] }, known([]), 0);
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toMatch(/no tests/i);
+  });
+
   it('fails when Vitest exits non-zero and the report has no failing test', () => {
     const result = check(
       vitestReport([{ file: alpha, cases: [{ suite: 'alpha', title: 'passes', status: 'passed' }] }]),

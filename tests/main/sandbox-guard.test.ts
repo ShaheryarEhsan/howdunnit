@@ -25,7 +25,8 @@ describe('sandboxOffReason', () => {
     expect(sandboxOffReason({ ...base, argv: ['/opt/howdunnit/howdunnit', '--no-zygote-sandbox'] })).toBeNull();
     expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '1' } })).toBe('disable-sandbox-env');
     expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '0' } })).toBe('disable-sandbox-env');
-    expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '' } })).toBeNull();
+    expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '' } })).toBe('disable-sandbox-env');
+    expect(sandboxOffReason({ ...base, noSandboxSwitch: true })).toBe('no-sandbox-flag');
     expect(sandboxOffReason(base)).toBeNull();
   });
 });
@@ -63,6 +64,33 @@ describe('enforceSandbox', () => {
     expect(result.stderr.split('\n').filter((line) => line.length > 0).length).toBeGreaterThan(1);
     expect(result.shown).toHaveLength(1);
     expect(result.code).toBe(1);
+  });
+
+  it('shows the dialog only after the app is ready', async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const shown: string[] = [];
+    let code: number | null = null;
+    const refused = enforceSandbox({
+      ...base,
+      argv: ['/opt/howdunnit/howdunnit', '--no-sandbox'],
+      whenReady: () => gate,
+      log: () => undefined,
+      showError: (title, message) => shown.push(`${title}\n${message}`),
+      exit: (status) => {
+        code = status;
+      },
+    });
+    expect(refused).toBe(true);
+    expect(shown).toEqual([]);
+    expect(code).toBeNull();
+    open();
+    await gate;
+    await Promise.resolve();
+    expect(shown).toHaveLength(1);
+    expect(code).toBe(1);
   });
 
   it('does nothing when the sandbox is on', () => {

@@ -444,6 +444,28 @@ describe('check-package on linux and darwin', () => {
     expect(otherArch.stderr).toMatch(/linux\/arm64/);
   });
 
+  it('reads a Mac bundle Resources folder, not a lowercase resources folder', () => {
+    const dir = join(tempDir('check-package-mac-resources-'), 'Contents');
+    const runtime = join(
+      dir,
+      'Resources',
+      'app.asar.unpacked',
+      'node_modules',
+      'onnxruntime-node',
+      'bin',
+      'napi-v6',
+      'darwin',
+      'arm64',
+    );
+    mkdirSync(runtime, { recursive: true });
+    for (const file of DARWIN_RUNTIME) writeFileSync(join(runtime, file), 'x');
+    mkdirSync(join(dir, 'Resources', 'models', 'model'), { recursive: true });
+    writeFileSync(join(dir, 'Resources', 'models', 'model', 'model.onnx'), 'x');
+    writeFileSync(join(dir, 'Resources', 'LICENSE.txt'), 'MIT');
+    const result = run(['--platform=darwin', '--arch=arm64', dir]);
+    expect(result.status).toBe(0);
+  });
+
   it('names a missing darwin arm64 binding and library', () => {
     const missing = run(['--platform=darwin', '--arch=arm64', platformApp('darwin', 'arm64', [])]);
     expect(missing.status).not.toBe(0);

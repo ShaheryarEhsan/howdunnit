@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import {
   chmodSync,
   existsSync,
@@ -28,6 +29,7 @@ type SetupResult = {
   opened?: boolean;
   installError?: string;
   sudoFailed?: boolean;
+  sudoMissing?: boolean;
   installedAt?: string;
   installMode?: string;
 };
@@ -424,7 +426,7 @@ describe('npm run setup', () => {
       version: '9.8.7',
       build: pkg.build,
       productName: name,
-      env: { ELECTRON_RUN_AS_NODE: '1' },
+      env: { ELECTRON_RUN_AS_NODE: '1', DISPLAY: ':0' },
       home,
       cwd,
       spawnSync: () => ({ status: 0 }),
@@ -437,11 +439,12 @@ describe('npm run setup', () => {
     expect(result.code).toBe(0);
     expect(result.opened).toBe(true);
     expect(readFileSync(executable, 'utf8')).toBe('appimage-bytes');
-    expect(execLine(readFileSync(join(home, '.local', 'share', 'applications', `${name}.desktop`), 'utf8'))).toBe(
-      expectedExecLine(executable),
-    );
+    const desktop = readFileSync(join(home, '.local', 'share', 'applications', `${name}.desktop`), 'utf8');
+    expect(execLine(desktop)).toBe(expectedExecLine(executable));
+    expect(desktop).toMatch(/DISPLAY/);
+    expect(desktop).toMatch(/XWayland/);
     if (process.platform !== 'win32') expect(statSync(executable).mode & 0o111).toBe(0o111);
-    expect(opened.map((call) => [call.command, call.args])).toEqual([[executable, []]]);
+    expect(opened.map((call) => [call.command, call.args])).toEqual([[executable, ['--ozone-platform=x11']]]);
     expect(opened[0].options.detached).toBe(true);
     expect(opened[0].options.env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
   });
@@ -734,10 +737,88 @@ describe('npm run setup', () => {
       },
     });
     expect(result.sudoFailed).toBe(true);
+    expect(result.sudoMissing).not.toBe(true);
     const text = setupResultText?.(result, { platform: 'linux', version: '9.8.7', home, productName: name });
     const printed = `${text?.error ?? ''}${text?.log ?? ''}`;
     expect(printed).toMatch(/sudo apt-get install/);
     expect(printed).toMatch(/cancelled|failed/i);
     expect(printed).not.toMatch(/packed file is missing/);
+  });
+
+  it('a missing sudo is not reported as a cancelled install', async () => {
+    const { performSetup, setupResultText } = await loadExtras();
+    const run = required(performSetup, 'performSetup');
+    const cwd = tempDir('setup-sudo-missing-');
+    const home = join(tempDir('setup-sudo-missing-home-'), 'person');
+    mkdirSync(join(cwd, 'release'), { recursive: true });
+    writeFileSync(join(cwd, 'release', 'howdunnit-Setup-9.8.7-amd64.deb'), 'deb-bytes');
+    const missing = Object.assign(new Error('spawn sudo ENOENT'), { code: 'ENOENT' });
+    const result = run({
+      platform: 'linux',
+      arch: 'x64',
+      nodeVersion: '24.22.1',
+      version: '9.8.7',
+      build: pkg.build,
+      productName: name,
+      env: { HOWDUNNIT_SETUP_NO_OPEN: '1' },
+      home,
+      cwd,
+      debianLike: true,
+      spawnSync: (command) => (command === 'sudo' ? { status: null, error: missing } : { status: 0 }),
+      spawn: () => {
+        throw new Error('spawn should not be called');
+      },
+    });
+    expect(result.sudoMissing).toBe(true);
+    const text = setupResultText?.(result, { platform: 'linux', version: '9.8.7', home, productName: name });
+    const printed = `${text?.error ?? ''}${text?.log ?? ''}`;
+    expect(printed).toMatch(/sudo/);
+    expect(printed).toMatch(/not found|missing/i);
+    expect(printed).not.toMatch(/cancelled/);
+  });
+
+  it('a failed launch after a good install does not crash setup', async () => {
+    const { performSetup } = await loadExtras();
+    const run = required(performSetup, 'performSetup');
+    const cwd = tempDir('setup-launch-error-');
+    const home = join(tempDir('setup-launch-error-home-'), 'person');
+    mkdirSync(join(cwd, 'release'), { recursive: true });
+    writeFileSync(join(cwd, installerPath('9.8.7', pkg.build, 'x64', 'linux')), 'appimage-bytes');
+    const child = new EventEmitter() as EventEmitter & { unref: () => void };
+    child.unref = () => undefined;
+    const result = run({
+      platform: 'linux',
+      arch: 'x64',
+      nodeVersion: '24.22.1',
+      version: '9.8.7',
+      build: pkg.build,
+      productName: name,
+      env: { DISPLAY: ':0' },
+      home,
+      cwd,
+      spawnSync: () => ({ status: 0 }),
+      spawn: () => child,
+    });
+    expect(result.code).toBe(0);
+    expect(() => child.emit('error', new Error('display gone'))).not.toThrow();
+  });
+
+  it('replaces an AppImage without truncating the installed file when the new copy cannot be written', async () => {
+    const { placeInstall } = await loadExtras();
+    const place = required(placeInstall, 'placeInstall');
+    const home = join(tempDir('setup-atomic-home-'), 'person');
+    const bin = join(home, '.local', 'bin');
+    mkdirSync(bin, { recursive: true });
+    const dest = join(bin, `${name}.AppImage`);
+    writeFileSync(dest, 'old-bytes');
+    chmodSync(bin, 0o555);
+    const artifact = join(tempDir('setup-atomic-art-'), 'app.AppImage');
+    writeFileSync(artifact, 'new-bytes');
+    try {
+      expect(() => place('linux', home, name, { artifact })).toThrow();
+      expect(readFileSync(dest, 'utf8')).toBe('old-bytes');
+    } finally {
+      chmodSync(bin, 0o755);
+    }
   });
 });
