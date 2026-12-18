@@ -108,9 +108,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
-      # npx vitest does not run the pretest script, so the guard has to be built here.
-      - name: Build the Linux AMX guard
-        run: node scripts/build-deny-amx.mjs
       # Vitest exits non-zero when a listed test fails. The checker keeps that status:
       # listed failures still pass, and a non-zero status with no failing test does not.
       - name: Unit tests
@@ -162,6 +159,10 @@ jobs:
   macos:
     runs-on: macos-15
     timeout-minutes: 60
+    env:
+      # Ad-hoc signing (`mac.identity` is "-") uses no certificate. A pull request otherwise skips signing.
+      CSC_IDENTITY_AUTO_DISCOVERY: false
+      CSC_FOR_PULL_REQUEST: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -200,8 +201,11 @@ jobs:
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos-e2e.json
       - name: Pack the arm64 dmg and zip
         run: npx electron-builder --mac dmg zip --arm64 --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: The packed app is ad-hoc signed
+        run: |
+          set -- release/mac/howdunnit.app
+          test -d "$1"
+          codesign --verify --deep --strict "$1"
       - name: Check the unpacked package
         run: |
           set -- release/mac*/howdunnit.app/Contents
@@ -218,3 +222,10 @@ jobs:
           echo "lipo -archs $arches"
           test "$arches" = "arm64"
           file "$1" | grep -F "Mach-O"
+      - name: Setup installs the app
+        run: |
+          npm run setup
+          test -d "$HOME/Applications/howdunnit.app"
+          codesign --verify --deep --strict "$HOME/Applications/howdunnit.app"
+        env:
+          HOWDUNNIT_SETUP_NO_OPEN: '1'

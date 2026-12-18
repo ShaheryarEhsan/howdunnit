@@ -28,12 +28,17 @@ export function ScreenShareSwitch({
     <div data-testid="screen-share-hiding" data-state={hiding}>
       <SettingSwitch
         label={SCREEN_SHARE_SWITCH.label}
-        tip={hiding === 'partial' ? SCREEN_SHARE_PARTIAL : SCREEN_SHARE_SWITCH.tip}
+        tip={SCREEN_SHARE_SWITCH.tip}
         checked={checked}
         onChange={onChange}
         disabled={disabled}
         testId={testId}
       />
+      {hiding === 'partial' && (
+        <p className="body-s hd-muted" data-testid="screen-share-partial">
+          {SCREEN_SHARE_PARTIAL}
+        </p>
+      )}
     </div>
   );
 }

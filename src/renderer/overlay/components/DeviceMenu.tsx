@@ -1,11 +1,19 @@
 import React, { useRef } from 'react';
 import type { SourceName } from '../../../shared/audio';
+import { rendererPlatform } from '../../common/host-platform';
 import type { MicrophoneListState } from '../../common/devices';
 import { useDismiss } from '../../common/useDismiss';
 
-/** The sentence the PC audio menu says, exactly: there is no choice to make there. */
+/** The sentence the system-audio menu says, exactly: there is no choice to make there. */
 export const PC_AUDIO_SENTENCE =
   "Howdunnit hears what Windows plays on its default output. Change it in Windows' sound settings.";
+
+/** macOS names this Mac. Every other host keeps the Windows sentence. */
+export function systemAudioSentence(platform: string): string {
+  if (platform === 'darwin')
+    return 'Howdunnit hears what this Mac plays on its default output. Change it in System Settings.';
+  return PC_AUDIO_SENTENCE;
+}
 
 /** What the microphone menu says when it has no list to show. Nothing is said while the list loads. */
 export const MIC_LIST_SENTENCES = {
@@ -45,7 +53,7 @@ export function DeviceMenu(p: DeviceMenuProps): React.JSX.Element {
       {p.kind === 'pc' ? (
         <>
           <p className="bar-menu__text" data-testid="pc-audio-sentence">
-            {PC_AUDIO_SENTENCE}
+            {systemAudioSentence(rendererPlatform())}
           </p>
           {p.outputName && (
             <p className="bar-menu__text" data-testid="pc-output-name">

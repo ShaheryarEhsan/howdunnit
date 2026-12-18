@@ -133,7 +133,7 @@ export function macConfigProblems(build, dir = root) {
   if (mac == null) problems.push('build.mac is missing');
   problems.push(...targetProblems(mac));
   if (mac?.category !== 'public.app-category.developer-tools') problems.push('mac.category is not developer-tools');
-  if (mac?.identity !== null) problems.push('mac.identity is not null');
+  if (mac?.identity !== null && mac?.identity !== '-') problems.push('mac.identity is not null or ad hoc');
   if (mac?.hardenedRuntime !== false) problems.push('mac.hardenedRuntime is not false');
   if (mac?.gatekeeperAssess !== false) problems.push('mac.gatekeeperAssess is not false');
   if (mac?.defaultArch !== 'arm64') problems.push('mac.defaultArch is not arm64');

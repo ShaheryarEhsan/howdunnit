@@ -271,7 +271,8 @@ test.describe('meeting path', () => {
         .toMatchObject({ state: 'listening', pcOn: true, pcUnavailable: true });
       await expect(bar.getByTestId('meeting-notice')).toBeVisible(); // the bar says the PC audio failed
       await expect(bar.getByTestId('pc-control')).toHaveAttribute('data-state', 'unavailable');
-      await expect(bar.getByTestId('pc-control')).toHaveAttribute('aria-label', 'Try PC audio again');
+      const audio = process.platform === 'darwin' ? 'Mac audio' : 'PC audio';
+      await expect(bar.getByTestId('pc-control')).toHaveAttribute('aria-label', `Try ${audio} again`);
       expect(await barCount(app)).toBe(1);
       await expect(bar.getByTestId('meeting-stop')).toBeVisible();
       // Pressing the control tries the capture again, and only a capture that runs switches the PC audio on and clears the fact and the line.
@@ -286,7 +287,7 @@ test.describe('meeting path', () => {
       await expect
         .poll(() => main.evaluate(() => window.howdunnit.meetingStatus()))
         .toMatchObject({ state: 'listening', pcOn: false });
-      await expect(bar.getByTestId('pc-control')).toHaveAttribute('aria-label', 'Switch PC audio on');
+      await expect(bar.getByTestId('pc-control')).toHaveAttribute('aria-label', `Switch ${audio} on`);
       await pressEnd(bar);
       await expectMeetingOver(app, main);
     } finally {
@@ -648,14 +649,20 @@ test.describe('meeting path', () => {
       await expect.poll(testWindows, { timeout: 10_000 }).toBe(1);
       // The fake microphone beeps: the block shows it heard, from what the hidden window reported.
       await expect(main.getByTestId('audio-heard-mic')).toHaveText('Microphone heard', { timeout: 30_000 });
-      // PC audio: with no sound playing it is either not heard yet (the hint) or could not be opened on a machine with no sound device.
-      await expect(
-        main
-          .getByTestId('audio-hint-pc')
-          .or(main.getByTestId('audio-error-pc'))
-          .or(main.getByTestId('audio-heard-pc'))
-          .first(),
-      ).toBeVisible();
+      if (process.platform === 'linux') {
+        // Linux hears only the microphone, so the check does not offer system audio or its chime.
+        await expect(main.getByTestId('audio-check-pc')).toHaveCount(0);
+        await expect(main.getByText('Plays a short chime.')).toHaveCount(0);
+      } else {
+        // System audio: with no sound playing it is either not heard yet or could not be opened.
+        await expect(
+          main
+            .getByTestId('audio-hint-pc')
+            .or(main.getByTestId('audio-error-pc'))
+            .or(main.getByTestId('audio-heard-pc'))
+            .first(),
+        ).toBeVisible();
+      }
       await main.getByTestId('audio-test-toggle').click();
       await expect(main.getByTestId('audio-test-toggle')).toHaveText('Test audio');
       await expect.poll(testWindows, { timeout: 10_000 }).toBe(0); // the window is gone, which is what stops the capture

@@ -1,6 +1,7 @@
+import { execFileSync } from 'node:child_process';
 import { IPC } from '../../../shared/ipc-contract';
 import { isMeetingRunning } from '../../../shared/meeting-state';
-import { defaultCaptureSource, systemVersionOf } from '../../../shared/pc-audio';
+import { defaultCaptureSource, pcAudioMode, systemVersionOf } from '../../../shared/pc-audio';
 import type { CaptureSource, MeetingEnded } from '../../../shared/types';
 import { getMainWindow, hideMainWindow } from '../../windows/main-window';
 import { closeBar, createBar, type BarWatch } from '../../windows/open-overlay';
@@ -39,6 +40,18 @@ export interface MeetingOverrides {
 
 const sttProviderNow = (o: MeetingOverrides) => getSttProvider(o.sttProviderId ?? settings().get().stt.provider);
 
+/** The macOS version, from Electron when this is the app and from `sw_vers` when a test runs under Node. */
+function hostOsVersion(): string {
+  const fromElectron = systemVersionOf(process as { getSystemVersion?: () => string });
+  if (fromElectron) return fromElectron;
+  if (process.platform !== 'darwin') return '';
+  try {
+    return execFileSync('sw_vers', ['-productVersion'], { encoding: 'utf8' }).trim();
+  } catch {
+    return '';
+  }
+}
+
 /**
  * What the before-you-start screen and the agreement are written from, read from the settings as they are now: the three switches, the
  * transcription provider (the test build's one when it is given), the one provider answers go to, and whether a key is stored.
@@ -70,6 +83,8 @@ function liveInputs(notes: () => Pick<NotesService, 'llmGap'>, o: MeetingOverrid
     destination: answerDestination(s.llm),
     hasKey: !stt.needsApiKey || getSecret(stt.id) !== null,
     blocked: notes().llmGap()?.sentence ?? null,
+    hearsSystemAudio: pcAudioMode(process.platform, hostOsVersion(), process.arch) === 'loopback',
+    platform: process.platform,
   };
 }
 

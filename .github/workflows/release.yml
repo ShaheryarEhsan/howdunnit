@@ -133,6 +133,7 @@ jobs:
         run: npx electron-builder --mac dmg zip --arm64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_FOR_PULL_REQUEST: true
       - name: Check the unpacked package
         run: |
           set -- release/mac*/howdunnit.app/Contents
@@ -156,6 +157,7 @@ jobs:
           node scripts/mac-package.mjs release
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_FOR_PULL_REQUEST: true
 
   draft:
     needs: [guard, windows, linux, macos]

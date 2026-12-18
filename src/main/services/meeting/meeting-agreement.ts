@@ -51,6 +51,10 @@ export interface MeetingDisclosureInput {
   billedByHowdunnit?: boolean;
   /** The answers provider caches prompts and a model is set, so one request with the project notes goes out when listening starts (`warmAnswerCache`). */
   warmsCache: boolean;
+  /** This host can capture system audio. Absent means it can. Linux, and a Mac that cannot, pass false. */
+  hearsSystemAudio?: boolean;
+  /** Names the computer in the audio row. Absent means Windows wording. */
+  platform?: string;
   /** The answer destination (provider, address and model). */
   destination: string;
   hasKey: boolean;
@@ -91,12 +95,19 @@ export function meetingDisclosure(i: MeetingDisclosureInput): MeetingDisclosure 
       : i.answersHere
         ? `${i.providerName} on this PC`
         : i.providerName;
+  const audio = i.platform === 'darwin' ? 'Mac audio' : 'PC audio';
+  const heard =
+    i.hearsSystemAudio === false
+      ? i.microphone
+        ? 'Your microphone, to transcribe it.'
+        : 'The meeting hears only the microphone. Switch it on to transcribe what you say.'
+      : i.microphone
+        ? `Your ${audio} and your microphone, to transcribe them.`
+        : `Your ${audio}, to transcribe it. Your microphone too, if you switch it on during the meeting.`;
   const map: MeetingDisclosure['map'] = [
     {
       label: `To ${i.sttName}`,
-      text: i.microphone
-        ? 'Your PC audio and your microphone, to transcribe them.'
-        : 'Your PC audio, to transcribe it. Your microphone too, if you switch it on during the meeting.',
+      text: heard,
     },
     {
       label: `To ${name}`,

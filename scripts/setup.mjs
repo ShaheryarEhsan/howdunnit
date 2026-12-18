@@ -93,10 +93,17 @@ export function installerPath(version, build, arch, platform = 'win32') {
   );
 }
 
-/** The unpacked macOS bundle electron-builder writes next to the zip. `defaultArch` is unset, so arm64 lands in mac-arm64. */
+/**
+ * The unpacked macOS bundle electron-builder writes next to the zip.
+ * `getArchSuffix` omits the arch when it equals `mac.defaultArch`, and an unset default is x64, so arm64 with
+ * `defaultArch: "arm64"` lands in `mac/` and arm64 with no default lands in `mac-arm64/`.
+ */
 export function packedMacApp(build, productName, arch) {
   const output = build?.directories?.output ?? 'dist';
-  return join(output, `mac-${arch}`, `${productName}.app`);
+  const configured = build?.mac?.defaultArch;
+  const defaultArch = configured ? configured : 'x64';
+  const folder = arch === defaultArch ? 'mac' : `mac-${arch}`;
+  return join(output, folder, `${productName}.app`);
 }
 
 /** The commands, in order. Windows builds, packs NSIS, and runs it. Linux and macOS build and pack; install is a file copy. */
@@ -120,7 +127,7 @@ export function setupSteps(version, build, arch, platform = 'win32') {
       {
         label: 'Packing the app',
         command: 'npx',
-        // No signing identity: the build stays unsigned and setup does not prompt for a keychain password.
+        // The package signs ad hoc (`mac.identity` is "-"). Do not search the keychain for a certificate.
         args: ['electron-builder', '--mac', 'zip', '--arm64', '--publish', 'never'],
         shell: true,
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' },
@@ -173,8 +180,13 @@ function escapeExec(exec) {
   return `"${value}"`;
 }
 
-function desktopEntry(productName, exec) {
-  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${escapeExec(exec)}\nTerminal=false\nCategories=Development;\n`;
+function installedIcon(home, productName) {
+  return join(home, '.local', 'share', 'icons', 'hicolor', '512x512', 'apps', `${productName}.png`);
+}
+
+function desktopEntry(productName, exec, iconName) {
+  const icon = iconName ? `Icon=${iconName}\n` : '';
+  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${escapeExec(exec)}\n${icon}Terminal=false\nCategories=Development;\n`;
 }
 
 /** Copy the packed file into the user install location, replacing anything already there. */
@@ -185,7 +197,14 @@ export function placeInstall(platform, home, productName, source) {
     mkdirSync(dirname(location.desktop), { recursive: true });
     copyFileSync(source.artifact, location.executable);
     chmodSync(location.executable, 0o755);
-    writeFileSync(location.desktop, desktopEntry(productName, location.executable));
+    let iconName;
+    if (source.icon && existsSync(source.icon)) {
+      const iconFile = installedIcon(home, productName);
+      mkdirSync(dirname(iconFile), { recursive: true });
+      copyFileSync(source.icon, iconFile);
+      iconName = productName;
+    }
+    writeFileSync(location.desktop, desktopEntry(productName, location.executable, iconName));
     return;
   }
   if (platform === 'darwin') {
@@ -195,7 +214,7 @@ export function placeInstall(platform, home, productName, source) {
     // Same directory as the installed app, so the rename stays on one filesystem.
     const staging = join(parent, `.${productName}.${randomBytes(6).toString('hex')}.app`);
     try {
-      cpSync(source.appBundle, staging, { recursive: true });
+      cpSync(source.appBundle, staging, { recursive: true, verbatimSymlinks: true });
     } catch (error) {
       rmSync(staging, { recursive: true, force: true });
       throw error;
@@ -292,8 +311,13 @@ export function performSetup(ctx) {
   if (!fileExists(ctx, artifact) || (bundle && !fileExists(ctx, bundle))) {
     return { code: 1, changed: false, opened: false, missing: true };
   }
+  const iconFile = ctx.build?.linux?.icon ? join(ctx.cwd, ctx.build.linux.icon) : undefined;
   try {
-    placeInstall(ctx.platform, ctx.home, ctx.productName, { artifact, appBundle: bundle });
+    placeInstall(ctx.platform, ctx.home, ctx.productName, {
+      artifact,
+      appBundle: bundle,
+      icon: iconFile && fileExists(ctx, iconFile) ? iconFile : undefined,
+    });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     return {

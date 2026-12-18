@@ -7,6 +7,15 @@ export const MICROPHONE_SWITCH = {
   tip: 'On: your voice is transcribed too, shown as You. Off: PC audio only. The meeting bar can switch it during a meeting.',
 } as const;
 
+/** The microphone switch's explanation. Linux hears nothing until the microphone is on. macOS names Mac audio. */
+export function microphoneTip(platform: string): string {
+  if (platform === 'linux')
+    return 'Off: the meeting hears nothing until you switch this on. On: your voice is transcribed, shown as You. The meeting bar can switch it during a meeting.';
+  if (platform === 'darwin')
+    return 'On: your voice is transcribed too, shown as You. Off: Mac audio only. The meeting bar can switch it during a meeting.';
+  return MICROPHONE_SWITCH.tip;
+}
+
 export const AUTO_ANSWER_SWITCH = {
   label: 'Answer questions without being asked',
   tip: 'Questions in meetings are detected and answered automatically, without a key press.',

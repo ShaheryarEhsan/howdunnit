@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { denyAmxForEmbedder } from './deny-amx';
 
 /** Name stored beside every vector. Change it when the model file or the text preparation changes. */
 export const EMBED_MODEL = 'snowflake-arctic-embed-s-q8';
@@ -47,8 +46,6 @@ function pool(hidden: Float32Array): Float32Array {
 
 /** Loads the tokenizer and the model from a folder holding model_quantized.onnx, tokenizer.json and tokenizer_config.json. Rejects when a file is missing or the model cannot be loaded. */
 export async function loadEmbedder(modelDir: string): Promise<Embedder> {
-  // Before the native library loads: on Linux it would otherwise turn on AMX.
-  denyAmxForEmbedder();
   // Dynamic imports: merely importing this module must not load the native library.
   const ort = await import('onnxruntime-node');
   const { Tokenizer } = await import('@huggingface/tokenizers');

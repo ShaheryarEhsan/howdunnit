@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useReducer, useRef } from 'react';
 import type { SavedMicrophone } from '../../common/devices';
 import { useMicrophones } from './microphones';
+import { rendererPlatform } from '../../common/host-platform';
 import { Mark } from '../../common/design/Icon';
 import { Success } from '../../common/Success';
 import type { Settings } from '../../../shared/types';
@@ -110,6 +111,8 @@ export function AudioCheckView(p: AudioCheckViewProps): React.JSX.Element {
   // The list is every microphone Windows has. A saved one that is not plugged in is not offered; the choice then reads Windows default.
   const current = state.micFellBack ? DEFAULT_VALUE : (p.savedMic?.id ?? DEFAULT_VALUE);
   const pcInstruction = state.pcChimeMissed ? AUDIO_CHECK_WORDS.pcAnySound : AUDIO_CHECK_WORDS.pcChime;
+  // Linux cannot capture system audio, so the check does not offer that row or its chime.
+  const offerSystemAudio = rendererPlatform() !== 'linux';
   return (
     <section className="audio-check" data-testid="audio-check" aria-labelledby={`${selectId}-h`}>
       <h2 id={`${selectId}-h`} className="label audio-check__heading">
@@ -147,13 +150,15 @@ export function AudioCheckView(p: AudioCheckViewProps): React.JSX.Element {
             }}
           />
         )}
-        <SourceRow
-          name="pc"
-          source={state.pc}
-          heard={AUDIO_CHECK_WORDS.pcHeard}
-          error={state.pc.error === 'unavailable' ? AUDIO_CHECK_WORDS.pcUnavailable : AUDIO_CHECK_WORDS.pcError}
-          instruction={pcInstruction}
-        />
+        {offerSystemAudio && (
+          <SourceRow
+            name="pc"
+            source={state.pc}
+            heard={AUDIO_CHECK_WORDS.pcHeard}
+            error={state.pc.error === 'unavailable' ? AUDIO_CHECK_WORDS.pcUnavailable : AUDIO_CHECK_WORDS.pcError}
+            instruction={pcInstruction}
+          />
+        )}
       </ul>
       <div className="audio-check__actions">
         <button

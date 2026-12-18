@@ -13,6 +13,16 @@ export function hostPlatformOf(platform: string): HostPlatform {
   return 'linux';
 }
 
+/** The computer a sentence names. macOS says Mac. Every other host says PC. */
+export function computerWord(platform: string): 'Mac' | 'PC' {
+  return hostPlatformOf(platform) === 'darwin' ? 'Mac' : 'PC';
+}
+
+/** The other side's audio, as a control names it. macOS says Mac audio. */
+export function systemAudioName(platform: string): 'Mac audio' | 'PC audio' {
+  return hostPlatformOf(platform) === 'darwin' ? 'Mac audio' : 'PC audio';
+}
+
 export function screenShareHiding(platform: string): ScreenShareHiding {
   switch (hostPlatformOf(platform)) {
     case 'win32':
@@ -25,17 +35,12 @@ export function screenShareHiding(platform: string): ScreenShareHiding {
 }
 
 /**
- * The value the bar is actually given. On a system where hiding is unavailable, a stored `true` becomes `false`
- * and `tell` is set so the person is not left thinking the bar was hidden.
+ * The value the bar is actually given. On a system where hiding is unavailable, a stored `true` becomes `false`:
+ * the call is not made, and the start screen already says hiding is not available.
  */
-export function screenShareForBar(
-  platform: string,
-  requested: boolean,
-): { hideFromScreenShare: boolean; tell: boolean } {
-  if (screenShareHiding(platform) === 'unavailable') {
-    return { hideFromScreenShare: false, tell: requested };
-  }
-  return { hideFromScreenShare: requested, tell: false };
+export function screenShareForBar(platform: string, requested: boolean): { hideFromScreenShare: boolean } {
+  if (screenShareHiding(platform) === 'unavailable') return { hideFromScreenShare: false };
+  return { hideFromScreenShare: requested };
 }
 
 /** A stored accelerator in the words of `platform`. An omitted platform keeps the Windows words. */
