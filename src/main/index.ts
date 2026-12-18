@@ -1,11 +1,8 @@
 import { app, dialog, nativeTheme, session, shell } from 'electron';
 import { isE2eRun } from './test-loader';
 import { enforceSandbox } from './sandbox-guard';
+import { linuxPasswordStore } from './linux-launch';
 import { x11RelaunchPlan } from './x11-relaunch';
-// Playwright's Electron loader forces --password-store=basic, so Linux safeStorage is basic_text and a key
-// cannot be saved. The end-to-end run starts a real keyring; ask Chromium to use it. Production launches are unchanged.
-if (isE2eRun(process.env, app.isPackaged) && process.platform === 'linux')
-  app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
 import { registerIpc, meetingActive } from './ipc';
 import { notifyAccountChanged } from './ipc/account';
 import { defaultSenderPolicy } from './ipc/handle';
@@ -53,28 +50,38 @@ import { settings } from './services/config/settings';
 import { warmSemantic } from './services/notes/semantic';
 import { preloadPreparation } from './services/notes/preparation-preload';
 
-// A packaged Linux app that was started with the sandbox off stops here. Dev and end-to-end runs are unpackaged.
+// A packaged Linux app outside KDE uses the gnome keyring. An unpackaged launch does so only when
+// HOWDUNNIT_PASSWORD_STORE names it, which is how the end-to-end job overrides Playwright's basic store.
+const passwordStore = linuxPasswordStore({
+  platform: process.platform,
+  packaged: app.isPackaged,
+  env: process.env,
+});
+if (passwordStore) app.commandLine.appendSwitch('password-store', passwordStore);
+
+// A packaged Linux app that was started with the sandbox off stops here, before any window.
+// The dialog waits until the app is ready: showErrorBox before that does not appear on Linux.
 const sandboxOff = enforceSandbox({
   platform: process.platform,
   packaged: app.isPackaged,
-  argv: process.argv,
+  noSandboxSwitch: app.commandLine.hasSwitch('no-sandbox'),
   env: process.env,
-  // write() returns after the bytes are in the pipe, before the modal error box.
-  // A later timeout kill still leaves sandbox-off (<reason>) in the captured stderr.
+  whenReady: () => app.whenReady(),
   log: (line) => process.stderr.write(`${line}\n`),
   showError: (title, message) => dialog.showErrorBox(title, message),
   exit: (code) => app.exit(code),
 });
-// Wayland does not keep the meeting bar above other windows. A direct launch starts again under XWayland.
+// Wayland does not keep the meeting bar above other windows. A packaged launch with a DISPLAY starts again under XWayland.
 const x11 = x11RelaunchPlan({
   platform: process.platform,
+  packaged: app.isPackaged,
   e2e: isE2eRun(process.env, app.isPackaged),
   argv: process.argv,
   env: process.env,
 });
 if (!sandboxOff && x11.relaunch && x11.args) {
   process.env.HOWDUNNIT_X11_RELAUNCHED = '1';
-  app.relaunch({ args: x11.args });
+  app.relaunch(x11.execPath ? { args: x11.args, execPath: x11.execPath } : { args: x11.args });
   app.exit(0);
 }
 

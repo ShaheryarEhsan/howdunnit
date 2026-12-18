@@ -84,9 +84,6 @@
       "syncDesktopName": true,
       "category": "Development",
       "maintainer": "howdunnit contributors <TehreemFarooqi@users.noreply.github.com>",
-      "executableArgs": [
-        "--ozone-platform=x11"
-      ],
       "target": [
         "AppImage",
         "deb"

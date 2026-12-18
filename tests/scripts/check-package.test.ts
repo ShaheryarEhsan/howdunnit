@@ -334,10 +334,11 @@ describe('check-package command line', () => {
 /** An unpacked app whose runtime folder is `platform`/`arch`, named the way electron-builder names that tree. */
 function platformApp(platform: 'linux' | 'darwin', arch: 'x64' | 'arm64', runtimeFiles: string[]): string {
   const folder = platform === 'linux' ? (arch === 'arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked') : `mac-${arch}`;
+  const rootName = platform === 'darwin' ? 'Resources' : 'resources';
   const dir = join(tempDir('check-package-'), folder);
   const runtime = join(
     dir,
-    'resources',
+    rootName,
     'app.asar.unpacked',
     'node_modules',
     'onnxruntime-node',
@@ -348,9 +349,9 @@ function platformApp(platform: 'linux' | 'darwin', arch: 'x64' | 'arm64', runtim
   );
   mkdirSync(runtime, { recursive: true });
   for (const file of runtimeFiles) writeFileSync(join(runtime, file), 'x');
-  mkdirSync(join(dir, 'resources', 'models', 'model'), { recursive: true });
-  writeFileSync(join(dir, 'resources', 'models', 'model', 'model.onnx'), 'x');
-  writeFileSync(join(dir, 'resources', 'LICENSE.txt'), 'MIT');
+  mkdirSync(join(dir, rootName, 'models', 'model'), { recursive: true });
+  writeFileSync(join(dir, rootName, 'models', 'model', 'model.onnx'), 'x');
+  writeFileSync(join(dir, rootName, 'LICENSE.txt'), 'MIT');
   return dir;
 }
 
@@ -478,7 +479,7 @@ describe('check-package on linux and darwin', () => {
     const dir = platformApp('darwin', 'arm64', DARWIN_RUNTIME);
     const win = join(
       dir,
-      'resources',
+      'Resources',
       'app.asar.unpacked',
       'node_modules',
       'onnxruntime-node',
@@ -502,7 +503,7 @@ describe('check-package on linux and darwin', () => {
     const both = platformApp('darwin', 'arm64', DARWIN_RUNTIME);
     const x64 = join(
       both,
-      'resources',
+      'Resources',
       'app.asar.unpacked',
       'node_modules',
       'onnxruntime-node',

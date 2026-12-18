@@ -7,6 +7,7 @@ describe('x11RelaunchPlan', () => {
   it('relaunches a direct Linux launch on Wayland onto X11, once', () => {
     const plan = x11RelaunchPlan({
       platform: 'linux',
+      packaged: true,
       e2e: false,
       argv,
       env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' },
@@ -18,6 +19,7 @@ describe('x11RelaunchPlan', () => {
     expect(
       x11RelaunchPlan({
         platform: 'linux',
+        packaged: true,
         e2e: false,
         argv,
         env: { XDG_SESSION_TYPE: 'wayland', DISPLAY: ':0' },
@@ -29,6 +31,7 @@ describe('x11RelaunchPlan', () => {
     expect(
       x11RelaunchPlan({
         platform: 'linux',
+        packaged: true,
         e2e: false,
         argv: [...argv, '--ozone-platform=x11'],
         env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' },
@@ -37,6 +40,7 @@ describe('x11RelaunchPlan', () => {
     expect(
       x11RelaunchPlan({
         platform: 'linux',
+        packaged: true,
         e2e: false,
         argv: [...argv, '--ozone-platform', 'x11'],
         env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' },
@@ -45,6 +49,7 @@ describe('x11RelaunchPlan', () => {
     expect(
       x11RelaunchPlan({
         platform: 'linux',
+        packaged: true,
         e2e: false,
         argv,
         env: { DISPLAY: ':0' },
@@ -53,6 +58,7 @@ describe('x11RelaunchPlan', () => {
     expect(
       x11RelaunchPlan({
         platform: 'linux',
+        packaged: true,
         e2e: false,
         argv,
         env: { WAYLAND_DISPLAY: 'wayland-0' },
@@ -61,6 +67,7 @@ describe('x11RelaunchPlan', () => {
     expect(
       x11RelaunchPlan({
         platform: 'linux',
+        packaged: true,
         e2e: false,
         argv,
         env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0', HOWDUNNIT_X11_RELAUNCHED: '1' },
@@ -93,6 +100,7 @@ describe('x11RelaunchPlan', () => {
     expect(
       x11RelaunchPlan({
         platform: 'linux',
+        packaged: true,
         e2e: true,
         argv,
         env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' },
@@ -102,6 +110,7 @@ describe('x11RelaunchPlan', () => {
       expect(
         x11RelaunchPlan({
           platform,
+          packaged: true,
           e2e: false,
           argv,
           env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' },

@@ -1,7 +1,7 @@
 // Loads the packed ONNX binding for this PC under Electron and checks safeStorage can encrypt.
 //   npx electron scripts/smoke-native-modules.mjs --unpacked=release/win-arm64-unpacked
 //   npx electron scripts/smoke-native-modules.mjs --unpacked=release/linux-unpacked
-//   npx electron scripts/smoke-native-modules.mjs --unpacked=release/mac-arm64/howdunnit.app/Contents
+//   npx electron scripts/smoke-native-modules.mjs --unpacked=release/mac/howdunnit.app/Contents
 import { createRequire } from 'node:module';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { app, safeStorage } from 'electron';

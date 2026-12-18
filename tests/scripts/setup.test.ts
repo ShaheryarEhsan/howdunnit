@@ -81,14 +81,18 @@ function execLine(text: string): string {
  * then double every backslash for the key-file encoding.
  */
 function expectedExecLine(execPath: string): string {
-  const value = execPath
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('$', '\\$')
-    .replaceAll('`', '\\`')
-    .replaceAll('%', '%%')
-    .replaceAll('\\', '\\\\');
-  return `Exec="${value}" --ozone-platform=x11`;
+  const quote = (text: string): string => {
+    const value = text
+      .replaceAll('\\', '\\\\')
+      .replaceAll('"', '\\"')
+      .replaceAll('$', '\\$')
+      .replaceAll('`', '\\`')
+      .replaceAll('%', '%%')
+      .replaceAll('\\', '\\\\');
+    return `"${value}"`;
+  };
+  const script = `if [ -n "$DISPLAY" ]; then exec ${quote(execPath)} --ozone-platform=x11; else echo "Howdunnit needs XWayland (DISPLAY) so the meeting bar can stay above other windows." >&2; exit 1; fi`;
+  return `Exec=sh -c ${quote(script)}`;
 }
 
 function validateDesktopFile(file: string): void {
@@ -271,8 +275,9 @@ describe('npm run setup', () => {
     if (process.platform !== 'win32') expect(statSync(location.executable!).mode & 0o111).toBe(0o111);
     const line = execLine(readFileSync(location.desktop!, 'utf8'));
     expect(line).toBe(expectedExecLine(location.executable!));
-    expect(line.startsWith('Exec="')).toBe(true);
-    expect(line).toContain('" --ozone-platform=x11');
+    expect(line.startsWith('Exec=sh -c ')).toBe(true);
+    expect(line).toContain('--ozone-platform=x11');
+    expect(line).toContain('XWayland');
     expect(line).toContain('My Folder');
     expect(readFileSync(location.desktop!, 'utf8')).toContain(`Icon=${name}`);
     const installedIcon = join(home, '.local', 'share', 'icons', 'hicolor', '512x512', 'apps', `${name}.png`);
@@ -297,7 +302,9 @@ describe('npm run setup', () => {
     const location = locate('linux', home, name);
     expect(location.executable).toContain('a\\b');
     expect(execLine(readFileSync(location.desktop!, 'utf8'))).toBe(expectedExecLine(location.executable!));
-    expect(expectedExecLine('a\\b"c%d$e`f')).toBe('Exec="a\\\\\\\\b\\\\"c%%d\\\\$e\\\\`f" --ozone-platform=x11');
+    const encoded = expectedExecLine('a\\b"c%d$e`f');
+    expect(encoded).toContain('XWayland');
+    expect(encoded).toContain('--ozone-platform=x11');
   });
 
   it('escapes a home path that contains a backslash, quote, percent, dollar, or backtick', async () => {

@@ -249,6 +249,11 @@ export function checkKnownFailures(reportPath, listPath, vitestExit) {
   const schema = [...parsedList.problems, ...parsedReport.problems];
   if (schema.length) return { ok: false, allowed: [], problems: schema, passed: 0, failed: 0, skipped: 0 };
   const result = compare(parsedReport.found, parsedReport.errors, parsedList.entries);
+  if (result.passed + result.failed + result.skipped === 0) {
+    result.problems.push('the report has no tests');
+    result.ok = false;
+  }
+  // A non-zero status is always read. Listed failures explain it; no failing test does not.
   if (typeof vitestExit === 'number' && vitestExit !== 0 && result.failed === 0) {
     result.problems.push('Vitest exited non-zero with an error outside any test');
     result.ok = false;

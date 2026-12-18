@@ -198,10 +198,15 @@ function installedIcon(home, productName) {
   return join(home, '.local', 'share', 'icons', 'hicolor', '512x512', 'apps', `${productName}.png`);
 }
 
+function linuxDesktopExec(exec) {
+  const script = `if [ -n "$DISPLAY" ]; then exec ${escapeExec(exec)} --ozone-platform=x11; else echo "Howdunnit needs XWayland (DISPLAY) so the meeting bar can stay above other windows." >&2; exit 1; fi`;
+  return `sh -c ${escapeExec(script)}`;
+}
+
 function desktopEntry(productName, exec, iconName) {
   const icon = iconName ? `Icon=${iconName}\n` : '';
-  // Electron chooses Wayland before this script runs. XWayland is what keeps the meeting bar above other windows.
-  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${escapeExec(exec)} --ozone-platform=x11\n${icon}Terminal=false\nCategories=Development;\n`;
+  // The menu starts under XWayland when DISPLAY is set. Without it, say why instead of Electron's missing-server exit.
+  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${linuxDesktopExec(exec)}\n${icon}Terminal=false\nCategories=Development;\n`;
 }
 
 function debArtifact(version, build, arch) {
@@ -214,14 +219,26 @@ function debArtifact(version, build, arch) {
   return join(output, file);
 }
 
+/** Write beside the target, then rename over it, so a failed copy leaves the installed file as it was. */
+function installExecutable(source, dest) {
+  const partial = `${dest}.${randomBytes(6).toString('hex')}.partial`;
+  try {
+    copyFileSync(source, partial);
+    chmodSync(partial, 0o755);
+    renameSync(partial, dest);
+  } catch (error) {
+    rmSync(partial, { force: true });
+    throw error;
+  }
+}
+
 /** Copy the packed file into the user install location, replacing anything already there. */
 export function placeInstall(platform, home, productName, source) {
   const location = installLocation(platform, home, productName);
   if (platform === 'linux') {
     mkdirSync(dirname(location.executable), { recursive: true });
     mkdirSync(dirname(location.desktop), { recursive: true });
-    copyFileSync(source.artifact, location.executable);
-    chmodSync(location.executable, 0o755);
+    installExecutable(source.artifact, location.executable);
     let iconName;
     if (source.icon && existsSync(source.icon)) {
       const iconFile = installedIcon(home, productName);
@@ -264,11 +281,12 @@ export function placeInstall(platform, home, productName, source) {
   throw new Error(`placeInstall does not support ${platform}.`);
 }
 
-function openCommand(platform, target) {
+function openCommand(platform, target, env = {}) {
   if (platform === 'win32') {
     return { command: 'cmd.exe', args: ['/d', '/c', 'start', '""', `"${target}"`], windowsVerbatimArguments: true };
   }
   if (platform === 'darwin') return { command: 'open', args: [target] };
+  if ((env.DISPLAY ?? '') !== '') return { command: target, args: ['--ozone-platform=x11'] };
   return { command: target, args: [] };
 }
 
@@ -298,13 +316,14 @@ export function runSteps(steps, spawnSyncImpl, cwd, log = () => {}) {
 }
 
 function launch(ctx, platform, target) {
-  const open = openCommand(platform, target);
+  const open = openCommand(platform, target, ctx.env);
   const child = ctx.spawn(open.command, open.args, {
     detached: true,
     stdio: 'ignore',
     env: launchEnv(ctx.env),
     windowsVerbatimArguments: open.windowsVerbatimArguments === true,
   });
+  if (typeof child.on === 'function') child.on('error', () => {});
   child.unref();
 }
 
@@ -371,6 +390,7 @@ function installDebianPackage(ctx, open) {
     stdio: 'inherit',
     shell: false,
   });
+  if (installed?.error?.code === 'ENOENT') return { code: 1, changed: false, opened: false, sudoMissing: true };
   if (!installed || installed.status !== 0) return { code: 1, changed: false, opened: false, sudoFailed: true };
   const legacy = installLocation('linux', ctx.home, ctx.productName);
   if (legacy.executable) rmSync(legacy.executable, { force: true });
@@ -386,6 +406,9 @@ export function setupResultText(result, info) {
   if (result.problem) return { error: result.problem };
   if (result.code !== 0) {
     if (result.installError) return { error: result.installError };
+    if (result.sudoMissing) {
+      return { error: '\nsudo was not found, so the deb was not installed. Nothing else was changed.' };
+    }
     if (result.sudoFailed) {
       return {
         error: '\nInstalling the deb was cancelled or sudo apt-get install failed. Nothing else was changed.',

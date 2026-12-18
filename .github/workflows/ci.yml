@@ -115,7 +115,7 @@ jobs:
           report="${RUNNER_TEMP}/vitest-report.json"
           rm -f "$report"
           set +e
-          xvfb-run -a npx vitest run --reporter=json --outputFile="$report"
+          xvfb-run -a npx vitest run --reporter=list --reporter=json --outputFile="$report"
           rc=$?
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux.json --vitest-exit "$rc"
@@ -143,6 +143,9 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE="$report" xvfb-run -a npm run test:e2e -- --reporter=list --reporter=json
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/linux-e2e.json
+        env:
+          HOWDUNNIT_REQUIRE_KEYSTORE: '1'
+          HOWDUNNIT_PASSWORD_STORE: gnome-libsecret
       - name: Install packaging tools
         run: sudo apt-get update && sudo apt-get install -y libfuse2 gnome-keyring dbus-x11 libsecret-1-0
       - name: Pack AppImage and deb
@@ -153,6 +156,35 @@ jobs:
       - run: node scripts/check-package.mjs --platform=linux release/linux-unpacked
       - name: Smoke packed native modules
         run: scripts/ci-linux-smoke.sh release/linux-unpacked
+      - name: The installed deb keeps the sandbox on
+        run: scripts/ci-linux-installed-sandbox.sh
+
+  ubuntu-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install Xvfb when the image has none
+        run: |
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb
+          fi
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y libfuse2 gnome-keyring dbus-x11 libsecret-1-0
+      - name: Pack arm64 AppImage and deb
+        run: npx electron-builder --linux AppImage deb --arm64 --publish never
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+      - run: node scripts/check-package.mjs --platform=linux --arch=arm64 release/linux-arm64-unpacked
       - name: The installed deb keeps the sandbox on
         run: scripts/ci-linux-installed-sandbox.sh
 
@@ -187,7 +219,7 @@ jobs:
           report="${RUNNER_TEMP}/vitest-report.json"
           rm -f "$report"
           set +e
-          npx vitest run --reporter=json --outputFile="$report"
+          npx vitest run --reporter=list --reporter=json --outputFile="$report"
           rc=$?
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos.json --vitest-exit "$rc"
@@ -201,6 +233,8 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE="$report" npm run test:e2e -- --reporter=list --reporter=json
           set -e
           node scripts/check-known-failures.mjs --report "$report" --list tests/known-failures/macos-e2e.json
+        env:
+          HOWDUNNIT_REQUIRE_KEYSTORE: '1'
       - name: Pack the arm64 dmg and zip
         run: npx electron-builder --mac dmg zip --arm64 --publish never
       - name: The packed app is ad-hoc signed

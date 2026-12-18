@@ -1,7 +1,7 @@
 // Checks an unpacked app from electron-builder: what must be in the package and what must not.
 // Windows: release/win-unpacked (x64) and release/win-arm64-unpacked.
 // Linux: release/linux-unpacked (x64) and release/linux-arm64-unpacked.
-// macOS: release/mac-arm64 (arm64 only). Point it at the folder that contains resources/.
+// macOS: release/mac/howdunnit.app/Contents (arm64, mac.defaultArch). Point it at the folder that contains Resources/.
 // Usage: node scripts/check-package.mjs [<unpacked app folder>] [--platform=win32|darwin|linux] [--arch=x64|arm64]
 import { Buffer } from 'node:buffer';
 import { closeSync, existsSync, openSync, readSync, readdirSync } from 'node:fs';
@@ -9,8 +9,19 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { asarLeakProblems, listAsarEntries } from './mac-package.mjs';
 
-const ONNX = join('resources', 'app.asar.unpacked', 'node_modules', 'onnxruntime-node');
-const RUNTIME_ROOT = join(ONNX, 'bin', 'napi-v6');
+function bundleRoot(platform) {
+  return platform === 'darwin' ? 'Resources' : 'resources';
+}
+
+const ONNX_TAIL = join('app.asar.unpacked', 'node_modules', 'onnxruntime-node');
+
+function onnxDir(platform) {
+  return join(bundleRoot(platform), ONNX_TAIL);
+}
+
+function runtimeRoot(platform) {
+  return join(onnxDir(platform), 'bin', 'napi-v6');
+}
 // Not open source, or for another platform: left out of the package.
 const FORBIDDEN_FILES = ['DirectML.dll', 'dxcompiler.dll', 'dxil.dll'];
 const PLATFORMS = ['win32', 'darwin', 'linux'];
@@ -71,7 +82,7 @@ function inferPlatform(dir) {
   if (name === 'win-unpacked' || name === 'win-arm64-unpacked') return 'win32';
   if (name === 'linux-unpacked' || name === 'linux-arm64-unpacked') return 'linux';
   if (name === 'mac' || name === 'mac-arm64' || name === 'mac-x64') return 'darwin';
-  const present = PLATFORMS.filter((osName) => existsSync(join(dir, RUNTIME_ROOT, osName)));
+  const present = PLATFORMS.filter((osName) => existsSync(join(dir, runtimeRoot(osName), osName)));
   if (present.length === 1) return present[0];
   if (present.length === 0) return 'win32';
   return null;
@@ -85,7 +96,7 @@ function windowsArch(dir, override) {
   const name = basename(dir);
   if (name === 'win-arm64-unpacked') return 'arm64';
   if (name === 'win-unpacked') return 'x64';
-  const present = ARCHS.filter((candidate) => existsSync(join(dir, RUNTIME_ROOT, 'win32', candidate)));
+  const present = ARCHS.filter((candidate) => existsSync(join(dir, runtimeRoot('win32'), 'win32', candidate)));
   if (present.length === 1) return present[0];
   if (present.length > 1) return null;
   return 'x64';
@@ -96,7 +107,7 @@ function linuxArch(dir, override) {
   const name = basename(dir);
   if (name === 'linux-arm64-unpacked') return 'arm64';
   if (name === 'linux-unpacked') return 'x64';
-  const present = ARCHS.filter((candidate) => existsSync(join(dir, RUNTIME_ROOT, 'linux', candidate)));
+  const present = ARCHS.filter((candidate) => existsSync(join(dir, runtimeRoot('linux'), 'linux', candidate)));
   if (present.length === 1) return present[0];
   if (present.length > 1) return null;
   return 'x64';
@@ -135,11 +146,12 @@ function missing(runtime, file) {
 export function checkPackage(dir, arch, platform) {
   const osName = platform ?? 'win32';
   const problems = [];
-  const models = join(dir, 'resources', 'models');
+  const rootName = bundleRoot(osName);
+  const models = join(dir, rootName, 'models');
   if (!existsSync(models) || readdirSync(models).length === 0)
-    problems.push('resources/models is missing or empty: the embedding model is not in the package');
-  if (!existsSync(join(dir, 'resources', 'LICENSE.txt')))
-    problems.push("resources/LICENSE.txt is missing: the project's licence is not in the package");
+    problems.push(`${rootName}/models is missing or empty: the embedding model is not in the package`);
+  if (!existsSync(join(dir, rootName, 'LICENSE.txt')))
+    problems.push(`${rootName}/LICENSE.txt is missing: the project's licence is not in the package`);
 
   const resolved = osName === 'linux' ? linuxArch(dir, arch) : osName === 'darwin' ? 'arm64' : windowsArch(dir, arch);
   if (osName === 'darwin' && arch != null && arch !== 'arm64') {
@@ -151,7 +163,7 @@ export function checkPackage(dir, arch, platform) {
       `${folder} holds both x64 and arm64, so the architecture is ambiguous; pass --arch=x64 or --arch=arm64`,
     );
   } else {
-    const runtime = join(RUNTIME_ROOT, osName, resolved);
+    const runtime = join(runtimeRoot(osName), osName, resolved);
     if (!existsSync(join(dir, runtime, 'onnxruntime_binding.node')))
       problems.push(missing(runtime, 'onnxruntime_binding.node'));
     if (osName === 'win32' && !existsSync(join(dir, runtime, 'onnxruntime.dll')))
@@ -166,7 +178,7 @@ export function checkPackage(dir, arch, platform) {
   }
 
   const foreign = { win32: ['darwin', 'linux'], linux: ['darwin', 'win32'], darwin: ['linux', 'win32'] };
-  const onnx = join(dir, ONNX);
+  const onnx = join(dir, onnxDir(osName));
   if (existsSync(onnx)) {
     const otherArch =
       resolved == null || osName === 'darwin' ? null : ARCHS.find((candidate) => candidate !== resolved);
@@ -181,7 +193,7 @@ export function checkPackage(dir, arch, platform) {
         problems.push(`${posix(e.rel)} is in the package, and is not a supported architecture`);
     }
   }
-  const asar = join(dir, 'resources', 'app.asar');
+  const asar = join(dir, rootName, 'app.asar');
   if (existsSync(asar)) {
     try {
       problems.push(...asarLeakProblems(listAsarEntries(asar)));

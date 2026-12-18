@@ -305,10 +305,22 @@ export function outsidePath(p: string, cwd: string, roots: string[], o: ScopeOpt
  * POSIX twin of outsidePath. Claude Code's session temp folder on macOS and Linux is not known, so a path that is
  * not inside a root and not an install folder is outside.
  */
+/** Null and the standard streams are not project files. A redirect such as `2>/dev/null` must not count as outside. */
+function harmlessDevice(abs: string): boolean {
+  return (
+    abs === '/dev/null' ||
+    abs === '/dev/stdin' ||
+    abs === '/dev/stdout' ||
+    abs === '/dev/stderr' ||
+    abs.startsWith('/dev/fd/')
+  );
+}
+
 function outsidePosix(p: string, cwd: string, roots: string[], o: ScopeOptions): boolean {
   const abs = toPosix(p, { base: cwd, vars: new Map() });
   if (!abs) return true;
   if (isWin32Shaped(abs)) return outsidePath(abs, abs, roots, o);
+  if (harmlessDevice(abs)) return false;
   if (roots.some((r) => posixRules.isInside(abs, r))) return false;
   if (POSIX_PROGRAMS.test(posixRules.key(abs))) return false;
   return true;

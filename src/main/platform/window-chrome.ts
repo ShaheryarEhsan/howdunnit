@@ -3,6 +3,10 @@ import { hostPlatformOf, screenShareHiding } from '../../shared/platform';
 /** The window calls the bar makes. Optional, so a method the table does not use is never read. */
 export interface ChromeWindow {
   setContentProtection?(enable: boolean): void;
+  setVisibleOnAllWorkspaces?(
+    visible: boolean,
+    options?: { visibleOnFullScreen?: boolean; skipTransformProcessType?: boolean },
+  ): void;
   setAlwaysOnTop?(flag: boolean, level?: 'floating' | 'screen-saver'): void;
   setSkipTaskbar?(skip: boolean): void;
   setFocusable?(focusable: boolean): void;
@@ -22,19 +26,24 @@ function safely(call: () => void): void {
  */
 export function applyContentProtection(win: ChromeWindow, platform: string, hide: boolean): void {
   if (screenShareHiding(platform) === 'unavailable') return;
-  safely(() => win.setContentProtection?.(hide));
+  win.setContentProtection?.(hide);
 }
 
 /**
  * `setAlwaysOnTop` itself is not limited to macOS and Windows. The level argument is (Electron 45.2.1), so Linux
- * gets the flag alone. On Wayland that call is not supported. macOS is given the level and not
- * `setVisibleOnAllWorkspaces`: whether the bar stays over a full-screen app was not checked on a Mac.
+ * gets the flag alone. On Wayland that call is not supported.
  */
 export function applyAlwaysOnTop(win: ChromeWindow, platform: string, level: 'floating' | 'screen-saver'): void {
   safely(() => {
     if (hostPlatformOf(platform) === 'linux') win.setAlwaysOnTop?.(true);
     else win.setAlwaysOnTop?.(true, level);
   });
+}
+
+/** Once, when the macOS bar is created: visible on every Space, including a full-screen one. */
+export function applyVisibleOnAllWorkspaces(win: ChromeWindow, platform: string): void {
+  if (hostPlatformOf(platform) !== 'darwin') return;
+  win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 }
 
 /** `setSkipTaskbar` is macOS and Windows only (Electron 45.2.1). */

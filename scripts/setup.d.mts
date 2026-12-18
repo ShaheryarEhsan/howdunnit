@@ -44,7 +44,14 @@ export interface SetupResult {
   missing?: boolean;
   installError?: string;
   sudoFailed?: boolean;
+  sudoMissing?: boolean;
+  installedAt?: string;
+  installMode?: string;
 }
+export function setupResultText(
+  result: SetupResult,
+  info: { platform: string; version: string; home: string; productName: string },
+): { error?: string; log?: string };
 export function performSetup(ctx: {
   platform: string;
   arch: string;

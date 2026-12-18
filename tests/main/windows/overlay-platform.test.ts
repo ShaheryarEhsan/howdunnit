@@ -106,11 +106,11 @@ describe('overlay platform calls', () => {
     expect(named('setAlwaysOnTop')).toEqual([{ name: 'setAlwaysOnTop', args: [true] }]);
   });
 
-  it('a throwing setContentProtection does not stop the bar being created', async () => {
+  it('a throwing setContentProtection stops the bar being created', async () => {
     usePlatform('win32');
     h.state.throwProtection = true;
     await load();
-    expect(() => overlay.createOverlay({}, WORK, screen, { hideFromScreenShare: true })).not.toThrow();
+    expect(() => overlay.createOverlay({}, WORK, screen, { hideFromScreenShare: true })).toThrow();
   });
 
   it('a throwing setFocusable does not escape from a listening change', async () => {

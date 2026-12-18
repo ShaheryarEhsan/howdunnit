@@ -4,25 +4,22 @@ import { enforceSandbox, sandboxOffReason, type SandboxOffReason } from '../../s
 const base = {
   platform: 'linux',
   packaged: true,
-  argv: ['/opt/howdunnit/howdunnit'],
+  noSandboxSwitch: false,
   env: {} as NodeJS.ProcessEnv,
 };
 
 describe('sandboxOffReason', () => {
   it('is off only for a packaged Linux app', () => {
-    expect(sandboxOffReason({ ...base, platform: 'win32', argv: ['app', '--no-sandbox'] })).toBeNull();
-    expect(sandboxOffReason({ ...base, platform: 'darwin', argv: ['app', '--no-sandbox'] })).toBeNull();
-    expect(sandboxOffReason({ ...base, packaged: false, argv: ['app', '--no-sandbox'] })).toBeNull();
+    expect(sandboxOffReason({ ...base, platform: 'win32', noSandboxSwitch: true })).toBeNull();
+    expect(sandboxOffReason({ ...base, platform: 'darwin', noSandboxSwitch: true })).toBeNull();
+    expect(sandboxOffReason({ ...base, packaged: false, noSandboxSwitch: true })).toBeNull();
     expect(sandboxOffReason({ ...base, packaged: false, env: { ELECTRON_DISABLE_SANDBOX: '1' } })).toBeNull();
   });
 
   it('names the flag and the environment variable, and ignores a different sandbox switch', () => {
-    expect(sandboxOffReason({ ...base, argv: ['/opt/howdunnit/howdunnit', '--no-sandbox'] })).toBe('no-sandbox-flag');
-    expect(sandboxOffReason({ ...base, argv: ['/opt/howdunnit/howdunnit', '--no-sandbox=1'] })).toBe('no-sandbox-flag');
-    expect(sandboxOffReason({ ...base, argv: ['/opt/howdunnit/howdunnit', '--no-sandbox=false'] })).toBe(
-      'no-sandbox-flag',
-    );
-    expect(sandboxOffReason({ ...base, argv: ['/opt/howdunnit/howdunnit', '--no-zygote-sandbox'] })).toBeNull();
+    // app.commandLine.hasSwitch('no-sandbox') is true for -no-sandbox, --no-sandbox and --no-sandbox=<value>.
+    expect(sandboxOffReason({ ...base, noSandboxSwitch: true })).toBe('no-sandbox-flag');
+    expect(sandboxOffReason({ ...base, noSandboxSwitch: false })).toBeNull();
     expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '1' } })).toBe('disable-sandbox-env');
     expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '0' } })).toBe('disable-sandbox-env');
     expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '' } })).toBe('disable-sandbox-env');
@@ -32,34 +29,36 @@ describe('sandboxOffReason', () => {
 });
 
 describe('enforceSandbox', () => {
-  function run(
+  async function run(
     over: {
       platform?: string;
       packaged?: boolean;
-      argv?: readonly string[];
+      noSandboxSwitch?: boolean;
       env?: NodeJS.ProcessEnv;
     } = {},
-  ): { stderr: string; shown: string[]; code: number | null } {
+  ): Promise<{ stderr: string; shown: string[]; code: number | null }> {
     const lines: string[] = [];
     const shown: string[] = [];
     let code: number | null = null;
     enforceSandbox({
       ...base,
       ...over,
+      whenReady: () => Promise.resolve(),
       log: (line) => lines.push(line),
       showError: (title, message) => shown.push(`${title}\n${message}`),
       exit: (status) => {
         code = status;
       },
     });
+    await Promise.resolve();
     return { stderr: lines.join('\n'), shown, code };
   }
 
   it.each([
-    ['no-sandbox-flag', { argv: ['/opt/howdunnit/howdunnit', '--no-sandbox'] }],
+    ['no-sandbox-flag', { noSandboxSwitch: true }],
     ['disable-sandbox-env', { env: { ELECTRON_DISABLE_SANDBOX: '1' } }],
-  ] as const)('refuses %s: logs the reason, shows a dialog, and exits 1', (reason: SandboxOffReason, over) => {
-    const result = run(over);
+  ] as const)('refuses %s: logs the reason, shows a dialog, and exits 1', async (reason: SandboxOffReason, over) => {
+    const result = await run(over);
     expect(result.stderr).toContain(`[startup] sandbox-off (${reason})`);
     expect(result.stderr.split('\n').filter((line) => line.length > 0).length).toBeGreaterThan(1);
     expect(result.shown).toHaveLength(1);
@@ -75,7 +74,7 @@ describe('enforceSandbox', () => {
     let code: number | null = null;
     const refused = enforceSandbox({
       ...base,
-      argv: ['/opt/howdunnit/howdunnit', '--no-sandbox'],
+      noSandboxSwitch: true,
       whenReady: () => gate,
       log: () => undefined,
       showError: (title, message) => shown.push(`${title}\n${message}`),
@@ -96,7 +95,7 @@ describe('enforceSandbox', () => {
   it('does nothing when the sandbox is on', () => {
     const exit = vi.fn();
     const showError = vi.fn();
-    enforceSandbox({ ...base, log: () => undefined, showError, exit });
+    enforceSandbox({ ...base, whenReady: () => Promise.resolve(), log: () => undefined, showError, exit });
     expect(exit).not.toHaveBeenCalled();
     expect(showError).not.toHaveBeenCalled();
   });

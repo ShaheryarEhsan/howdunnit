@@ -112,23 +112,44 @@ test "$ready" = 1
 stop_app
 sleep 1
 
+if ! command -v xwininfo >/dev/null; then
+  sudo apt-get update
+  sudo apt-get install -y x11-utils
+fi
+
 refuse() {
   reason=$1
   shift
   set +e
-  # showErrorBox is modal under xvfb, so timeout exits 124 after stderr already has the reason.
-  # xvfb-run merges the child's stderr into its own stdout, so capture the app directly.
-  timeout 20 xvfb-run -a sh -c 'exec "$@" >/tmp/howdunnit-refuse.out 2>/tmp/howdunnit-refuse.err' _ "$@"
+  # The dialog is an X11 window on the xvfb display. A non-zero exit alone is not the check.
+  timeout 20 xvfb-run -a sh -c '
+    exec "$@" >/tmp/howdunnit-refuse.out 2>/tmp/howdunnit-refuse.err &
+    child=$!
+    seen=0
+    i=0
+    while [ "$i" -lt 40 ]; do
+      if xwininfo -root -tree 2>/dev/null | grep -F Howdunnit >/dev/null; then
+        seen=1
+        break
+      fi
+      i=$((i + 1))
+      sleep 0.25
+    done
+    kill "$child" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+    test "$seen" = 1
+  ' _ "$@"
   code=$?
   set -e
-  test "$code" -ne 0
+  test "$code" -eq 0
   grep -F "sandbox-off (${reason})" /tmp/howdunnit-refuse.err
-  # The reasons the guard prints: sandbox-off (no-sandbox-flag) and sandbox-off (disable-sandbox-env).
   pkill -x howdunnit 2>/dev/null || true
 }
 
 refuse no-sandbox-flag /usr/bin/howdunnit --no-sandbox
+refuse no-sandbox-flag /usr/bin/howdunnit -no-sandbox
 ELECTRON_DISABLE_SANDBOX=1 refuse disable-sandbox-env /usr/bin/howdunnit
+ELECTRON_DISABLE_SANDBOX= refuse disable-sandbox-env /usr/bin/howdunnit
 
 home_desktop="${HOME}/.local/share/applications/howdunnit.desktop"
 rm -f "$home_desktop"

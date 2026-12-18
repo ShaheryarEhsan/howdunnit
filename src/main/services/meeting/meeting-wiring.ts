@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { LISTEN_UNREACHABLE_SENTENCE } from '../../../shared/account-reasons';
 import { listensThroughAccount } from '../../../shared/account-listening';
@@ -51,16 +50,9 @@ const listensNow = (): boolean => listensThroughAccount(settings().get().llm.pro
 const sttProviderNow = (o: MeetingOverrides) =>
   getSttProvider(o.sttProviderId ?? (listensNow() ? DEEPGRAM.id : settings().get().stt.provider));
 
-/** The macOS version, from Electron when this is the app and from `sw_vers` when a test runs under Node. */
+/** The macOS version Electron reports. A test under Node has none, so system audio stays off. */
 function hostOsVersion(): string {
-  const fromElectron = systemVersionOf(process as { getSystemVersion?: () => string });
-  if (fromElectron) return fromElectron;
-  if (process.platform !== 'darwin') return '';
-  try {
-    return execFileSync('sw_vers', ['-productVersion'], { encoding: 'utf8' }).trim();
-  } catch {
-    return '';
-  }
+  return systemVersionOf(process as { getSystemVersion?: () => string });
 }
 
 /**

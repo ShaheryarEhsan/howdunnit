@@ -1,6 +1,12 @@
 import type { BrowserWindow } from 'electron';
 import { hostPlatform } from '../platform/host';
-import { applyAlwaysOnTop, applyContentProtection, applyFocusable, applySkipTaskbar } from '../platform/window-chrome';
+import {
+  applyAlwaysOnTop,
+  applyContentProtection,
+  applyFocusable,
+  applySkipTaskbar,
+  applyVisibleOnAllWorkspaces,
+} from '../platform/window-chrome';
 import { screenShareForBar } from '../../shared/platform';
 import { settings } from '../services/config/settings';
 import { createSecureWindow } from './secure-window';
@@ -107,16 +113,19 @@ function keepBarOnScreen(win: BrowserWindow): void {
     now,
     restores: restoreTimes,
   });
-  if (action === 'noop') return;
   if (action === 'close') {
     clearRecheck();
     win.close();
     return;
   }
-  restoreTimes = [...restoreTimes.filter((at) => now - at < RESTORE_WINDOW_MS), now];
-  if (action === 'restore' || action === 'both') win.restore();
-  if (action === 'show' || action === 'both') win.showInactive();
+  if (action !== 'noop') {
+    restoreTimes = [...restoreTimes.filter((at) => now - at < RESTORE_WINDOW_MS), now];
+    if (action === 'restore' || action === 'both') win.restore();
+    if (action === 'show' || action === 'both') win.showInactive();
+  }
+  // A hide that emits no event is still caught while a meeting listens. A visible bar schedules the same check.
   clearRecheck();
+  if (!meetingActive) return;
   recheck = setTimeout(() => {
     recheck = null;
     if (!win.isDestroyed()) keepBarOnScreen(win);
@@ -218,6 +227,7 @@ export function createOverlay(
       // and do not call content protection (T12).
       const share = screenShareForBar(hostPlatform(), opts.hideFromScreenShare);
       applyContentProtection(w, hostPlatform(), share.hideFromScreenShare);
+      applyVisibleOnAllWorkspaces(w, hostPlatform());
       setLevel(w);
       // Shown without activation: it must never take focus from the app the user is in.
       w.once('ready-to-show', () => {
