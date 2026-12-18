@@ -83,10 +83,11 @@ export function accountState(status: Extract<AccountStatus, { email: string }>['
   reason: string | null;
 } {
   switch (status) {
-    // A new account (pending) is used like an active one: the plan comes when a project is connected, not here.
     case 'active':
-    case 'pending':
       return { line: 'Active', canUse: true, reason: null };
+    // A new account (pending) is used like an active one: the plan comes when a project is connected, or from Choose a plan.
+    case 'pending':
+      return { line: 'No plan yet', canUse: true, reason: null };
     case 'stopped':
       return {
         line: 'Stopped',
@@ -94,6 +95,11 @@ export function accountState(status: Extract<AccountStatus, { email: string }>['
         reason: 'Your account has been stopped, so answers cannot use it.',
       };
   }
+}
+
+/** The plan step stays open only while somebody is signed in: a sign-out closes it, so a new sign-in never finds it open. */
+export function planStepOpen(open: boolean, status: AccountStatus | null): boolean {
+  return open && status !== null && status.signedIn;
 }
 
 export interface HostedProject {
