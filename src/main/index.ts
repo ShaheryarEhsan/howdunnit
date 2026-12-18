@@ -72,7 +72,12 @@ if (!sandboxOff && x11.relaunch && x11.args) {
 // One copy only (the lock is per user-data folder). A second launch quits at once and starts nothing; the first comes forward.
 // A link found on a second launch's arguments goes to the account service once it exists (Store build only; otherwise there is none).
 setBarQuitting(isQuitting);
-setDarwinHideApp(app);
+setDarwinHideApp({
+  on: (_event, listener) => {
+    // Electron 45's App types omit the macOS `hide` event. `app.hide()` still emits it.
+    (app as unknown as { on: (event: 'hide', listener: () => void) => void }).on('hide', listener);
+  },
+});
 let account: AccountService | null = null;
 const primary =
   !sandboxOff &&

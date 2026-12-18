@@ -321,7 +321,8 @@ describe('npm run setup', () => {
     place('darwin', home, name, { appBundle: bundle });
     const link = join(installed, 'Contents', 'Frameworks', 'ReactiveObjC.framework', 'Resources');
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(link)).toBe('Versions/A/Resources');
+    const target = readlinkSync(link);
+    expect(target.replaceAll('\\', '/')).toBe('Versions/A/Resources');
     writeFileSync(join(installed, 'stale.txt'), 'left behind');
     writeFileSync(binary, 'second-mach-o');
     place('darwin', home, name, { appBundle: bundle });
