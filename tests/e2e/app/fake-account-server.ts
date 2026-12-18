@@ -21,6 +21,12 @@ export interface FakeAccountServer {
   email: string;
   /** Every request it has received, in order. */
   requests: RecordedRequest[];
+  /** What /app/account reports from now on. */
+  setAccountStatus(status: 'active' | 'pending' | 'stopped'): void;
+  /** While paused, /app/account refuses with the service-pause code, as the real server does. */
+  setPaused(paused: boolean): void;
+  /** The server ends the session on its own: the token is refused everywhere until a new sign-in. */
+  endSession(): void;
   /** A sign-in code that /app/token accepts once, for the verifier that hashes to `challenge`. */
   mintCode(challenge: string): string;
   /** Requests for one path. */
@@ -117,7 +123,12 @@ function firstDocumentTitle(body: string): string {
   return '';
 }
 
-export async function startFakeAccountServer(email = 'person@example.test'): Promise<FakeAccountServer> {
+export async function startFakeAccountServer(
+  email = 'person@example.test',
+  initialStatus: 'active' | 'pending' | 'stopped' = 'active',
+): Promise<FakeAccountServer> {
+  let accountStatus = initialStatus;
+  let paused = false;
   const token = `fake-session-${randomBytes(12).toString('hex')}`;
   const codes = new Map<string, string>(); // code -> challenge
   const requests: RecordedRequest[] = [];
@@ -165,7 +176,8 @@ export async function startFakeAccountServer(email = 'person@example.test'): Pro
       }
       if (req.method === 'GET' && url.pathname === '/app/account') {
         if (!authed) return send(res, 401, { error: 'unauthorized' });
-        send(res, 200, { email, status: 'active', allowanceUsedMicros: 0, allowanceMicros: 5_000_000 });
+        if (paused) return send(res, 403, { type: 'error', error: { type: 'hosted_paused', message: 'paused' } });
+        send(res, 200, { email, status: accountStatus, allowanceUsedMicros: 0, allowanceMicros: 5_000_000 });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/app/sign-out') {
@@ -204,6 +216,15 @@ export async function startFakeAccountServer(email = 'person@example.test'): Pro
     token,
     email,
     requests,
+    setAccountStatus(status) {
+      accountStatus = status;
+    },
+    setPaused(on) {
+      paused = on;
+    },
+    endSession() {
+      revoked = true;
+    },
     mintCode(challenge) {
       const code = randomBytes(16).toString('hex'); // 32 letters and digits, the shape the app accepts
       codes.set(code, challenge);

@@ -17,11 +17,17 @@ import {
   codeToSend,
   confirmOpenCount,
   confirmUse,
+  useAccountAtOnce,
   modalKey,
   setupAccountStatus,
   unavailableSentence,
   openConfirm,
+  nextSignInProgress,
+  endsSignIn,
+  watchSignInExpiry,
   type ConfirmApi,
+  type SignInEvent,
+  type SignInProgress,
 } from '../../../../src/renderer/app/settings/account-flow';
 import { ACCOUNT_SENTENCES } from '../../../../src/shared/account-reasons';
 import type { AccountStatus, ProviderInfo } from '../../../../src/shared/types';
@@ -51,6 +57,8 @@ const buttonNamed = (markup: string, name: string): Found | undefined =>
 const attr = (f: Found | undefined, name: string): string | undefined =>
   new RegExp(`\\s${name}="([^"]*)"`).exec(f?.attrs ?? '')?.[1];
 const isDisabled = (f: Found | undefined): boolean => / disabled(=|\s|$)/.test(f?.attrs ?? '');
+/** A busy button keeps focus: it is aria-disabled, not disabled. */
+const isBusyGrey = (f: Found | undefined): boolean => attr(f, 'aria-disabled') === 'true' && !isDisabled(f);
 /** The text of the element with this id. */
 const textOfId = (markup: string, id: string | undefined): string | undefined =>
   id === undefined
@@ -94,39 +102,115 @@ const signedIn = (status: 'pending' | 'active' | 'stopped'): AccountStatus => ({
 const panel = (over: Partial<AccountPanelViewProps> = {}): string =>
   html(React.createElement(AccountPanelView, view(over)));
 
+/** The text inside each live region (role="status"). */
+const liveRegions = (markup: string): string[] =>
+  [...markup.matchAll(/<span\b[^>]*role="status"[^>]*>([\s\S]*?)<\/span>/g)].map((m) => strip(m[1]).trim());
+/** The markup with the live region taken out: what is drawn for the eye. */
+const outsideRegion = (markup: string): string => markup.replace(/<span\b[^>]*role="status"[^>]*>[\s\S]*?<\/span>/, '');
+
+describe('the account panel, sign-in progress', () => {
+  it('has a live region that is empty until the sign-in was started, and then says so', () => {
+    expect(liveRegions(panel()).join('')).toBe('');
+    expect(liveRegions(panel({ signInStarted: true })).join('')).not.toBe('');
+  });
+  it('turns the Sign in button into a link that opens the page again once the sign-in was started', () => {
+    const idle = panel();
+    const waiting = panel({ signInStarted: true });
+    expect(attr(buttonNamed(idle, 'Sign in'), 'class')).toContain('hd-btn--primary');
+    expect(buttonNamed(waiting, 'Sign in')).toBeUndefined();
+    const again = buttonNamed(waiting, 'Open the sign-in page again');
+    expect(again).toBeDefined();
+    expect(attr(again, 'class')).toContain('hd-btn--link');
+    expect(attr(again, 'class')).not.toContain('hd-btn--primary');
+    expect(isDisabled(again)).toBe(false);
+    expect(isBusyGrey(buttonNamed(panel({ signInStarted: true, busy: true }), 'Open the sign-in page again'))).toBe(
+      true,
+    );
+  });
+  it('shows one short line for the eye while waiting, and not otherwise', () => {
+    const waiting = strip(outsideRegion(panel({ signInStarted: true })));
+    const idle = strip(outsideRegion(panel()));
+    expect(waiting).not.toBe(idle);
+  });
+  it('shows no waiting text once signed in, even if the sign-in was marked started', () => {
+    const m = panel({ status: signedIn('active'), signInStarted: true });
+    expect(liveRegions(m)).toHaveLength(1);
+    expect(m).toBe(panel({ status: signedIn('active') }));
+  });
+  it('draws one live region in every state, before everything else in the group', () => {
+    for (const over of [
+      {},
+      { signInStarted: true },
+      { status: signedIn('active') },
+      { status: { signedIn: true, unavailable: 'unreadable' } as AccountStatus },
+      { status: null },
+    ]) {
+      const m = panel(over);
+      expect([...m.matchAll(/role="status"/g)]).toHaveLength(1);
+      expect(
+        /<span\b[^>]*class="hd-visually-hidden"[^>]*role="status"|<span\b[^>]*role="status"[^>]*class="hd-visually-hidden"/.test(
+          m,
+        ),
+      ).toBe(true);
+      const body = m.slice(m.indexOf('role="status"'));
+      expect(m.slice(0, m.indexOf('role="status"'))).not.toMatch(/<(button|input|p)\b/);
+      expect(body).toBeTruthy();
+    }
+  });
+  it('keeps the Paste code field while waiting', () => {
+    expect(inputLabelled(panel({ signInStarted: true }), 'Paste code')).toBeDefined();
+  });
+  it('announces being signed in without the email, and shows the email once, for the eye', () => {
+    const m = panel({ status: signedIn('active') });
+    expect(liveRegions(m)[0]).not.toBe('');
+    expect(liveRegions(m)[0]).not.toContain('dev@example.com');
+    expect(m.split('dev@example.com')).toHaveLength(2);
+  });
+  it('announces and shows the sentence of an unavailable state', () => {
+    const m = panel({ status: { signedIn: true, unavailable: 'hosted_paused' } });
+    expect(liveRegions(m)[0]).toContain(ACCOUNT_SENTENCES.hosted_paused);
+    expect(strip(outsideRegion(m))).toContain(ACCOUNT_SENTENCES.hosted_paused);
+  });
+});
+
 describe('the account panel, signed out', () => {
-  it('has a Sign in button and a Paste code field, and no signed-in controls', () => {
+  it('has a Sign in button and no Paste code field before a sign-in waits, and no signed-in controls', () => {
     const m = panel();
     expect(isDisabled(buttonNamed(m, 'Sign in'))).toBe(false);
-    expect(inputLabelled(m, 'Paste code')).toBeDefined();
+    expect(inputLabelled(m, 'Paste code')).toBeUndefined();
+    expect(buttonNamed(m, 'Use code')).toBeUndefined();
     expect(buttonNamed(m, 'Sign out')).toBeUndefined();
     expect(buttonNamed(m, 'Use Howdunnit account for answers')).toBeUndefined();
   });
 
   it('keeps Use code disabled until the field has something other than blanks', () => {
-    expect(isDisabled(buttonNamed(panel({ code: '' }), 'Use code'))).toBe(true);
-    expect(isDisabled(buttonNamed(panel({ code: '   ' }), 'Use code'))).toBe(true);
-    expect(isDisabled(buttonNamed(panel({ code: 'ABCD-1234' }), 'Use code'))).toBe(false);
-    expect(isDisabled(buttonNamed(panel({ code: 'ABCD-1234', busy: true }), 'Use code'))).toBe(true);
+    expect(isDisabled(buttonNamed(panel({ signInStarted: true, code: '' }), 'Use code'))).toBe(true);
+    expect(isDisabled(buttonNamed(panel({ signInStarted: true, code: '   ' }), 'Use code'))).toBe(true);
+    expect(isDisabled(buttonNamed(panel({ signInStarted: true, code: 'ABCD-1234' }), 'Use code'))).toBe(false);
+    expect(isBusyGrey(buttonNamed(panel({ signInStarted: true, code: 'ABCD-1234', busy: true }), 'Use code'))).toBe(
+      true,
+    );
   });
 
   it('shows a refused code as an alert the field points at, and no pointer when there is none', () => {
     const sentence = codeErrorSentence('bad-code');
-    const m = panel({ code: 'x', codeError: sentence });
+    const m = panel({ signInStarted: true, code: 'x', codeError: sentence });
     const field = inputLabelled(m, 'Paste code');
     const described = attr(field as Found, 'aria-describedby');
     expect(described).toBeTruthy();
     expect(textOfId(m, described)).toBe(sentence);
     expect(/role="alert"[^>]*id="|id="[^"]*"[^>]*role="alert"/.test(m)).toBe(true);
     expect(attr(field as Found, 'aria-invalid')).toBe('true');
-    expect(attr(inputLabelled(panel({ code: 'x' }), 'Paste code') as Found, 'aria-describedby')).toBeUndefined();
+    expect(
+      attr(inputLabelled(panel({ signInStarted: true, code: 'x' }), 'Paste code') as Found, 'aria-describedby'),
+    ).toBeUndefined();
   });
 
   it('gives each refusal reason its own sentence and an unknown reason a plain one', () => {
     const sentences = Object.values(CODE_ERRORS);
     expect(new Set(sentences).size).toBe(sentences.length);
-    for (const reason of Object.keys(CODE_ERRORS))
-      expect(codeErrorSentence(reason)).toBe(CODE_ERRORS[reason as keyof typeof CODE_ERRORS]);
+    const drawn = Object.keys(CODE_ERRORS).map((reason) => codeErrorSentence(reason));
+    expect(new Set(drawn).size).toBe(drawn.length);
     expect(codeErrorSentence('a-reason-from-a-newer-server').length).toBeGreaterThan(10);
   });
 
@@ -134,7 +218,7 @@ describe('the account panel, signed out', () => {
     const m = panel({ status: null, statusError: 'The server could not be reached.' });
     expect(m).toContain('The server could not be reached.');
     expect(isDisabled(buttonNamed(m, 'Try again'))).toBe(false);
-    expect(isDisabled(buttonNamed(panel({ status: null, statusError: 'x', busy: true }), 'Try again'))).toBe(true);
+    expect(isBusyGrey(buttonNamed(panel({ status: null, statusError: 'x', busy: true }), 'Try again'))).toBe(true);
   });
 });
 
@@ -161,8 +245,8 @@ describe('the account panel, signed in but the state not available', () => {
 
   it('greys both while a request is on its way', () => {
     const m = panel({ status: { signedIn: true, unavailable: 'unreadable' }, busy: true });
-    expect(isDisabled(buttonNamed(m, 'Sign out'))).toBe(true);
-    expect(isDisabled(buttonNamed(m, 'Try again'))).toBe(true);
+    expect(isBusyGrey(buttonNamed(m, 'Sign out'))).toBe(true);
+    expect(isBusyGrey(buttonNamed(m, 'Try again'))).toBe(true);
   });
 
   it('first-run setup sees each state apart: loading or signed out, a usable state, a paused or refused account, an unreadable one', () => {
@@ -173,6 +257,7 @@ describe('the account panel, signed in but the state not available', () => {
     expect(setupAccountStatus({ signedIn: true, unavailable: 'account_stopped' })).toBe('stopped');
     expect(setupAccountStatus({ signedIn: true, unavailable: 'account_pending' })).toBe('pending');
     expect(setupAccountStatus({ signedIn: true, unavailable: 'hosted_paused' })).toBe('unavailable');
+    expect(setupAccountStatus({ signedIn: true, unavailable: 'not_signed_in' })).toBe('signed-out');
     expect(setupAccountStatus({ signedIn: true, unavailable: 'unreadable' })).toBe('unreadable');
   });
 });
@@ -192,19 +277,31 @@ describe('the account panel, signed in', () => {
     expect(isDisabled(b)).toBe(false);
   });
 
-  it.each(['pending', 'stopped'] as const)(
-    'greys out the switch while the account is %s, with the reason tied to it',
-    (state) => {
-      const m = panel({ status: signedIn(state) });
-      const b = buttonNamed(m, 'Use Howdunnit account for answers');
-      expect(isDisabled(b)).toBe(true);
-      expect(textOfId(m, attr(b, 'aria-describedby'))).toBe(accountState(state).reason);
-      expect(accountState(state).canUse).toBe(false);
-    },
-  );
+  it('offers the switch for a new (pending) account like an active one, with no state sentence', () => {
+    const m = panel({ status: signedIn('pending') });
+    const b = buttonNamed(m, 'Use Howdunnit account for answers');
+    expect(isDisabled(b)).toBe(false);
+    expect(accountState('pending')).toEqual(accountState('active'));
+    expect(strip(m)).not.toMatch(/not open/i);
+  });
 
-  it('shows that access is not open for a pending account', () => {
-    expect(strip(panel({ status: signedIn('pending') }))).toContain(accountState('pending').line);
+  it.each(['stopped'] as const)('greys out the switch while the account is %s, with the reason tied to it', (state) => {
+    const m = panel({ status: signedIn(state) });
+    const b = buttonNamed(m, 'Use Howdunnit account for answers');
+    expect(isDisabled(b)).toBe(true);
+    expect(textOfId(m, attr(b, 'aria-describedby'))).toBe(accountState(state).reason);
+    expect(accountState(state).canUse).toBe(false);
+  });
+
+  it('a stopped account that answers use says so and offers own keys and Sign out, not "Answers use this account"', () => {
+    const onOwnKeys = vi.fn();
+    const m = panel({ status: signedIn('stopped'), inUse: true, onOwnKeys });
+    expect(strip(outsideRegion(m))).toContain(ACCOUNT_SENTENCES.account_stopped);
+    expect(strip(m)).not.toContain('Answers use this account.');
+    expect(buttonNamed(m, 'Use your own API keys')).toBeDefined();
+    expect(buttonNamed(m, 'Sign out')).toBeDefined();
+    expect(buttonNamed(m, 'Use Howdunnit account for answers')).toBeUndefined();
+    expect(strip(panel({ status: signedIn('active'), inUse: true }))).toContain('Answers use this account.');
   });
 
   it('does not offer the switch when answers already use the account', () => {
@@ -215,8 +312,8 @@ describe('the account panel, signed in', () => {
 
   it('disables the buttons while a request is on its way', () => {
     const m = panel({ status: signedIn('active'), busy: true });
-    expect(isDisabled(buttonNamed(m, 'Sign out'))).toBe(true);
-    expect(isDisabled(buttonNamed(m, 'Use Howdunnit account for answers'))).toBe(true);
+    expect(isBusyGrey(buttonNamed(m, 'Sign out'))).toBe(true);
+    expect(isBusyGrey(buttonNamed(m, 'Use Howdunnit account for answers'))).toBe(true);
   });
 
   it('announces a failed action', () => {
@@ -392,6 +489,24 @@ describe('the confirmation flow', () => {
   });
 });
 
+describe('using the account at once in setup', () => {
+  const api = (projects: { id: string; name: string }[]): ConfirmApi => ({
+    accountHostedProjects: vi.fn(async () => projects),
+    accountUse: vi.fn(async () => ({ ok: true as const })),
+  });
+  it('switches answers to the account with no ids when no project is prepared', async () => {
+    const a = api([]);
+    expect(await useAccountAtOnce(a)).toEqual({ kind: 'used' });
+    expect(a.accountUse).toHaveBeenCalledOnce();
+    expect(a.accountUse).toHaveBeenCalledWith([]);
+  });
+  it('leaves a prepared project to the confirmation and switches nothing', async () => {
+    const a = api([{ id: 'a1', name: 'payments-api' }]);
+    expect(await useAccountAtOnce(a)).toEqual({ kind: 'needs-confirmation' });
+    expect(a.accountUse).not.toHaveBeenCalled();
+  });
+});
+
 describe('where focus goes around the confirmation', () => {
   it('after a switch that worked it goes to Sign out, since the button that opened the dialog is gone', () => {
     expect(afterConfirmClose('used')).toBe('sign-out');
@@ -417,7 +532,7 @@ describe('the pasted code', () => {
     expect(codeToSend('  ABCD\n')).toBe('ABCD');
   });
   it('the field takes at most what the channel accepts', () => {
-    const m = panel({ code: 'x' });
+    const m = panel({ signInStarted: true, code: 'x' });
     expect(attr(inputLabelled(m, 'Paste code') as Found, 'maxLength')).toBe('200');
   });
 });
@@ -438,5 +553,127 @@ describe('focus after the confirmation closes', () => {
     expect(focusRequest({ target: 'sign-out', since: 2 }, none, 2)).toEqual({ focus: null, keep: true });
     expect(focusRequest({ target: 'sign-out', since: 2 }, none, 3)).toEqual({ focus: null, keep: false });
     expect(focusRequest({ target: 'sign-in', since: 0 }, both, 1)).toEqual({ focus: 'sign-in', keep: false });
+  });
+});
+
+describe('sign-in progress', () => {
+  const run = (events: SignInEvent[]): SignInProgress =>
+    events.reduce<SignInProgress>((p, e) => nextSignInProgress(p, e), 'idle');
+  it('waits once the sign-in has started', () => {
+    expect(run(['started'])).toBe('waiting');
+  });
+  it('stops waiting when a read shows signed in', () => {
+    expect(run(['started', 'read-signed-in'])).toBe('done');
+  });
+  it('does not wait when the start is answered after a read already showed signed in', () => {
+    expect(run(['read-signed-in', 'started'])).toBe('done');
+  });
+  it('does not wait after a sign-out', () => {
+    expect(run(['started', 'signed-out'])).toBe('idle');
+    expect(run(['read-signed-in', 'signed-out', 'read-signed-out'])).toBe('idle');
+  });
+  it('does not wait after a failed start, and a read that shows signed out keeps a wait going', () => {
+    expect(run(['started', 'start-failed'])).toBe('idle');
+    expect(run(['started', 'read-signed-out'])).toBe('waiting');
+  });
+  it('can start again after being signed out elsewhere', () => {
+    expect(run(['read-signed-in', 'read-signed-out', 'started'])).toBe('waiting');
+  });
+});
+
+describe('a sign-in that ended', () => {
+  const run = (events: SignInEvent[]): SignInProgress =>
+    events.reduce<SignInProgress>((p, e) => nextSignInProgress(p, e), 'idle');
+  it('moves from waiting to ended only while waiting, and a new sign-in can start again', () => {
+    for (const event of ['expired', 'code-spent'] as const) {
+      expect(run(['started', event])).toBe('ended');
+      expect(run([event])).toBe('idle');
+      expect(run(['read-signed-in', event])).toBe('done');
+      expect(run(['started', event, 'started'])).toBe('waiting');
+    }
+    expect(run(['started', 'expired', 'start-failed'])).toBe('idle');
+  });
+  it.each(['code-refused', 'server', 'superseded', 'no-sign-in', 'expired'])('%s ends the sign-in', (reason) => {
+    expect(endsSignIn(reason)).toBe(true);
+  });
+  it.each(['bad-code', 'meeting-running', 'a-reason-from-a-newer-server'])(
+    '%s leaves the sign-in waiting',
+    (reason) => {
+      expect(endsSignIn(reason)).toBe(false);
+    },
+  );
+  it.each(['code-refused', 'server', 'superseded', 'no-sign-in', 'expired'])(
+    'draws %s with its sentence, no waiting line, Sign in as the primary button and no Paste code',
+    (reason) => {
+      const sentence = codeErrorSentence(reason);
+      const m = panel({ signInEnded: true, codeError: sentence });
+      expect(strip(outsideRegion(m))).toContain(sentence);
+      expect(strip(outsideRegion(m))).not.toContain('Finish signing in');
+      expect(liveRegions(m)[0]).toBe(sentence);
+      const b = buttonNamed(m, 'Sign in');
+      expect(attr(b, 'class')).toContain('hd-btn--primary');
+      expect(isDisabled(b)).toBe(false);
+      expect(textOfId(m, attr(b, 'aria-describedby'))).toBe(sentence);
+      expect(buttonNamed(m, 'Open the sign-in page again')).toBeUndefined();
+      expect(buttonNamed(m, 'Use code')).toBeUndefined();
+      expect(inputLabelled(m, 'Paste code')).toBeUndefined();
+    },
+  );
+  it('names the button the panel has: Create account when that was the intent', () => {
+    const sentence = codeErrorSentence('code-refused', 'Create account');
+    expect(sentence).toContain('Create account again');
+    const m = panel({ signInEnded: true, codeError: sentence, signInLabel: 'Create account' });
+    expect(buttonNamed(m, 'Create account')).toBeDefined();
+    expect(buttonNamed(m, 'Sign in')).toBeUndefined();
+    expect(codeErrorSentence('server')).toContain('sign in again');
+    expect(codeErrorSentence('server', 'Create account')).toContain('create account again');
+    for (const reason of Object.keys(CODE_ERRORS)) expect(codeErrorSentence(reason)).not.toMatch(/[{}]/);
+  });
+  it('puts Back in the action row beside the button, as a link, while waiting and after an end', () => {
+    const back = { label: 'Back', onClick: noop, testId: 'welcome-back' };
+    for (const over of [{ signInStarted: true }, { signInEnded: true, codeError: 'x' }, {}]) {
+      const m = panel({ ...over, back });
+      const b = buttonNamed(m, 'Back');
+      expect(attr(b, 'class')).toContain('hd-btn--link');
+      expect(attr(b, 'data-testid')).toBe('welcome-back');
+    }
+    expect(buttonNamed(panel(), 'Back')).toBeUndefined();
+  });
+  it('shows the sign-in button as busy, not disabled, so it keeps focus', () => {
+    const m = panel({ signInEnded: true, codeError: 'x', busy: true });
+    expect(isBusyGrey(buttonNamed(m, 'Sign in'))).toBe(true);
+  });
+  it('calls back once, when the time main gave has passed, and not after it is cancelled', () => {
+    vi.useFakeTimers();
+    try {
+      const onExpire = vi.fn();
+      watchSignInExpiry(300_000, onExpire);
+      vi.advanceTimersByTime(299_999);
+      expect(onExpire).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onExpire).toHaveBeenCalledTimes(1);
+      const later = vi.fn();
+      const cancel = watchSignInExpiry(1000, later);
+      cancel();
+      vi.advanceTimersByTime(5000);
+      expect(later).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the account panel, plain layout (first-run setup)', () => {
+  it('offers the same controls by role and name as Settings', () => {
+    for (const markup of [panel({ signInStarted: true }), panel({ signInStarted: true, layout: 'plain' })]) {
+      for (const name of ['Open the sign-in page again', 'Use code']) expect(buttonNamed(markup, name)).toBeDefined();
+      expect(inputLabelled(markup, 'Paste code')).toBeDefined();
+    }
+  });
+  it('keeps one live region and every signed-in control in the plain layout', () => {
+    const m = panel({ layout: 'plain', status: signedIn('active') });
+    expect([...m.matchAll(/role="status"/g)]).toHaveLength(1);
+    expect(buttonNamed(m, 'Sign out')).toBeDefined();
+    expect(buttonNamed(m, 'Use Howdunnit account for answers')).toBeDefined();
   });
 });

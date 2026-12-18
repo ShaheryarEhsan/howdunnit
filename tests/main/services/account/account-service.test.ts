@@ -50,6 +50,23 @@ describe('account sign-in', () => {
     expect(u.searchParams.get('state')).toMatch(/^[A-Za-z0-9_-]{22}$/);
   });
 
+  it('tells the page how long it will still accept the sign-in, counted from its start', async () => {
+    const t = setup();
+    const started = await t.svc.startSignIn();
+    expect(started.expiresInMs).toBe(SIGN_IN_WINDOW_MS);
+  });
+
+  it('asks the page to read as sign-up only when told to', async () => {
+    const t = setup();
+    await t.svc.startSignIn('sign-up');
+    await t.svc.startSignIn('sign-in');
+    await t.svc.startSignIn();
+    expect(new URL(t.opened[0]).searchParams.get('mode')).toBe('sign-up');
+    expect(new URL(t.opened[1]).searchParams.has('mode')).toBe(false);
+    expect(new URL(t.opened[2]).searchParams.has('mode')).toBe(false);
+    expect(new URL(t.opened[0]).searchParams.get('challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
   it('redeems a matching link once, with the verifier, and stores the token', async () => {
     const t = setup();
     await t.svc.startSignIn();
@@ -378,6 +395,18 @@ describe('status races', () => {
     expect(await pending).toEqual({ signedIn: true, ...body });
     expect(g.calls.map((c) => c.headers.get('x-api-key'))).toEqual(['old-tok', 'new-tok']);
     expect(token).toBe('new-tok'); // the old token's 401 did not clear the new session
+  });
+});
+
+describe('an account read the server never answers', () => {
+  it('ends as unreadable within the time given, and keeps the token', async () => {
+    const hang = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => rej(new Error('aborted')));
+      })) as unknown as typeof fetch;
+    const t = setup({ readToken: () => 'tok', fetch: hang, statusTimeoutMs: 20 });
+    expect(await t.svc.status()).toEqual({ signedIn: true, unavailable: 'unreadable' });
+    expect(t.deps.onChange).not.toHaveBeenCalled();
   });
 });
 
