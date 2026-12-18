@@ -91,14 +91,19 @@ test.describe('real loopback (needs a sound device)', () => {
         writeToneWav(wavPath);
         const play = spawn('paplay', [wavPath], { stdio: 'ignore' });
         try {
-          await expect(overlay.locator('[data-testid="turn"][data-speaker="others"]').first()).toContainText(scripted, {
-            timeout: 30_000,
-          });
+          // Wait for the final scripted turn so no partial turn can replace it before Ask is pressed.
+          await expect(overlay.locator('[data-testid="turn"][data-speaker="others"]').first()).toContainText(
+            FAKE_STT_SCRIPT[FAKE_STT_SCRIPT.length - 1]!,
+            { timeout: 30_000 },
+          );
         } finally {
           play.kill();
         }
 
         await overlay.getByTestId('ask-heard').click();
+        // The final scripted turn asks "Why ...", which fake-llm answers from history alone (no source-file).
+        await expect(overlay.getByTestId('answer-text')).toContainText('Fake answer from', { timeout: 30_000 });
+        await expect(overlay.getByTestId('answer-card')).toContainText(scripted);
       } else {
         // A stock Windows alarm sound, played three times. Its loud samples are the "speech" the fake hears.
         const play = spawn('powershell', [
@@ -125,10 +130,11 @@ test.describe('real loopback (needs a sound device)', () => {
           ]);
           keys.on('exit', (code) => (code === 0 ? resolve() : reject(new Error('could not send the hotkey'))));
         });
+
+        await expect(overlay.getByTestId('answer-text')).toBeVisible({ timeout: 30_000 });
+        await expect(overlay.getByTestId('source-file').first()).toBeVisible({ timeout: 30_000 });
       }
 
-      await expect(overlay.getByTestId('answer-text')).toBeVisible({ timeout: 30_000 });
-      await expect(overlay.getByTestId('source-file').first()).toBeVisible({ timeout: 30_000 });
       expect(await overlayFocusable(app)).toBe(false); // answering did not make the overlay take focus
       await pressEnd(overlay);
       await expectMeetingOver(app, main);
