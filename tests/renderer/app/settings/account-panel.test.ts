@@ -97,8 +97,14 @@ const signedIn = (status: 'pending' | 'active' | 'stopped'): AccountStatus => ({
   signedIn: true,
   email: 'dev@example.com',
   status,
-  allowanceUsedMicros: 0,
-  allowanceMicros: 1_000_000,
+  plan: status === 'active' ? { id: 'starter', name: 'Starter' } : null,
+  limits:
+    status === 'active'
+      ? { meetingMinutes: 240, typedQuestions: 500, newPages: 30, pageUpdates: 60, projects: 2 }
+      : null,
+  used: { meetingMinutes: 0, typedQuestions: 0, newPages: 0, pageUpdates: 0 },
+  resetsAt: '2027-01-01T00:00:00.000Z',
+  projectsConnected: 1,
 });
 const panel = (over: Partial<AccountPanelViewProps> = {}): string =>
   html(React.createElement(AccountPanelView, view(over)));
@@ -685,5 +691,14 @@ describe('the account panel, plain layout (first-run setup)', () => {
     expect([...m.matchAll(/role="status"/g)]).toHaveLength(1);
     expect(buttonNamed(m, 'Sign out')).toBeDefined();
     expect(buttonNamed(m, 'Use Howdunnit account for answers')).toBeDefined();
+  });
+});
+
+describe('the plan meters in the account panel', () => {
+  const meterCount = (m: string): number => (m.match(/role="meter"/g) ?? []).length;
+  it('shows the five meters for an active funded account, and none for a pending or stopped one', () => {
+    expect(meterCount(panel({ status: signedIn('active') }))).toBe(5);
+    expect(meterCount(panel({ status: signedIn('pending') }))).toBe(0);
+    expect(meterCount(panel({ status: signedIn('stopped') }))).toBe(0);
   });
 });
