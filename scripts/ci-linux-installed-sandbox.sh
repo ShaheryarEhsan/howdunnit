@@ -68,17 +68,19 @@ for path in glob.glob('/proc/[0-9]*/cmdline'):
     args = [part.decode('utf-8', 'replace') for part in data.split(b'\0') if part]
     if not args:
         continue
+    # Chromium children replace cmdline with one space-separated string and no NULs.
+    tokens = args[0].split() if len(args) == 1 and ' ' in args[0] else args
     try:
         ours = os.path.realpath(f'/proc/{pid}/exe') == binary
     except OSError:
-        ours = args[0] in (binary, '/usr/bin/howdunnit')
+        ours = tokens[0] in (binary, '/usr/bin/howdunnit')
     if not ours:
         continue
     seen += 1
-    if '--type=renderer' in args:
+    if '--type=renderer' in tokens:
         renderer = True
-    if '--no-sandbox' in args:
-        bad.append(args)
+    if '--no-sandbox' in tokens:
+        bad.append(tokens)
 if bad:
     raise SystemExit('sandbox off: ' + repr(bad))
 if seen == 0 or not renderer:
