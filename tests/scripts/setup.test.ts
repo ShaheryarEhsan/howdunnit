@@ -76,7 +76,7 @@ function expectedExecLine(execPath: string): string {
     .replaceAll('`', '\\`')
     .replaceAll('%', '%%')
     .replaceAll('\\', '\\\\');
-  return `Exec="${value}"`;
+  return `Exec="${value}" --ozone-platform=x11`;
 }
 
 function validateDesktopFile(file: string): void {
@@ -258,7 +258,7 @@ describe('npm run setup', () => {
     const line = execLine(readFileSync(location.desktop!, 'utf8'));
     expect(line).toBe(expectedExecLine(location.executable!));
     expect(line.startsWith('Exec="')).toBe(true);
-    expect(line.endsWith('"')).toBe(true);
+    expect(line).toContain('" --ozone-platform=x11');
     expect(line).toContain('My Folder');
     expect(readFileSync(location.desktop!, 'utf8')).toContain(`Icon=${name}`);
     const installedIcon = join(home, '.local', 'share', 'icons', 'hicolor', '512x512', 'apps', `${name}.png`);
@@ -283,7 +283,7 @@ describe('npm run setup', () => {
     const location = locate('linux', home, name);
     expect(location.executable).toContain('a\\b');
     expect(execLine(readFileSync(location.desktop!, 'utf8'))).toBe(expectedExecLine(location.executable!));
-    expect(expectedExecLine('a\\b"c%d$e`f')).toBe('Exec="a\\\\\\\\b\\\\"c%%d\\\\$e\\\\`f"');
+    expect(expectedExecLine('a\\b"c%d$e`f')).toBe('Exec="a\\\\\\\\b\\\\"c%%d\\\\$e\\\\`f" --ozone-platform=x11');
   });
 
   it('escapes a home path that contains a backslash, quote, percent, dollar, or backtick', async () => {

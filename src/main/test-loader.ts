@@ -32,12 +32,13 @@ export interface LoaderEnv extends InstallDeps {
  * The one place the end-to-end gate is checked: unpackaged and HOWDUNNIT_E2E=1. Returns the test build's overrides for
  * `configureServices` (services/registry.ts), or null when it was not loaded.
  */
-export function isE2eRun(_env: NodeJS.ProcessEnv, _isPackaged: boolean): boolean {
-  return false;
+/** The end-to-end gate: unpackaged, and HOWDUNNIT_E2E is exactly `1`. */
+export function isE2eRun(env: NodeJS.ProcessEnv, isPackaged: boolean): boolean {
+  return !isPackaged && env.HOWDUNNIT_E2E === '1';
 }
 
 export function loadTestBuild(o: LoaderEnv): ServiceOverrides | null {
-  if (o.isPackaged || o.env.HOWDUNNIT_E2E !== '1') return null;
+  if (!isE2eRun(o.env, o.isPackaged)) return null;
   const path = join(o.dir, 'testing', 'install.js');
   if (!o.exists(path)) throw new Error('Test build missing: run npm run build');
   const { env, registerLlmProvider, registerSttProvider, appendSwitch } = o;

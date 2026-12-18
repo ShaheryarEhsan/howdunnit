@@ -82,7 +82,10 @@
       "icon": "build/icon.png",
       "desktopName": "howdunnit.desktop",
       "category": "Development",
-      "maintainer": "howdunnit contributors <howdunnit@example.com>",
+      "maintainer": "howdunnit contributors <TehreemFarooqi@users.noreply.github.com>",
+      "executableArgs": [
+        "--ozone-platform=x11"
+      ],
       "target": [
         "AppImage",
         "deb"

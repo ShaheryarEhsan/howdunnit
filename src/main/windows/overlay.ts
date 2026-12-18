@@ -47,6 +47,89 @@ let lastHeight = 0;
 let barHeight = 0;
 /** Where the bar's top-left corner was when it collapsed. The bar returns to it (moved on screen if it must be). Null while the bar is drawn. */
 let restoreAt: { x: number; y: number } | null = null;
+/** A meeting is holding the bar: hiding or minimizing it brings it back, or ends the meeting if that loops. */
+let meetingActive = false;
+/** Times the bar was brought back, so a window manager that keeps minimizing it ends the meeting instead of looping. */
+let restoreTimes: number[] = [];
+let recheck: ReturnType<typeof setTimeout> | null = null;
+let darwinHideHooked = false;
+let hideApp: { on: (event: 'hide', listener: () => void) => void } | null = null;
+
+/** The Electron app, so a macOS Hide brings the listening bar back. Registered once, from the first bar. */
+export function setDarwinHideApp(electronApp: { on: (event: 'hide', listener: () => void) => void }): void {
+  hideApp = electronApp;
+}
+
+const RESTORE_WINDOW_MS = 10_000;
+const RECHECK_MS = 500;
+
+export function barStayAction(input: {
+  superseded: boolean;
+  destroyed: boolean;
+  meetingActive: boolean;
+  quitting: boolean;
+  visible: boolean;
+  minimized: boolean;
+  now: number;
+  restores: number[];
+}): 'noop' | 'show' | 'restore' | 'both' | 'close' {
+  if (input.superseded || input.destroyed || !input.meetingActive || input.quitting) return 'noop';
+  if (input.visible && !input.minimized) return 'noop';
+  const recent = input.restores.filter((at) => input.now >= at && input.now - at < RESTORE_WINDOW_MS);
+  if (recent.length >= 3) return 'close';
+  if (input.minimized && !input.visible) return 'both';
+  if (input.minimized) return 'restore';
+  return 'show';
+}
+
+let readQuitting = (): boolean => false;
+
+/** The main process tells the bar when the app is quitting, so a close during shutdown is not treated as a hide. */
+export function setBarQuitting(read: () => boolean): void {
+  readQuitting = read;
+}
+
+function clearRecheck(): void {
+  if (recheck === null) return;
+  clearTimeout(recheck);
+  recheck = null;
+}
+
+function keepBarOnScreen(win: BrowserWindow): void {
+  const now = Date.now();
+  const action = barStayAction({
+    superseded: overlay !== null && overlay !== win,
+    destroyed: win.isDestroyed(),
+    meetingActive,
+    quitting: readQuitting(),
+    visible: win.isVisible(),
+    minimized: win.isMinimized(),
+    now,
+    restores: restoreTimes,
+  });
+  if (action === 'noop') return;
+  if (action === 'close') {
+    clearRecheck();
+    win.close();
+    return;
+  }
+  restoreTimes = [...restoreTimes.filter((at) => now - at < RESTORE_WINDOW_MS), now];
+  if (action === 'restore' || action === 'both') win.restore();
+  if (action === 'show' || action === 'both') win.showInactive();
+  clearRecheck();
+  recheck = setTimeout(() => {
+    recheck = null;
+    if (!win.isDestroyed()) keepBarOnScreen(win);
+  }, RECHECK_MS);
+}
+
+function watchDarwinHide(): void {
+  if (process.platform !== 'darwin' || darwinHideHooked || !hideApp) return;
+  darwinHideHooked = true;
+  hideApp.on('hide', () => {
+    if (overlay && !overlay.isDestroyed()) keepBarOnScreen(overlay);
+  });
+}
 
 export function getOverlay(): BrowserWindow | null {
   return overlay;
@@ -147,6 +230,9 @@ export function createOverlay(
     cfg.appearance.theme, // carried in the URL; the overlay page itself always renders dark
   );
   overlay = win;
+  meetingActive = false;
+  restoreTimes = [];
+  clearRecheck();
   collapsed = false;
   lastHeight = intended.height;
   restoreAt = null;
@@ -163,6 +249,9 @@ export function createOverlay(
   win.on('restore', () => {
     if (overlay) applySkipTaskbar(overlay, hostPlatform(), true);
   });
+  win.on('minimize', () => keepBarOnScreen(win));
+  win.on('hide', () => keepBarOnScreen(win));
+  watchDarwinHide();
   // The hooks speak for the bar that exists. An old window's late event, once a newer bar has taken its place, must neither
   // end the newer meeting nor bring the main window forward over it.
   const superseded = (): boolean => overlay !== null && overlay !== win;
@@ -171,6 +260,7 @@ export function createOverlay(
   };
   for (const event of DISPLAY_EVENTS) screen.on(event, onScreenChange);
   win.on('closed', () => {
+    clearRecheck();
     for (const event of DISPLAY_EVENTS) screen.removeListener(event, onScreenChange);
     if (overlay === win) overlay = null;
     if (superseded()) return;
@@ -308,6 +398,11 @@ export function setOverlayAskInput(open: boolean): void {
  * protected for as long as it exists.
  */
 export function setOverlayMeetingActive(on: boolean): void {
+  meetingActive = on;
+  if (!on) {
+    clearRecheck();
+    return;
+  }
   if (!overlay || overlay.isDestroyed()) return;
-  if (on && (!overlay.isVisible() || overlay.isMinimized())) overlay.showInactive();
+  keepBarOnScreen(overlay);
 }

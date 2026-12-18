@@ -110,7 +110,8 @@ test.describe('meeting path', () => {
           onTop: win.isAlwaysOnTop(),
           minimizable: win.isMinimizable(),
         }));
-        expect(facts.onTop).toBe(true);
+        expect(facts).not.toBeNull();
+        expect(facts!.onTop).toBe(true);
         if (process.platform === 'linux') {
           await onBarWindow(app, (win) => win.minimize());
           await expect
@@ -125,7 +126,7 @@ test.describe('meeting path', () => {
             .toEqual({ minimized: false, visible: true });
           expect(await main.evaluate(() => window.howdunnit.meetingStatus())).toMatchObject({ state: 'listening' });
         } else {
-          expect(facts.minimizable).toBe(false);
+          expect(facts!.minimizable).toBe(false);
         }
         if (process.platform === 'darwin') {
           await app.evaluate(({ app: electronApp }) => electronApp.hide());

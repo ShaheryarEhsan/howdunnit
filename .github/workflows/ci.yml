@@ -153,6 +153,8 @@ jobs:
       - run: node scripts/check-package.mjs --platform=linux release/linux-unpacked
       - name: Smoke packed native modules
         run: scripts/ci-linux-smoke.sh release/linux-unpacked
+      - name: The installed deb keeps the sandbox on
+        run: scripts/ci-linux-installed-sandbox.sh
 
   # Fork-only macOS check, arm64 only. Same upstream gate as the ubuntu job.
   # The icon is the SVG in package.json. No resized PNG is passed on the command line.

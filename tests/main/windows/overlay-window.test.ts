@@ -288,6 +288,9 @@ describe('overlay during a meeting', () => {
         'setOverlayAskInput',
         'setOverlayListening',
         'setOverlayMeetingActive',
+        'barStayAction',
+        'setBarQuitting',
+        'setDarwinHideApp',
       ].sort(),
     );
   });
@@ -359,15 +362,20 @@ describe('overlay guard lines', () => {
   });
 
   it('closes the bar after more than three restores in ten seconds', () => {
-    overlay.createOverlay({}, WORK, screen, SHOWN);
-    overlay.setOverlayMeetingActive(true);
-    h.state.calls.length = 0;
-    for (let i = 0; i < 4; i++) {
-      h.state.minimized = true;
-      h.state.visible = true;
-      h.state.win!.fire('minimize');
+    vi.useFakeTimers();
+    try {
+      overlay.createOverlay({}, WORK, screen, SHOWN);
+      overlay.setOverlayMeetingActive(true);
+      h.state.calls.length = 0;
+      for (let i = 0; i < 4; i++) {
+        h.state.minimized = true;
+        h.state.visible = true;
+        h.state.win!.fire('minimize');
+      }
+      expect(h.state.calls).toContain('close');
+    } finally {
+      vi.useRealTimers();
     }
-    expect(h.state.calls).toContain('close');
   });
 
   it('checks again 500ms later in case the window manager minimizes the bar again', () => {
@@ -392,7 +400,7 @@ describe('overlay guard lines', () => {
     h.state.minimized = true;
     h.state.calls.length = 0;
     overlay.setOverlayMeetingActive(true);
-    expect(h.state.calls).toEqual(['showInactive']);
+    expect(h.state.calls).toEqual(['restore']);
     expect(h.state.minimized).toBe(false);
   });
 

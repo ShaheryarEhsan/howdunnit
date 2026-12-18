@@ -16,7 +16,14 @@ export const NODE_FLOOR: readonly [number, number, number];
 export function hostProblem(platform: string, nodeVersion: string, arch: string): string | null;
 export function installerPath(version: string, build: BuilderConfig, arch: string, platform?: string): string;
 export function packedMacApp(build: BuilderConfig, productName: string, arch: string): string;
-export function setupSteps(version: string, build: BuilderConfig, arch: string, platform?: string): SetupStep[];
+export function isDebianLike(releaseText?: string): boolean;
+export function setupSteps(
+  version: string,
+  build: BuilderConfig,
+  arch: string,
+  platform?: string,
+  debianLike?: boolean,
+): SetupStep[];
 export function startMenuShortcut(appData: string): string;
 export interface InstallLocation {
   executable?: string;
@@ -36,6 +43,7 @@ export interface SetupResult {
   problem?: string;
   missing?: boolean;
   installError?: string;
+  sudoFailed?: boolean;
 }
 export function performSetup(ctx: {
   platform: string;
@@ -44,6 +52,7 @@ export function performSetup(ctx: {
   version: string;
   build: BuilderConfig;
   productName: string;
+  debianLike?: boolean;
   env: NodeJS.ProcessEnv;
   appData?: string;
   home?: string;

@@ -27,7 +27,14 @@ describe('sandboxOffReason', () => {
 });
 
 describe('enforceSandbox', () => {
-  function run(over: Partial<typeof base> = {}): { stderr: string; shown: string[]; code: number | null } {
+  function run(
+    over: {
+      platform?: string;
+      packaged?: boolean;
+      argv?: readonly string[];
+      env?: NodeJS.ProcessEnv;
+    } = {},
+  ): { stderr: string; shown: string[]; code: number | null } {
     const lines: string[] = [];
     const shown: string[] = [];
     let code: number | null = null;

@@ -7,9 +7,11 @@ export { isWin32Shaped, posixRules, rulesFor, win32Rules } from './path-rules';
 export type { PathRules } from './path-rules';
 
 // Compared with the rules for this process. Win32 stays case-insensitive, so existing Windows project ids do not
-// change. POSIX keeps case and uses `/`. A Windows-shaped string keeps the win32 rules on every host: the tests run
-// those strings on Linux, and a session recorded on Windows is not read there. Tests call a rule set directly, and
-// pass one into projectId, so both run on every OS.
+// change. POSIX keeps case and uses `/`. That fails safe on case-insensitive APFS: a session recorded with different
+// capitals is left out. Folding case on darwin would conflate folders that are distinct on a case-sensitive APFS
+// volume and would change project ids already stored on macOS. A Windows-shaped string keeps the win32 rules on every
+// host: the tests run those strings on Linux, and a session recorded on Windows is not read there. Tests call a rule
+// set directly, and pass one into projectId, so both run on every OS.
 
 function active(): PathRules {
   return rulesFor(process.platform);

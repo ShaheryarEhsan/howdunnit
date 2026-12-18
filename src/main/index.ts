@@ -1,7 +1,10 @@
-import { app, nativeTheme, session, shell } from 'electron';
+import { app, dialog, nativeTheme, session, shell } from 'electron';
+import { isE2eRun } from './test-loader';
+import { enforceSandbox } from './sandbox-guard';
+import { x11RelaunchPlan } from './x11-relaunch';
 // Playwright's Electron loader forces --password-store=basic, so Linux safeStorage is basic_text and a key
 // cannot be saved. The end-to-end run starts a real keyring; ask Chromium to use it. Production launches are unchanged.
-if (process.platform === 'linux' && process.env.HOWDUNNIT_E2E === '1')
+if (isE2eRun(process.env, app.isPackaged) && process.platform === 'linux')
   app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
 import { registerIpc, meetingActive } from './ipc';
 import { notifyAccountChanged } from './ipc/account';
@@ -22,8 +25,15 @@ import { installDisplayMediaHandler, electronDisplayMedia } from './windows/disp
 import { configureWindows } from './windows/open-overlay';
 import { audioTest, captureGate } from './windows/audio-test';
 import { installPermissionPolicy } from './windows/permissions';
-import { mainWindowId, markQuitting, openMainWindow, showMainWindow, syncMainWindowTheme } from './windows/main-window';
-import { getOverlay } from './windows/overlay';
+import {
+  isQuitting,
+  mainWindowId,
+  markQuitting,
+  openMainWindow,
+  showMainWindow,
+  syncMainWindowTheme,
+} from './windows/main-window';
+import { getOverlay, setBarQuitting, setDarwinHideApp } from './windows/overlay';
 import { claimSingleInstance } from './windows/single-instance';
 import { wireAccount } from './services/account/wire';
 import type { AccountService } from './services/account/account-service';
@@ -36,12 +46,40 @@ import { settings } from './services/config/settings';
 import { warmSemantic } from './services/notes/semantic';
 import { preloadPreparation } from './services/notes/preparation-preload';
 
+// A packaged Linux app that was started with the sandbox off stops here. Dev and end-to-end runs are unpackaged.
+const sandboxOff = enforceSandbox({
+  platform: process.platform,
+  packaged: app.isPackaged,
+  argv: process.argv,
+  env: process.env,
+  log: (line) => process.stderr.write(`${line}\n`),
+  showError: (title, message) => dialog.showErrorBox(title, message),
+  exit: (code) => app.exit(code),
+});
+// Wayland does not keep the meeting bar above other windows. A direct launch starts again under XWayland.
+const x11 = x11RelaunchPlan({
+  platform: process.platform,
+  e2e: isE2eRun(process.env, app.isPackaged),
+  argv: process.argv,
+  env: process.env,
+});
+if (!sandboxOff && x11.relaunch && x11.args) {
+  process.env.HOWDUNNIT_X11_RELAUNCHED = '1';
+  app.relaunch({ args: x11.args });
+  app.exit(0);
+}
+
 // One copy only (the lock is per user-data folder). A second launch quits at once and starts nothing; the first comes forward.
 // A link found on a second launch's arguments goes to the account service once it exists (Store build only; otherwise there is none).
+setBarQuitting(isQuitting);
+setDarwinHideApp(app);
 let account: AccountService | null = null;
-const primary = claimSingleInstance(app, { showMain: () => showMainWindow(), overlay: getOverlay }, (link) => {
-  void account?.acceptLink(link);
-});
+const primary =
+  !sandboxOff &&
+  !x11.relaunch &&
+  claimSingleInstance(app, { showMain: () => showMainWindow(), overlay: getOverlay }, (link) => {
+    void account?.acceptLink(link);
+  });
 
 // The one place the account state reaches a page: the main window is told it changed and asks for the state again.
 const onAccountChange = (): void => notifyAccountChanged();

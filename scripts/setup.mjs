@@ -106,17 +106,30 @@ export function packedMacApp(build, productName, arch) {
   return join(output, folder, `${productName}.app`);
 }
 
+/** True when os-release names Debian or Ubuntu, including a derivative whose ID_LIKE lists one of them. */
+export function isDebianLike(releaseText) {
+  const text = releaseText ?? (existsSync('/etc/os-release') ? readFileSync('/etc/os-release', 'utf8') : '');
+  for (const raw of text.split('\n')) {
+    const match = /^(ID|ID_LIKE)=(.*)$/.exec(raw.trim());
+    if (!match) continue;
+    const value = match[2].trim().replace(/^["']|["']$/g, '');
+    for (const part of value.split(/\s+/)) if (part === 'debian' || part === 'ubuntu') return true;
+  }
+  return false;
+}
+
 /** The commands, in order. Windows builds, packs NSIS, and runs it. Linux and macOS build and pack; install is a file copy. */
-export function setupSteps(version, build, arch, platform = 'win32') {
+export function setupSteps(version, build, arch, platform = 'win32', debianLike = false) {
   requirePackArch(platform, arch);
   const buildStep = { label: 'Building the app', command: 'npm', args: ['run', 'build'], shell: true };
   if (platform === 'linux') {
+    const target = debianLike ? 'deb' : 'AppImage';
     return [
       buildStep,
       {
-        label: 'Packing the AppImage',
+        label: debianLike ? 'Packing the deb' : 'Packing the AppImage',
         command: 'npx',
-        args: ['electron-builder', '--linux', 'AppImage', `--${arch}`, '--publish', 'never'],
+        args: ['electron-builder', '--linux', target, `--${arch}`, '--publish', 'never'],
         shell: true,
       },
     ];
@@ -186,7 +199,18 @@ function installedIcon(home, productName) {
 
 function desktopEntry(productName, exec, iconName) {
   const icon = iconName ? `Icon=${iconName}\n` : '';
-  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${escapeExec(exec)}\n${icon}Terminal=false\nCategories=Development;\n`;
+  // Electron chooses Wayland before this script runs. XWayland is what keeps the meeting bar above other windows.
+  return `[Desktop Entry]\nType=Application\nName=${productName}\nExec=${escapeExec(exec)} --ozone-platform=x11\n${icon}Terminal=false\nCategories=Development;\n`;
+}
+
+function debArtifact(version, build, arch) {
+  const output = build?.directories?.output ?? 'dist';
+  const archName = arch === 'x64' ? 'amd64' : arch;
+  const file = (build?.artifactName ?? 'howdunnit-Setup-${version}-${arch}.${ext}')
+    .replaceAll('${version}', version)
+    .replaceAll('${arch}', archName)
+    .replaceAll('${ext}', 'deb');
+  return join(output, file);
 }
 
 /** Copy the packed file into the user install location, replacing anything already there. */
@@ -290,7 +314,8 @@ function launch(ctx, platform, target) {
 export function performSetup(ctx) {
   const problem = hostProblem(ctx.platform, ctx.nodeVersion, ctx.arch);
   if (problem) return { code: 1, problem, changed: false, opened: false };
-  const steps = setupSteps(ctx.version, ctx.build, ctx.arch, ctx.platform);
+  const debianLike = ctx.platform === 'linux' && ctx.debianLike === true;
+  const steps = setupSteps(ctx.version, ctx.build, ctx.arch, ctx.platform, debianLike);
   const run = runSteps(steps, ctx.spawnSync, ctx.cwd, ctx.log ?? (() => {}));
   if (!run.ok) return { code: 1, failedStep: steps[run.failedAt], run, changed: false, opened: false };
 
@@ -304,6 +329,8 @@ export function performSetup(ctx) {
     }
     return { code: 0, changed: true, opened: false };
   }
+
+  if (debianLike) return installDebianPackage(ctx, open);
 
   const artifact = join(ctx.cwd, installerPath(ctx.version, ctx.build, ctx.arch, ctx.platform));
   const bundle =
@@ -333,6 +360,25 @@ export function performSetup(ctx) {
   return { code: 0, changed: true, opened: true };
 }
 
+function installDebianPackage(ctx, open) {
+  const deb = join(ctx.cwd, debArtifact(ctx.version, ctx.build, ctx.arch));
+  if (!fileExists(ctx, deb)) return { code: 1, changed: false, opened: false, missing: true };
+  const log = ctx.log ?? (() => {});
+  log("Installing the deb needs sudo: it adds the AppArmor profile that keeps Chromium's sandbox on.");
+  const installed = ctx.spawnSync('sudo', ['apt-get', 'install', '-y', deb], {
+    cwd: ctx.cwd,
+    stdio: 'inherit',
+    shell: false,
+  });
+  if (!installed || installed.status !== 0) return { code: 1, changed: false, opened: false, sudoFailed: true };
+  const legacy = installLocation('linux', ctx.home, ctx.productName);
+  if (legacy.executable) rmSync(legacy.executable, { force: true });
+  if (legacy.desktop) rmSync(legacy.desktop, { force: true });
+  if (!open) return { code: 0, changed: true, opened: false };
+  launch(ctx, 'linux', '/usr/bin/howdunnit');
+  return { code: 0, changed: true, opened: true };
+}
+
 function main() {
   const { version, build } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const result = performSetup({
@@ -342,6 +388,7 @@ function main() {
     version,
     build,
     productName: build.productName,
+    debianLike: process.platform === 'linux' && isDebianLike(),
     env: process.env,
     appData: process.env.APPDATA ?? '',
     home: homedir(),

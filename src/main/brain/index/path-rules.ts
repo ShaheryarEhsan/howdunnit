@@ -63,6 +63,9 @@ export const win32Rules: PathRules = {
   },
 };
 
+// POSIX paths keep their case. On a case-insensitive APFS volume a session recorded with different capitals is left
+// out, which fails safe. Folding case on darwin would merge folders that are distinct on a case-sensitive APFS volume
+// and would change the project ids already stored on macOS.
 export const posixRules: PathRules = {
   name: 'posix',
   key: posixClean,
