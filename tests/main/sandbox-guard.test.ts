@@ -23,6 +23,7 @@ describe('sandboxOffReason', () => {
     expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '1' } })).toBe('disable-sandbox-env');
     expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '0' } })).toBe('disable-sandbox-env');
     expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: '' } })).toBe('disable-sandbox-env');
+    expect(sandboxOffReason({ ...base, env: { ELECTRON_DISABLE_SANDBOX: undefined } })).toBeNull();
     expect(sandboxOffReason({ ...base, noSandboxSwitch: true })).toBe('no-sandbox-flag');
     expect(sandboxOffReason(base)).toBeNull();
   });
@@ -90,6 +91,25 @@ describe('enforceSandbox', () => {
     await Promise.resolve();
     expect(shown).toHaveLength(1);
     expect(code).toBe(1);
+  });
+
+  it('exits 1 when the app never becomes ready', async () => {
+    const lines: string[] = [];
+    let code: number | null = null;
+    enforceSandbox({
+      ...base,
+      noSandboxSwitch: true,
+      whenReady: () => Promise.reject(new Error('ready failed')),
+      log: (line) => lines.push(line),
+      showError: () => undefined,
+      exit: (status) => {
+        code = status;
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(code).toBe(1);
+    expect(lines.join('\n')).toMatch(/ready failed/);
   });
 
   it('does nothing when the sandbox is on', () => {

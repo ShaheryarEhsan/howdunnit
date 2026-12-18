@@ -89,6 +89,9 @@ describe('window chrome on darwin', () => {
     const linux = chrome();
     applyVisibleOnAllWorkspaces(linux.win, 'linux');
     expect(names(linux.calls)).not.toContain('setVisibleOnAllWorkspaces');
+    const windows = chrome();
+    applyVisibleOnAllWorkspaces(windows.win, 'win32');
+    expect(names(windows.calls)).not.toContain('setVisibleOnAllWorkspaces');
   });
 
   it('uses the macOS methods for capture, Dock and focus', () => {

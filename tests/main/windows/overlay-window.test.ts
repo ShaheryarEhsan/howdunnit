@@ -414,7 +414,7 @@ describe('overlay guard lines', () => {
     h.state.minimized = true;
     h.state.calls.length = 0;
     overlay.setOverlayMeetingActive(true);
-    expect(h.state.calls).toEqual(['restore']);
+    expect(h.state.calls).toEqual(['restore', 'blur']);
     expect(h.state.minimized).toBe(false);
   });
 

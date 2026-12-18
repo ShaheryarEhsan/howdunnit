@@ -267,6 +267,9 @@ describe('POSIX absolute paths', () => {
     }
     const paths = commandPaths('npm test 2>/dev/null', POSIX_ROOT);
     expect(paths.some((path) => outsidePath(path, POSIX_ROOT, [POSIX_ROOT]))).toBe(false);
+    for (const path of ['/dev/sda', '/dev/nullfoo', '/dev/fd/../etc/passwd', '/dev/fd/note']) {
+      expect(outsidePath(path, POSIX_ROOT, [POSIX_ROOT]), path).toBe(true);
+    }
   });
 
   it('does not report the program it runs, and mirrors install folders', () => {

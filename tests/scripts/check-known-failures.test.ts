@@ -301,6 +301,23 @@ describe('checkKnownFailures', () => {
     expect(result.problems.join('\n')).not.toMatch(/outside any test/i);
   });
 
+  it('fails when Vitest exits above 1 even if every failure is listed', () => {
+    const result = check(
+      vitestReport([{ file: alpha, cases: [{ suite: 'alpha', title: 'fails closed', status: 'failed' }] }]),
+      known([{ file: alphaRel, name: 'alpha fails closed', issue: '#46' }]),
+      2,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toMatch(/exit/i);
+  });
+
+  it('fails when the report names a failed suite and no test failed', () => {
+    const report = vitestReport([{ file: alpha, cases: [{ suite: 'alpha', title: 'passes', status: 'passed' }] }]);
+    const result = check({ ...report, numFailedTestSuites: 1 }, known([]), 0);
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toMatch(/suite/i);
+  });
+
   it('passes when Vitest exits non-zero and every failure is listed', () => {
     const result = check(
       vitestReport([{ file: alpha, cases: [{ suite: 'alpha', title: 'fails closed', status: 'failed' }] }]),
