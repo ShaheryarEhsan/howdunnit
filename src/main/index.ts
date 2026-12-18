@@ -52,6 +52,8 @@ const sandboxOff = enforceSandbox({
   packaged: app.isPackaged,
   argv: process.argv,
   env: process.env,
+  // write() returns after the bytes are in the pipe, before the modal error box.
+  // A later timeout kill still leaves sandbox-off (<reason>) in the captured stderr.
   log: (line) => process.stderr.write(`${line}\n`),
   showError: (title, message) => dialog.showErrorBox(title, message),
   exit: (code) => app.exit(code),

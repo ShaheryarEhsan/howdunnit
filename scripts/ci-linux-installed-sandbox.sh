@@ -5,6 +5,42 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
 
+ready=0
+app_pid=
+
+dump_logs() {
+  echo '--- /tmp/howdunnit-sandbox.out ---'
+  cat /tmp/howdunnit-sandbox.out 2>/dev/null || true
+  echo '--- /tmp/howdunnit-sandbox.err ---'
+  cat /tmp/howdunnit-sandbox.err 2>/dev/null || true
+  echo '--- /tmp/howdunnit-refuse.err ---'
+  cat /tmp/howdunnit-refuse.err 2>/dev/null || true
+  if [ "$ready" != 1 ]; then
+    echo '--- /proc cmdline ---'
+    python3 - << 'PY' || true
+import glob, os
+binary = '/opt/howdunnit/howdunnit'
+for path in glob.glob('/proc/[0-9]*/cmdline'):
+    pid = path.split('/')[2]
+    try:
+        data = open(path, 'rb').read()
+    except OSError:
+        continue
+    args = [part.decode('utf-8', 'replace') for part in data.split(b'\0') if part]
+    if not args:
+        continue
+    try:
+        ours = os.path.realpath(f'/proc/{pid}/exe') == binary
+    except OSError:
+        ours = args[0] in (binary, '/usr/bin/howdunnit')
+    if ours or 'howdunnit' in args[0]:
+        print(pid, args)
+PY
+  fi
+}
+
+trap 'status=$?; if [ "$status" -ne 0 ]; then dump_logs; fi' EXIT
+
 sudo apt-get install -y ./release/*.deb
 test -f /etc/apparmor.d/howdunnit
 
@@ -14,21 +50,29 @@ chmod 700 "$XDG_RUNTIME_DIR"
 unset ELECTRON_RUN_AS_NODE
 unset ELECTRON_DISABLE_SANDBOX
 
-# argv0 is the installed binary. An exact --no-sandbox argument is the failure; --no-zygote-sandbox is not.
+# The deb links /usr/bin/howdunnit at /opt/howdunnit/howdunnit, so argv[0] is the symlink.
+# Match the real executable. An exact --no-sandbox argument is the failure; --no-zygote-sandbox is not.
 python_scan() {
   python3 - "$1" << 'PY'
-import glob, sys
-need_renderer = sys.argv[1] == 'renderer'
+import glob, os
+binary = '/opt/howdunnit/howdunnit'
 seen = 0
 renderer = False
 bad = []
 for path in glob.glob('/proc/[0-9]*/cmdline'):
+    pid = path.split('/')[2]
     try:
         data = open(path, 'rb').read()
     except OSError:
         continue
     args = [part.decode('utf-8', 'replace') for part in data.split(b'\0') if part]
-    if not args or args[0] != '/opt/howdunnit/howdunnit':
+    if not args:
+        continue
+    try:
+        ours = os.path.realpath(f'/proc/{pid}/exe') == binary
+    except OSError:
+        ours = args[0] in (binary, '/usr/bin/howdunnit')
+    if not ours:
         continue
     seen += 1
     if '--type=renderer' in args:
@@ -37,17 +81,21 @@ for path in glob.glob('/proc/[0-9]*/cmdline'):
         bad.append(args)
 if bad:
     raise SystemExit('sandbox off: ' + repr(bad))
-if need_renderer and not renderer:
-    raise SystemExit(2)
-if seen == 0:
-    raise SystemExit('no howdunnit process')
+if seen == 0 or not renderer:
+    raise SystemExit('no howdunnit process' if seen == 0 else 2)
 print('checked', seen)
 PY
 }
 
+stop_app() {
+  if [ -n "$app_pid" ]; then
+    kill "$app_pid" 2>/dev/null || true
+  fi
+  pkill -x howdunnit 2>/dev/null || true
+}
+
 xvfb-run -a /usr/bin/howdunnit >/tmp/howdunnit-sandbox.out 2>/tmp/howdunnit-sandbox.err &
 app_pid=$!
-ready=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   if python_scan renderer; then
     ready=1
@@ -57,21 +105,21 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
 done
 python_scan all
 test "$ready" = 1
-kill "$app_pid" 2>/dev/null || true
-pkill -f /opt/howdunnit/howdunnit 2>/dev/null || true
+stop_app
 sleep 1
 
 refuse() {
   reason=$1
   shift
   set +e
+  # showErrorBox is modal under xvfb, so timeout exits 124 after stderr already has the reason.
   timeout 20 xvfb-run -a "$@" >/tmp/howdunnit-refuse.out 2>/tmp/howdunnit-refuse.err
   code=$?
   set -e
   test "$code" -ne 0
   grep -F "sandbox-off (${reason})" /tmp/howdunnit-refuse.err
   # The reasons the guard prints: sandbox-off (no-sandbox-flag) and sandbox-off (disable-sandbox-env).
-  pkill -f /opt/howdunnit/howdunnit 2>/dev/null || true
+  pkill -x howdunnit 2>/dev/null || true
 }
 
 refuse no-sandbox-flag /usr/bin/howdunnit --no-sandbox
