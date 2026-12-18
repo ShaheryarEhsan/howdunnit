@@ -123,10 +123,10 @@ refuse() {
   reason=$1
   shift
   set +e
-  # A GTK dialog's title is often "Error" or "(has no name)", so the check is a new mapped window
-  # and the absence of a renderer, not the word Howdunnit (the main window would match that).
+  # A GTK dialog's title is often "Error" or "(has no name)", so require a new window whose
+  # _NET_WM_WINDOW_TYPE is DIALOG, and verify no renderer spawns even after a short wait.
   timeout 25 xvfb-run -a python3 - "$@" << 'PY'
-import glob, os, re, subprocess, sys, time
+import glob, os, subprocess, sys, time
 args = sys.argv[1:]
 binary = '/opt/howdunnit/howdunnit'
 
@@ -140,16 +140,6 @@ def tree():
             ids.add(part)
     return ids, text
 
-def mapped(text, wid):
-    for line in text.splitlines():
-        if wid not in line:
-            continue
-        # A 1x1 helper is not the error box. A dialog of any size is accepted separately.
-        match = re.search(r'(\d+)x(\d+)\+', line)
-        if match and int(match.group(1)) > 1 and int(match.group(2)) > 1:
-            return True
-    return False
-
 def is_dialog(wid):
     prop = subprocess.run(['xprop', '-id', wid, '_NET_WM_WINDOW_TYPE'], capture_output=True, text=True)
     return 'DIALOG' in (prop.stdout or '')
@@ -162,7 +152,7 @@ last = ''
 for _ in range(40):
     ids, last = tree()
     for wid in ids - before:
-        if is_dialog(wid) or mapped(last, wid):
+        if is_dialog(wid):
             seen = True
             break
     if seen or child.poll() is not None:
@@ -180,18 +170,27 @@ def tokens_of(pid):
         return parts[0].split()
     return parts
 
-renderer = False
-for path in glob.glob('/proc/[0-9]*/cmdline'):
-    pid = path.split('/')[2]
-    tokens = tokens_of(pid)
-    if not tokens:
-        continue
-    try:
-        ours = os.path.realpath(f'/proc/{pid}/exe') == binary
-    except OSError:
-        ours = tokens[0] in (binary, '/usr/bin/howdunnit')
-    if ours and '--type=renderer' in tokens:
-        renderer = True
+def has_renderer():
+    for path in glob.glob('/proc/[0-9]*/cmdline'):
+        pid = path.split('/')[2]
+        tokens = tokens_of(pid)
+        if not tokens:
+            continue
+        try:
+            ours = os.path.realpath(f'/proc/{pid}/exe') == binary
+        except OSError:
+            ours = tokens[0] in (binary, '/usr/bin/howdunnit')
+        if ours and '--type=renderer' in tokens:
+            return True
+    return False
+
+renderer = has_renderer()
+if seen and not renderer:
+    for _ in range(4):
+        time.sleep(0.5)
+        if has_renderer():
+            renderer = True
+            break
 child.kill()
 child.wait()
 if not seen or renderer:

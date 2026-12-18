@@ -109,6 +109,7 @@
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "defaultArch": "arm64",
+      "minimumSystemVersion": "14.2",
       "target": [
         {
           "target": "dmg",

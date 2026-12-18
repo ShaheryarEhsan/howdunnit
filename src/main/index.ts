@@ -1,9 +1,9 @@
+import { spawn } from 'node:child_process';
 import { app, dialog, nativeTheme, session, shell } from 'electron';
 import { isE2eRun } from './test-loader';
 import { enforceSandbox } from './sandbox-guard';
 import { linuxPasswordStore } from './linux-launch';
-import { setReportedCaptureSource } from './platform/pc-audio-host';
-import { x11RelaunchPlan } from './x11-relaunch';
+import { runX11Relaunch, x11RelaunchPlan } from './x11-relaunch';
 import { registerIpc, meetingActive } from './ipc';
 import { notifyAccountChanged } from './ipc/account';
 import { defaultSenderPolicy } from './ipc/handle';
@@ -79,11 +79,15 @@ const x11 = x11RelaunchPlan({
   e2e: isE2eRun(process.env, app.isPackaged),
   argv: process.argv,
   env: process.env,
+  execPath: process.execPath,
 });
-if (!sandboxOff && x11.relaunch && x11.args) {
-  process.env.HOWDUNNIT_X11_RELAUNCHED = '1';
-  app.relaunch(x11.execPath ? { args: x11.args, execPath: x11.execPath } : { args: x11.args });
-  app.exit(0);
+if (!sandboxOff && x11.relaunch) {
+  runX11Relaunch(x11, {
+    env: process.env,
+    spawn,
+    relaunch: (options) => app.relaunch(options),
+    exit: (code) => app.exit(code),
+  });
 }
 
 // One copy only (the lock is per user-data folder). A second launch quits at once and starts nothing; the first comes forward.
@@ -122,10 +126,7 @@ if (primary) {
     registerSttProvider,
     appendSwitch: (name) => app.commandLine.appendSwitch(name),
   });
-  if (overrides) {
-    configureServices(overrides);
-    setReportedCaptureSource(overrides.captureSource);
-  }
+  if (overrides) configureServices(overrides);
 }
 
 app

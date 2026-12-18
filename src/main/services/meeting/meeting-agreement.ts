@@ -52,8 +52,6 @@ export interface MeetingDisclosureInput {
   billedByHowdunnit?: boolean;
   /** The answers provider caches prompts and a model is set, so one request with the project notes goes out when listening starts (`warmAnswerCache`). */
   warmsCache: boolean;
-  /** This host can capture system audio. Absent means it can. Linux, and a Mac that cannot, pass false. */
-  hearsSystemAudio?: boolean;
   /** Names the computer in the audio row. Absent means Windows wording. */
   platform?: string;
   /** The answer destination (provider, address and model). */
@@ -97,14 +95,9 @@ export function meetingDisclosure(i: MeetingDisclosureInput): MeetingDisclosure 
         ? `${i.providerName} on this ${computerWord(i.platform ?? 'win32')}`
         : i.providerName;
   const audio = i.platform === 'darwin' ? 'Mac audio' : 'PC audio';
-  const heard =
-    i.hearsSystemAudio === false
-      ? i.microphone
-        ? 'Your microphone, to transcribe it.'
-        : 'The meeting hears only the microphone. Switch it on to transcribe what you say.'
-      : i.microphone
-        ? `Your ${audio} and your microphone, to transcribe them.`
-        : `Your ${audio}, to transcribe it. Your microphone too, if you switch it on during the meeting.`;
+  const heard = i.microphone
+    ? `Your ${audio} and your microphone, to transcribe them.`
+    : `Your ${audio}, to transcribe it. Your microphone too, if you switch it on during the meeting.`;
   const map: MeetingDisclosure['map'] = [
     {
       label: account ? `Your audio, to ${ACCOUNT_NAME}` : `To ${i.sttName}`,
@@ -119,16 +112,16 @@ export function meetingDisclosure(i: MeetingDisclosureInput): MeetingDisclosure 
           : ''),
     },
   ];
-  if (i.hearsSystemAudio !== false) {
-    const judged =
-      'What others say, as it is heard, to find questions, with the turns just before it. Your own words are among them when your microphone is on.';
-    map.push({
-      label: `Also to ${name}`,
-      text: i.autoAnswer
-        ? judged
-        : `If you switch auto-answer on during the meeting: ${judged.charAt(0).toLowerCase()}${judged.slice(1)}`,
-    });
-  }
+  // Automatic answers are a live switch, so their row is always there: what is sent now, or what switching them on sends. What is judged
+  // is each turn the others speak together with the turns before it from both sides, so your own words go too once your microphone is on.
+  const judged =
+    'What others say, as it is heard, to find questions, with the turns just before it. Your own words are among them when your microphone is on.';
+  map.push({
+    label: `Also to ${name}`,
+    text: i.autoAnswer
+      ? judged
+      : `If you switch auto-answer on during the meeting: ${judged.charAt(0).toLowerCase()}${judged.slice(1)}`,
+  });
   map.push({ label: 'Kept by Howdunnit', text: 'No meeting transcript or answers after the meeting ends.' });
   return {
     projectName: i.projectName,

@@ -46,6 +46,10 @@ vi.mock('electron', () => ({
       if (h.destroyOnLoad) this.destroyed = true;
       return h.load();
     }
+    destroy() {
+      this.order.push('destroy');
+      this.destroyed = true;
+    }
   },
 }));
 
@@ -61,31 +65,6 @@ beforeEach(async () => {
 });
 
 describe('secureWebPreferences', () => {
-  it('tells the window that a supplied pc source is loopback, including on linux', async () => {
-    const saved = Object.getOwnPropertyDescriptor(process, 'platform');
-    Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
-    const { setReportedCaptureSource } = await import('../../../src/main/platform/pc-audio-host');
-    try {
-      for (const source of ['synthetic', 'silent', 'loopback'] as const) {
-        setReportedCaptureSource(source);
-        expect(mod.secureWebPreferences('/p/preload.js').additionalArguments, source).toEqual([
-          '--howdunnit-pc-audio=loopback',
-        ]);
-      }
-      setReportedCaptureSource('unavailable');
-      expect(mod.secureWebPreferences('/p/preload.js').additionalArguments).toEqual([
-        '--howdunnit-pc-audio=unavailable',
-      ]);
-      setReportedCaptureSource(undefined);
-      expect(mod.secureWebPreferences('/p/preload.js').additionalArguments).toEqual([
-        '--howdunnit-pc-audio=unavailable',
-      ]);
-    } finally {
-      setReportedCaptureSource(undefined);
-      if (saved) Object.defineProperty(process, 'platform', saved);
-    }
-  });
-
   it('is sandboxed, isolated, node-free and web-secure', () => {
     expect(mod.secureWebPreferences('/p/preload.js')).toMatchObject({
       preload: '/p/preload.js',
@@ -125,6 +104,16 @@ describe('createSecureWindow', () => {
       (win as unknown as { order: string[] }).order.push('before');
     });
     expect(h.created[0].order).toEqual(['before', 'load']);
+  });
+
+  it('destroys the hidden window and skips loading when beforeLoad throws', () => {
+    expect(() =>
+      mod.createSecureWindow('overlay', {}, () => {
+        throw new Error('protection failed');
+      }),
+    ).toThrow('protection failed');
+    expect(h.created).toHaveLength(1);
+    expect(h.created[0].order).toEqual(['destroy']);
   });
 
   it('loads the page url for the named page', () => {

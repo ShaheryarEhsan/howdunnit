@@ -2,7 +2,7 @@
 
 import type { MeetingNoticeCode, SourceName } from '../../shared/audio';
 import { systemAudioName } from '../../shared/platform';
-import { rendererPlatform, pcAudioUnavailable } from '../common/host-platform';
+import { rendererPlatform } from '../common/host-platform';
 import { barSettingsView, type BarSettings } from '../../shared/bar-settings';
 import { DEFAULT_SETTINGS } from '../../shared/constants';
 import { isMeetingRunning } from '../../shared/meeting-state';
@@ -139,8 +139,8 @@ export function barView(i: BarInput): BarView {
     level: listening ? Math.min(3, Math.max(0, Math.floor(i.level))) : 0,
     pc: sourceControl(i.meeting, i.failed, 'pc'),
     mic: sourceControl(i.meeting, i.failed, 'mic'),
-    autoLine: autoLine(settingOn, i.autoPaused, pcAudioUnavailable()),
-    autoOn: pcAudioUnavailable() ? false : settingOn,
+    autoLine: autoLine(settingOn, i.autoPaused),
+    autoOn: settingOn,
     // Nothing has been heard while connecting, so there is nothing to answer yet; a typed question waits for the meeting like it.
     answerEnabled: listening && hasProject && !i.answering,
     // Like Answer, only while listening: the typed field makes the window focusable, which must wait until the meeting is on.

@@ -137,6 +137,7 @@ export function macConfigProblems(build, dir = root) {
   if (mac?.hardenedRuntime !== false) problems.push('mac.hardenedRuntime is not false');
   if (mac?.gatekeeperAssess !== false) problems.push('mac.gatekeeperAssess is not false');
   if (mac?.defaultArch !== 'arm64') problems.push('mac.defaultArch is not arm64');
+  if (mac?.minimumSystemVersion !== '14.2') problems.push('mac.minimumSystemVersion is not 14.2');
   const info = mac?.extendInfo ?? {};
   for (const key of USAGE_KEYS) {
     if (typeof info[key] !== 'string' || info[key].trim() === '') problems.push(`${key} is missing`);

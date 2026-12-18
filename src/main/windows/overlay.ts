@@ -120,10 +120,18 @@ function keepBarOnScreen(win: BrowserWindow): void {
   }
   if (action !== 'noop') {
     restoreTimes = [...restoreTimes.filter((at) => now - at < RESTORE_WINDOW_MS), now];
-    if ((action === 'restore' || action === 'both') && win.isMinimized()) win.restore();
-    if (action === 'show' || action === 'both') win.showInactive();
-    // restore() takes the foreground on Linux. Give it back unless the bar is asking for typed input.
-    if (!askInputOpen && typeof win.blur === 'function') win.blur();
+    const platform = hostPlatform();
+    if (platform === 'win32') {
+      // On Windows, restore() pulls keyboard focus off the user's app and blur() drops focus on the taskbar.
+      // showInactive() brings a hidden or minimized bar back without taking focus.
+      win.showInactive();
+    } else {
+      const restoring = (action === 'restore' || action === 'both') && win.isMinimized();
+      if (restoring) win.restore();
+      if (action === 'show' || action === 'both') win.showInactive();
+      // restore() takes the foreground on Linux. Give it back unless the bar is asking for typed input.
+      if (platform === 'linux' && restoring && !askInputOpen && typeof win.blur === 'function') win.blur();
+    }
   }
   // A hide that emits no event is still caught while a meeting listens. A visible bar schedules the same check.
   clearRecheck();
@@ -212,6 +220,9 @@ export function createOverlay(
     'overlay',
     {
       ...intended,
+      // On macOS a regular NSWindow leaves the screen when another app enters native full screen unless the app drops
+      // its Dock icon. A non-activating panel stays over full-screen spaces while keeping the Dock icon.
+      ...(hostPlatform() === 'darwin' ? { type: 'panel' as const } : {}),
       frame: false,
       transparent: true,
       alwaysOnTop: true,

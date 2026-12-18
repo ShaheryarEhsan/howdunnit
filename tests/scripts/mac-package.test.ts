@@ -57,6 +57,7 @@ function goodBuild() {
       hardenedRuntime: false,
       gatekeeperAssess: false,
       defaultArch: 'arm64',
+      minimumSystemVersion: '14.2',
       extendInfo: { ...usage } as Record<string, string>,
       target: [
         { target: 'dmg', arch: ['arm64'] },
@@ -175,6 +176,17 @@ describe('mac package config', () => {
     const build = goodBuild();
     build.mac.identity = '-' as unknown as null;
     expect(macConfigProblems(build, dir)).toEqual([]);
+  });
+
+  it('requires macOS 14.2 as the minimum system version', () => {
+    const dir = tempDir('mac-config-minver-');
+    writeFileSync(join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const missing = goodBuild();
+    delete (missing.mac as { minimumSystemVersion?: string }).minimumSystemVersion;
+    expect(macConfigProblems(missing, dir).join('\n')).toMatch(/minimumSystemVersion/);
+    const older = goodBuild();
+    older.mac.minimumSystemVersion = '13.0';
+    expect(macConfigProblems(older, dir).join('\n')).toMatch(/minimumSystemVersion/);
   });
 });
 

@@ -38,7 +38,6 @@ export const audioTestReportSchema = z
     micError: z.boolean(),
     pcError: z.boolean(),
     micFellBack: z.boolean().optional(),
-    pcUnavailable: z.boolean().optional(),
   })
   .strict();
 

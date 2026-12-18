@@ -1,7 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { AUDIO_FORMAT, type AudioSourceTag } from '../shared/audio';
 import { IPC } from '../shared/ipc-channels';
-import { pcAudioModeFromArgv } from '../shared/pc-audio';
 import type { BillingPeriod, PlanList, PrepareOutcome } from '../shared/payments';
 import type {
   AccountResult,
@@ -125,8 +124,6 @@ const api = {
     const platform = process.platform;
     return platform === 'win32' || platform === 'darwin' ? platform : 'linux';
   },
-  /** Whether this host can capture the other side's audio. Passed to every window before its first script runs. */
-  pcAudioMode: (): string => pcAudioModeFromArgv(process.argv),
 
   /** The Howdunnit account (Store build only; the GitHub build registers none of these). Main window only. */
   accountStatus: (): Promise<AccountStatus> => ipcRenderer.invoke(IPC.accountStatus),

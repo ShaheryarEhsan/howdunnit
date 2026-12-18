@@ -17,8 +17,6 @@ import { playChime } from '../common/chime';
 export interface PageOptions {
   microphone: boolean;
   micDeviceId: string | null;
-  /** Absent means loopback, the Windows request. `unavailable` does not call getDisplayMedia. */
-  pcAudio?: 'loopback' | 'unavailable';
 }
 
 /** The options main put in the page address. Treated as untrusted text: anything unexpected means the plain default (PC audio only). */
@@ -29,7 +27,6 @@ export function parseOptions(hash: string): PageOptions {
   return {
     microphone,
     micDeviceId: microphone && dev && dev.length <= 256 ? dev : null,
-    pcAudio: params.get('pc') === '0' ? 'unavailable' : 'loopback',
   };
 }
 
@@ -67,7 +64,6 @@ export async function runAudioTestPage(options: PageOptions, deps: PageDeps): Pr
   let micError = false;
   let pcError = false;
   let micFellBack = false;
-  let pcUnavailable = false;
   let stopped = false;
   let lastSent: {
     mic: AudioLevel;
@@ -75,7 +71,6 @@ export async function runAudioTestPage(options: PageOptions, deps: PageDeps): Pr
     micError: boolean;
     pcError: boolean;
     micFellBack: boolean;
-    pcUnavailable: boolean;
   } | null = null;
   let lastAt = -Infinity;
   const streams: MediaStream[] = [];
@@ -83,7 +78,7 @@ export async function runAudioTestPage(options: PageOptions, deps: PageDeps): Pr
 
   const send = (): void => {
     if (stopped) return;
-    lastSent = { mic, pc, micError, pcError, micFellBack, pcUnavailable };
+    lastSent = { mic, pc, micError, pcError, micFellBack };
     lastAt = deps.now();
     deps.report({
       mic,
@@ -91,7 +86,6 @@ export async function runAudioTestPage(options: PageOptions, deps: PageDeps): Pr
       micError,
       pcError,
       ...(micFellBack ? { micFellBack } : {}),
-      ...(pcUnavailable ? { pcUnavailable } : {}),
     });
   };
   const changed = (): boolean =>
@@ -100,8 +94,7 @@ export async function runAudioTestPage(options: PageOptions, deps: PageDeps): Pr
     lastSent.pc !== pc ||
     lastSent.micError !== micError ||
     lastSent.pcError !== pcError ||
-    lastSent.micFellBack !== micFellBack ||
-    lastSent.pcUnavailable !== pcUnavailable;
+    lastSent.micFellBack !== micFellBack;
   const maybeSend = (): void => {
     if (changed() && deps.now() - lastAt >= REPORT_GAP_MS) send();
   };
@@ -117,12 +110,6 @@ export async function runAudioTestPage(options: PageOptions, deps: PageDeps): Pr
   };
 
   const openPc = async (): Promise<void> => {
-    if (options.pcAudio === 'unavailable') {
-      pc = null;
-      pcError = false;
-      pcUnavailable = true;
-      return;
-    }
     try {
       const stream = await openLoopback(deps.media);
       if (!keep(stream)) return;

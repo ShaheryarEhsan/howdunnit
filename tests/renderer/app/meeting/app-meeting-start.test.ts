@@ -1,6 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MeetingStartView } from '../../../../src/renderer/app/meeting/MeetingStart';
 import {
   agreeToStart,
@@ -714,24 +714,5 @@ describe('the before-you-start screen', () => {
     expect(
       tag(view({ step: 'ready', disclosure: disclosure(), error: null, busy: null }), 'meeting-disclosure'),
     ).not.toContain('aria-busy');
-  });
-});
-
-describe('what a Linux meeting hears', () => {
-  afterEach(() => {
-    delete (globalThis as { window?: unknown }).window;
-  });
-
-  it('says the meeting hears only the microphone and asks to switch it on', () => {
-    (globalThis as { window?: unknown }).window = {
-      howdunnit: { hostPlatform: () => 'linux', pcAudioMode: () => 'unavailable' },
-    };
-    const html = view(
-      { step: 'ready', disclosure: disclosure({ microphone: false }), error: null, busy: null },
-      { settingsMicrophone: false },
-    );
-    expect(html).toMatch(/hears only the microphone/i);
-    expect(html).toMatch(/switch it on/i);
-    expect(html).not.toMatch(/PC audio/);
   });
 });

@@ -56,7 +56,7 @@ vi.mock('../../../../src/main/services/notes/semantic-sync', () => ({ holdIndex:
 vi.mock('../../../../src/main/services/project/indexer', () => ({ isIndexing: vi.fn() }));
 vi.mock('../../../../src/main/brain/index/store', () => ({ Store: class {} }));
 
-const live = async (captureSource?: 'loopback' | 'synthetic' | 'silent' | 'unavailable') => {
+const live = async (captureSource?: 'loopback' | 'synthetic' | 'silent') => {
   const { realAgreeDeps } = await import('../../../../src/main/services/meeting/meeting-wiring');
   return realAgreeDeps(
     () => ({ llmGap: () => null, usable: () => true }),
@@ -107,26 +107,15 @@ describe('what the before-you-start screen is written from', () => {
     expect((await live()).answersHost).toBeNull();
   });
 
-  it('a supplied pc source answers automatically on linux', async () => {
+  it('keeps automatic answers enabled on linux when the setting is on', async () => {
     await onLinux(async () => {
       h.autoAnswer = true;
-      for (const audio of ['synthetic', 'silent'] as const) {
-        const inputs = await live(audio);
-        expect(inputs.autoAnswer, audio).toBe(true);
-        expect(inputs.hearsSystemAudio, audio).toBe(true);
+      expect((await live()).autoAnswer).toBe(true);
+      for (const audio of ['loopback', 'synthetic', 'silent'] as const) {
+        expect((await live(audio)).autoAnswer, audio).toBe(true);
       }
-      const refused = await live('unavailable');
-      expect(refused.autoAnswer).toBe(false);
-      expect(refused.hearsSystemAudio).toBe(false);
-    });
-  });
-
-  it('leaves automatic answers off on linux when this is not an end-to-end run', async () => {
-    await onLinux(async () => {
-      h.autoAnswer = true;
-      const inputs = await live();
-      expect(inputs.autoAnswer).toBe(false);
-      expect(inputs.hearsSystemAudio).toBe(false);
+      h.autoAnswer = false;
+      expect((await live()).autoAnswer).toBe(false);
     });
   });
 

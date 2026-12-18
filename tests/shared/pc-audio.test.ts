@@ -52,8 +52,8 @@ describe('pcAudioMode', () => {
     ['6.8.0', 'x64'],
     ['', 'arm64'],
     ['', 'x64'],
-  ] as const)('linux is unavailable (%s, %s)', (version, arch) => {
-    expect(pcAudioMode('linux', version, arch)).toBe('unavailable');
+  ] as const)('linux is loopback (%s, %s)', (version, arch) => {
+    expect(pcAudioMode('linux', version, arch)).toBe('loopback');
   });
 
   it.each(['freebsd', 'aix'])('%s is unavailable', (platform) => {

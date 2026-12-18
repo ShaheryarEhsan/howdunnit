@@ -6,27 +6,70 @@ import { checkKnownFailures } from '../../scripts/check-known-failures.mjs';
 import { fromRoot } from '../helpers/paths';
 import { tempDir } from '../helpers/temp';
 
-/** A Vitest JSON report. `file` is the path the reporter writes, usually absolute. */
+/** A Vitest JSON report matching Vitest's real reporter shape, where `numFailedTestSuites` counts files plus every failed `describe` block. */
 function vitestReport(
   files: {
     file: string;
-    cases: { title: string; status: string; suite?: string }[];
+    cases: { title: string; status: string; suite?: string; suites?: string[] }[];
     status?: string;
     message?: string;
   }[],
 ) {
-  return {
-    testResults: files.map((file) => ({
-      name: file.file,
-      status: file.status ?? (file.cases.some((test) => test.status === 'failed') ? 'failed' : 'passed'),
-      message: file.message ?? '',
-      assertionResults: file.cases.map((test) => ({
-        ancestorTitles: test.suite ? [test.suite] : [],
+  const testResults = files.map((file) => ({
+    name: file.file,
+    status: file.status ?? (file.cases.some((test) => test.status === 'failed') ? 'failed' : 'passed'),
+    message: file.message ?? '',
+    assertionResults: file.cases.map((test) => {
+      const ancestors = test.suites ?? (test.suite ? [test.suite] : []);
+      return {
+        ancestorTitles: ancestors,
         title: test.title,
-        fullName: test.suite ? `${test.suite} ${test.title}` : test.title,
+        fullName: ancestors.length ? `${ancestors.join(' ')} ${test.title}` : test.title,
         status: test.status,
-      })),
-    })),
+      };
+    }),
+  }));
+  let numTotalTestSuites = 0;
+  let numFailedTestSuites = 0;
+  let numPassedTestSuites = 0;
+  let numTotalTests = 0;
+  let numFailedTests = 0;
+  let numPassedTests = 0;
+  let numPendingTests = 0;
+  for (const file of testResults) {
+    numTotalTestSuites += 1;
+    if (file.status === 'failed') numFailedTestSuites += 1;
+    else numPassedTestSuites += 1;
+    const suiteStatus = new Map<string, 'passed' | 'failed'>();
+    for (const assertion of file.assertionResults) {
+      numTotalTests += 1;
+      if (assertion.status === 'failed') numFailedTests += 1;
+      else if (assertion.status === 'passed') numPassedTests += 1;
+      else numPendingTests += 1;
+      for (let depth = 1; depth <= assertion.ancestorTitles.length; depth++) {
+        const key = assertion.ancestorTitles.slice(0, depth).join('\0');
+        const prev = suiteStatus.get(key);
+        suiteStatus.set(key, prev === 'failed' || assertion.status === 'failed' ? 'failed' : 'passed');
+      }
+    }
+    for (const status of suiteStatus.values()) {
+      numTotalTestSuites += 1;
+      if (status === 'failed') numFailedTestSuites += 1;
+      else numPassedTestSuites += 1;
+    }
+  }
+  return {
+    numTotalTestSuites,
+    numPassedTestSuites,
+    numFailedTestSuites,
+    numPendingTestSuites: 0,
+    numTotalTests,
+    numPassedTests,
+    numFailedTests,
+    numPendingTests,
+    numTodoTests: 0,
+    success: numFailedTestSuites === 0 && numFailedTests === 0,
+    testResults,
   };
 }
 
@@ -309,6 +352,23 @@ describe('checkKnownFailures', () => {
     );
     expect(result.ok).toBe(false);
     expect(result.problems.join('\n')).toMatch(/exit/i);
+  });
+
+  it('passes when a listed failure sits inside nested describe blocks and numFailedTestSuites exceeds failed files', () => {
+    const report = vitestReport([
+      {
+        file: alpha,
+        cases: [
+          { suites: ['outer', 'inner'], title: 'fails closed', status: 'failed' },
+          { suites: ['outer', 'inner'], title: 'still passes', status: 'passed' },
+        ],
+      },
+    ]);
+    expect(report.numFailedTestSuites).toBe(3); // 1 file + 2 nested describe blocks
+    const result = check(report, known([{ file: alphaRel, name: 'outer inner fails closed', issue: '#46' }]), 1);
+    expect(result.ok).toBe(true);
+    expect(result.problems).toEqual([]);
+    expect(result.allowed).toEqual([`${alphaRel} outer inner fails closed (#46)`]);
   });
 
   it('fails when the report names a failed suite and no test failed', () => {

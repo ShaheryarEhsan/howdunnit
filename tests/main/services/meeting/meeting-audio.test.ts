@@ -36,45 +36,6 @@ function rig(wantMic = false) {
   return { audio, host, heard, opened, sessions, provider };
 }
 
-describe('a host that cannot capture the other side', () => {
-  function unsupported(wantMic: boolean) {
-    const r = rig(wantMic);
-    return { ...r, audio: new AudioSources(r.host, wantMic, false) };
-  }
-
-  it('opens no stream when the microphone starts off', async () => {
-    const r = unsupported(false);
-    expect(await r.audio.openAtStart(r.provider)).toEqual({
-      pc: null,
-      mic: null,
-      refused: null,
-      pcSkipped: true,
-    });
-    expect(r.provider.open).not.toHaveBeenCalled();
-  });
-
-  it('opens only the microphone when it starts on', async () => {
-    const r = unsupported(true);
-    const opened = await r.audio.openAtStart(r.provider);
-    expect(opened.pc).toBeNull();
-    expect(opened.mic).not.toBeNull();
-    expect(opened.pcSkipped).toBe(true);
-    expect(opened.refused).toBeNull();
-    expect(vi.mocked(r.provider.open).mock.calls.map((call) => call[1])).toEqual(['mic']);
-  });
-
-  it('returns a microphone refusal and opens nothing else', async () => {
-    const r = unsupported(true);
-    vi.mocked(r.provider.open).mockRejectedValueOnce(new ListenRefusal('listening_paused'));
-    expect(await r.audio.openAtStart(r.provider)).toEqual({
-      pc: null,
-      mic: null,
-      refused: 'listening_paused',
-      pcSkipped: true,
-    });
-  });
-});
-
 describe("a meeting's speech streams", () => {
   it('a stream closed on purpose is stale: late turns and its close are ignored, the next stream numbers on', async () => {
     const r = rig();
@@ -176,7 +137,6 @@ describe('listening through the account', () => {
       pc: null,
       mic: null,
       refused: 'listening_paused',
-      pcSkipped: false,
     });
     const r2 = rig();
     vi.mocked(r2.provider.open).mockRejectedValueOnce(new Error('open-failed'));

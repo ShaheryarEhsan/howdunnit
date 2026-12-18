@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { answerDestination } from '../../../../src/main/services/llm/destination';
-import { DEFAULT_SETTINGS } from '../../../../src/shared/constants';
 import { ollamaSpec } from '../../../../src/shared/provider-specs/ollama';
 import { servicesNamedIn } from '../../../helpers/account-wording';
 import {
@@ -54,23 +53,6 @@ describe('meetingDisclosure', () => {
       /(sent|stored|saved|uploaded)[^.]*transcript|transcript[^.]*(is|are) (sent|stored|saved|uploaded|kept)/i,
     );
     expect(d.note).toBe(MEETING_NOTE);
-  });
-
-  it('with no system audio, the sent list names only the microphone and the microphone stays off by default', () => {
-    expect(DEFAULT_SETTINGS.meeting.microphone).toBe(false);
-    const off = meetingDisclosure({ ...base, microphone: false, hearsSystemAudio: false } as typeof base).map[0]!.text;
-    expect(off).toMatch(/microphone/i);
-    expect(off).toMatch(/switch it on/i);
-    expect(off).not.toMatch(/PC audio|Mac audio/);
-    const on = meetingDisclosure({ ...base, microphone: true, hearsSystemAudio: false } as typeof base).map[0]!.text;
-    expect(on).toMatch(/microphone/i);
-    expect(on).not.toMatch(/PC audio|Mac audio|switch it on/i);
-  });
-
-  it('omits the auto-answer row when this host cannot hear system audio', () => {
-    const sheet = meetingDisclosure({ ...base, hearsSystemAudio: false });
-    expect(sheet.map).toHaveLength(3);
-    expect(sheet.map.some((row) => /auto-answer/i.test(`${row.label} ${row.text}`))).toBe(false);
   });
 
   it('microphone off changes what the audio row says it sends now, and still names the speech provider', () => {

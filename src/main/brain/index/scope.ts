@@ -301,10 +301,6 @@ export function outsidePath(p: string, cwd: string, roots: string[], o: ScopeOpt
   return !(t[3] && (o.sessionIds ?? []).some((id) => id.toLowerCase() === t[3]));
 }
 
-/**
- * POSIX twin of outsidePath. Claude Code's session temp folder on macOS and Linux is not known, so a path that is
- * not inside a root and not an install folder is outside.
- */
 /** Null and the standard streams are not project files. A redirect such as `2>/dev/null` must not count as outside. */
 function harmlessDevice(abs: string): boolean {
   return (
@@ -316,6 +312,10 @@ function harmlessDevice(abs: string): boolean {
   );
 }
 
+/**
+ * POSIX twin of outsidePath. Claude Code's session temp folder on macOS and Linux is not known, so a path that is
+ * not inside a root and not an install folder is outside.
+ */
 function outsidePosix(p: string, cwd: string, roots: string[], o: ScopeOptions): boolean {
   const abs = toPosix(p, { base: cwd, vars: new Map() });
   if (!abs) return true;

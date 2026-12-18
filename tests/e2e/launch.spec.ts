@@ -315,18 +315,15 @@ test.describe('built app', () => {
       await main.getByTestId('open-settings').click();
       await main.getByTestId('settings-nav-meetings').click();
       const hiding = screenShareHiding(await main.evaluate(() => window.howdunnit.hostPlatform()));
-      const hearsPc = (await main.evaluate(() => window.howdunnit.pcAudioMode())) === 'loopback';
       const get = () => main.evaluate(() => window.howdunnit.settingsGet().then((s) => s.meeting));
       const before = await get();
       const rows: [
         'microphone' | 'auto-answer' | 'hide-from-share',
         'microphone' | 'autoAnswer' | 'hideFromScreenShare',
-      ][] = [['microphone', 'microphone']];
-      if (hearsPc) rows.push(['auto-answer', 'autoAnswer']);
-      else {
-        await expect(main.getByTestId('auto-answer')).toHaveAttribute('aria-disabled', 'true');
-        await expect(main.getByTestId('auto-answer-unavailable')).toBeVisible();
-      }
+      ][] = [
+        ['microphone', 'microphone'],
+        ['auto-answer', 'autoAnswer'],
+      ];
       if (hiding !== 'unavailable') rows.push(['hide-from-share', 'hideFromScreenShare']);
       else await expect(main.getByTestId('screen-share-hiding')).toHaveAttribute('data-state', 'unavailable');
       for (const [testId, key] of rows) {
@@ -506,16 +503,7 @@ test.describe('built app', () => {
       await main.getByTestId('open-settings').click();
       await main.getByTestId('settings-nav-meetings').click();
       const hiding = screenShareHiding(await main.evaluate(() => window.howdunnit.hostPlatform()));
-      const hearsPc = (await main.evaluate(() => window.howdunnit.pcAudioMode())) === 'loopback';
-      const ids = [
-        'microphone',
-        ...(hearsPc ? ['auto-answer'] : []),
-        ...(hiding === 'unavailable' ? [] : ['hide-from-share']),
-      ];
-      if (!hearsPc) {
-        await expect(main.getByTestId('auto-answer')).toHaveAttribute('aria-disabled', 'true');
-        await expect(main.getByTestId('auto-answer-unavailable')).toBeVisible();
-      }
+      const ids = ['microphone', 'auto-answer', ...(hiding === 'unavailable' ? [] : ['hide-from-share'])];
       const get = (page: Page) => page.evaluate(() => window.howdunnit.settingsGet().then((s) => s.meeting));
       expect(await get(main)).toMatchObject({ microphone: false, autoAnswer: false, hideFromScreenShare: false }); // all off to begin with
       for (const testId of ids) {
@@ -528,7 +516,7 @@ test.describe('built app', () => {
         .poll(() => get(main))
         .toMatchObject({
           microphone: true,
-          autoAnswer: hearsPc,
+          autoAnswer: true,
           hideFromScreenShare: hiding !== 'unavailable',
         });
       await app.close();
@@ -537,7 +525,7 @@ test.describe('built app', () => {
       const again = await mainPage(app);
       expect(await get(again)).toMatchObject({
         microphone: true,
-        autoAnswer: hearsPc,
+        autoAnswer: true,
         hideFromScreenShare: hiding !== 'unavailable',
       });
       await again.getByTestId('open-settings').click();

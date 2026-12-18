@@ -58,13 +58,23 @@ describe('enforceSandbox', () => {
   it.each([
     ['no-sandbox-flag', { noSandboxSwitch: true }],
     ['disable-sandbox-env', { env: { ELECTRON_DISABLE_SANDBOX: '1' } }],
-  ] as const)('refuses %s: logs the reason, shows a dialog, and exits 1', async (reason: SandboxOffReason, over) => {
-    const result = await run(over);
-    expect(result.stderr).toContain(`[startup] sandbox-off (${reason})`);
-    expect(result.stderr.split('\n').filter((line) => line.length > 0).length).toBeGreaterThan(1);
-    expect(result.shown).toHaveLength(1);
-    expect(result.code).toBe(1);
-  });
+  ] as const)(
+    'refuses %s: logs the reason, shows a dialog without the internal code, and exits 1',
+    async (reason: SandboxOffReason, over) => {
+      const result = await run(over);
+      expect(result.stderr).toContain(`[startup] sandbox-off (${reason})`);
+      expect(result.stderr.split('\n').filter((line) => line.length > 0).length).toBeGreaterThan(1);
+      expect(result.shown).toHaveLength(1);
+      const dialogText = result.shown[0]!;
+      expect(dialogText).not.toContain('sandbox-off');
+      expect(dialogText).not.toContain(reason);
+      const debPos = dialogText.toLowerCase().indexOf('deb');
+      const flagPos = dialogText.indexOf('--no-sandbox');
+      expect(debPos).toBeGreaterThan(-1);
+      expect(flagPos).toBeGreaterThan(debPos);
+      expect(result.code).toBe(1);
+    },
+  );
 
   it('shows the dialog only after the app is ready', async () => {
     let open: () => void = () => undefined;

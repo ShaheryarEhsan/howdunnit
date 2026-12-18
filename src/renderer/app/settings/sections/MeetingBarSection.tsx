@@ -3,8 +3,6 @@ import { CommitRange } from '../../../common/CommitRange';
 import type { SettingsProps } from '../../useSettings';
 import { SettingSwitch, SettingsGroup } from '../controls';
 import { AUTO_ANSWER_SWITCH } from '../meeting-switch-words';
-import { AUTO_ANSWER_UNAVAILABLE } from '../../../common/auto-answer';
-import { pcAudioUnavailable } from '../../../common/host-platform';
 import { toggleAutoAnswer } from './MeetingsSection';
 import {
   FONT_SIZE_RANGE,
@@ -46,16 +44,10 @@ export function MeetingBarSection({
           <SettingSwitch
             label={AUTO_ANSWER_SWITCH.label}
             testId="auto-answer"
-            checked={pcAudioUnavailable() ? false : settings.meeting.autoAnswer}
+            checked={settings.meeting.autoAnswer}
             onChange={() => toggleAutoAnswer(settings, update)}
-            disabled={pcAudioUnavailable()}
             tip={AUTO_ANSWER_SWITCH.tip}
           />
-          {pcAudioUnavailable() && (
-            <p className="body-s hd-muted" data-testid="auto-answer-unavailable">
-              {AUTO_ANSWER_UNAVAILABLE}
-            </p>
-          )}
         </SettingsGroup>
       )}
     </section>

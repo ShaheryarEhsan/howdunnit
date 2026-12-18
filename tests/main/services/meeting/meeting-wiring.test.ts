@@ -12,14 +12,6 @@ import { MEETING_ENDED } from '../../../../src/main/services/meeting/meeting-ask
 import { MSG_NOTHING_HEARD } from '../../../../src/main/services/meeting/meeting-types';
 import { computerWord } from '../../../../src/shared/platform';
 
-const audioMode = vi.hoisted(() => ({ mode: 'loopback' as 'loopback' | 'unavailable' }));
-
-vi.mock('../../../../src/main/platform/pc-audio-host', () => ({
-  hostPcAudioMode: () => audioMode.mode,
-  sharedPcAudioMode: (source?: string) =>
-    source !== undefined && source !== 'unavailable' ? 'loopback' : audioMode.mode,
-}));
-
 type Fn = Mock<(...a: unknown[]) => unknown>;
 
 const savedHost = {
@@ -245,7 +237,6 @@ async function agree(projectId = 'p-one'): Promise<void> {
 
 describe('the real meeting wiring (getMeeting)', () => {
   afterEach(() => {
-    audioMode.mode = 'loopback';
     h.microphone = true;
     h.autoAnswer = true;
     h.needsKey = false;
@@ -259,34 +250,36 @@ describe('the real meeting wiring (getMeeting)', () => {
     h.packaged = false;
   });
 
-  it('answers automatically only when the supplied source or this host can hear pc audio', async () => {
-    audioMode.mode = 'unavailable';
-    h.autoAnswer = true;
+  it('realMeetingDeps.autoAnswer follows the live setting across platforms and capture sources', async () => {
     await load();
     const { realMeetingDeps } = await import('../../../../src/main/services/meeting/meeting-wiring');
     const shared = {
       meeting: () => ({ activeTopic: () => ({ ids: [] as string[], titles: [] as string[] }) }),
       notes: () => ({ llmGap: () => null }),
     };
-    const answer = (source?: 'unavailable' | 'synthetic' | 'loopback') => {
+    const answer = (source?: 'synthetic' | 'loopback' | 'silent') => {
       const fn = realMeetingDeps(shared, source === undefined ? {} : { captureSource: source }).autoAnswer;
       expect(fn).toEqual(expect.any(Function));
       return fn!();
     };
-    expect(answer('unavailable')).toBe(false);
-    expect(answer()).toBe(false);
-    expect(answer('synthetic')).toBe(true);
-    expect(answer('loopback')).toBe(true);
-  });
-
-  it('does not answer automatically when this host has no pc audio, even if the setting is on', async () => {
-    audioMode.mode = 'unavailable';
-    h.autoAnswer = true;
-    await load();
-    const { realAgreeDeps } = await import('../../../../src/main/services/meeting/meeting-wiring');
-    const inputs = realAgreeDeps(() => ({ llmGap: () => null, usable: () => true })).live();
-    expect(inputs.autoAnswer).toBe(false);
-    expect(inputs.hearsSystemAudio).toBe(false);
+    for (const [platform, arch, version] of [
+      ['win32', 'x64', '10.0.22631'],
+      ['darwin', 'arm64', '15.1.1'],
+      ['linux', 'x64', '6.8.0'],
+    ] as const) {
+      asHost(platform, arch, version);
+      try {
+        h.autoAnswer = true;
+        expect(answer(), platform).toBe(true);
+        expect(answer('loopback'), platform).toBe(true);
+        expect(answer('synthetic'), platform).toBe(true);
+        h.autoAnswer = false;
+        expect(answer(), platform).toBe(false);
+        expect(answer('loopback'), platform).toBe(false);
+      } finally {
+        restoreHost();
+      }
+    }
   });
 
   it('opens no dialog: a meeting start that is refused shows the user none', async () => {

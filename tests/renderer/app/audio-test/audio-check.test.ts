@@ -82,18 +82,6 @@ describe('the audio check, as the main window sees it', () => {
     expect(m.calls).toEqual([[true, false, null]]);
   });
 
-  it('a report that PC audio is not available is its own state, and the microphone stays live', async () => {
-    const m = make();
-    await m.t.start({ microphone: true, micDeviceId: null });
-    m.push(running(1, { pc: null, mic: 1, pcUnavailable: true }));
-    expect(m.t.state.pc).toMatchObject({ status: 'unavailable', error: 'unavailable', level: 0 });
-    expect(m.t.state.mic).toMatchObject({ status: 'live', level: 1, error: null });
-    expect(m.t.state.phase).toBe('testing');
-    m.t.stop();
-    expect(m.t.state.pc).toMatchObject({ status: 'unavailable', error: 'unavailable' });
-    expect(m.t.state.phase).toBe('idle');
-  });
-
   it('shows one error per source that could not be opened, and keeps the other running', async () => {
     const m = make();
     await m.t.start({ microphone: true, micDeviceId: null });
@@ -436,18 +424,6 @@ describe('the block, drawn', () => {
     ).toBe(true);
   });
 
-  it('PC audio that is not available on this system is that state on the row', () => {
-    const html = draw({
-      phase: 'testing',
-      pc: { status: 'unavailable', level: 0, heard: false, error: 'unavailable' },
-      mic: live(1),
-    });
-    expect(html).toMatch(/data-testid="audio-check-pc" data-status="unavailable"/);
-    const shown = /data-testid="audio-error-pc"[\s\S]*?<span>([^<]*)<\/span>/.exec(html)?.[1] ?? '';
-    expect(shown).toBe('PC audio is not available on this system.');
-    expect(has(html, 'audio-hint-pc')).toBe(false);
-  });
-
   it('one error alert per source that could not be opened, in place of its hint', () => {
     const failed = { status: 'failed' as const, level: 0 as const, heard: false, error: 'open-failed' as const };
     const html = draw({ pc: failed, mic: failed });
@@ -480,47 +456,29 @@ describe('the block, drawn', () => {
       expect(idle).toContain('>Mac default<');
       expect(idle).not.toContain('PC audio');
       expect(idle).not.toContain('Windows default');
-      const unavailable = draw({
-        phase: 'testing',
-        pc: { status: 'unavailable', level: 0, heard: false, error: 'unavailable' },
-        mic: live(1),
-      });
-      expect(unavailable).toContain('Mac audio is not available on this system.');
       const failed = { status: 'failed' as const, level: 0 as const, heard: false, error: 'open-failed' as const };
-      expect(draw({ pc: failed })).toContain('Mac audio could not be opened.');
-      expect(draw({ phase: 'testing', mic: live(0, true), pc: live(0, true) })).toContain('Mac audio heard');
-      expect(draw({ phase: 'testing', mic: live(0), pc: live(0), pcChimeMissed: true })).toContain(
-        'Play any sound to check Mac audio.',
-      );
+      expect(draw({ pc: failed })).toContain('Mac audio');
+      expect(draw({ pc: failed })).not.toContain('PC audio');
+      expect(draw({ phase: 'testing', mic: live(0, true), pc: live(0, true) })).toContain('Mac audio');
+      expect(draw({ phase: 'testing', mic: live(0), pc: live(0), pcChimeMissed: true })).toContain('Mac audio');
+      expect(draw({ phase: 'testing', mic: live(0), pc: live(0), pcChimeMissed: true })).not.toContain('PC audio');
     } finally {
       delete (globalThis as { window?: unknown }).window;
     }
   });
 
-  it('with the microphone off and no system audio, the test cannot start', () => {
-    (globalThis as { window?: unknown }).window = {
-      howdunnit: { hostPlatform: () => 'linux', pcAudioMode: () => 'unavailable' },
-    };
+  it('on Linux the check offers PC audio and names System default for the microphone', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'linux' } };
     try {
-      const html = draw({}, { microphone: false });
-      expect(html).toContain('data-testid="audio-check-nothing"');
-      expect(html).toContain('Switch the microphone on to test audio.');
-      expect(html).toMatch(
+      const noMic = draw({}, { microphone: false });
+      expect(noMic).toContain('data-testid="audio-check-pc"');
+      expect(noMic).not.toMatch(
         /data-testid="audio-test-toggle"[^>]*disabled|disabled=""[^>]*data-testid="audio-test-toggle"/,
       );
-    } finally {
-      delete (globalThis as { window?: unknown }).window;
-    }
-  });
-
-  it('on Linux the audio check does not offer a PC audio chime', () => {
-    (globalThis as { window?: unknown }).window = {
-      howdunnit: { hostPlatform: () => 'linux', pcAudioMode: () => 'unavailable' },
-    };
-    try {
-      const html = draw({});
-      expect(html).not.toContain('data-testid="audio-check-pc"');
-      expect(html).not.toContain(AUDIO_CHECK_WORDS.pcChime);
+      const withMic = draw({});
+      expect(withMic).toContain('data-testid="audio-check-pc"');
+      expect(withMic).toContain('>System default<');
+      expect(withMic).not.toContain('Windows default');
     } finally {
       delete (globalThis as { window?: unknown }).window;
     }

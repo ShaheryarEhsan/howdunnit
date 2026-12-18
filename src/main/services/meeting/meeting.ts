@@ -119,8 +119,8 @@ export class MeetingService {
       this.teardown('error', run.openFailed);
       return { ok: false, message: run.openFailed };
     }
-    const { pc: session, mic: micSession, refused, pcSkipped } = await run.audio.openAtStart(provider);
-    if (refused || (!pcSkipped && !session) || run !== this.run) {
+    const { pc: session, mic: micSession, refused } = await run.audio.openAtStart(provider);
+    if (!session || run !== this.run) {
       if (session) closeQuietly(session); // stopped while connecting: nothing may stay open
       if (micSession) closeQuietly(micSession);
       if (run !== this.run) return { ok: false, message: this.endedMessage(run.id) };
@@ -131,7 +131,7 @@ export class MeetingService {
     if (this.deps.overlayId() !== senderId) {
       this.teardown('error', MSG_NOT_STARTED); // the main window is told, like any other end with a reason
       // After the meeting is dropped: a stream that reports its own close as it is closed finds the meeting already over.
-      if (session) closeQuietly(session);
+      closeQuietly(session);
       if (micSession) closeQuietly(micSession);
       return { ok: false, message: 'The overlay window changed. Start again.' };
     }
@@ -177,7 +177,6 @@ export class MeetingService {
           unreachable: () => this.teardown('error', run.openFailed),
         },
         note.microphone,
-        this.deps.captureSource() !== 'unavailable',
       ),
       // Read once, here: the failure sentences of this meeting name this provider even if a later lookup would fail.
       speechName,

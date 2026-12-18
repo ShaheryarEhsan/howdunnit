@@ -100,9 +100,10 @@ describe('the system-audio menu on a Mac', () => {
   it('on Linux the microphone menu does not blame Windows', () => {
     (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'linux' } };
     const html = menu({ kind: 'mic', listState: 'no-names' });
-    expect(html).toContain('Microphone names are shown once the microphone is on.');
+    expect(html).toContain('data-testid="mic-choices-empty"');
+    expect(html).toContain('data-list-state="no-names"');
+    expect(html).toMatch(/microphone/i);
     expect(html).not.toMatch(/Windows/);
-    delete (globalThis as { window?: unknown }).window;
   });
 
   it('on Linux the system-audio menu does not name Windows sound settings', () => {

@@ -20,7 +20,6 @@ vi.mock('../../../../src/renderer/overlay/store', () => ({
 }));
 vi.mock('../../../../src/renderer/common/pcm-capture', () => ({ startPcmCapture: mocks.startPcmCapture }));
 
-import type { CaptureSource } from '../../../../src/shared/types';
 import {
   beginCapture,
   endCapture,
@@ -469,32 +468,5 @@ describe('meeting capture', () => {
     mocks.startPcmCapture.mock.calls[0][1](quiet);
     expect(sendMeetingAudio).toHaveBeenCalledWith(quiet, 'others');
     expect(stop).not.toHaveBeenCalled();
-  });
-
-  describe('when PC audio is unavailable', () => {
-    const unavailable = 'unavailable' as CaptureSource;
-
-    it('does not open the loopback, streams the microphone, and does not throw', async () => {
-      const mic = track();
-      mocks.openMicrophone.mockResolvedValue(streamOf([mic]));
-      mocks.startPcmCapture.mockResolvedValue({ stop: vi.fn() });
-      await expect(beginCapture(unavailable)).resolves.toBeUndefined();
-      expect(mocks.openLoopback).not.toHaveBeenCalled();
-      expect(mocks.openMicrophone).toHaveBeenCalledTimes(1);
-      const sent = new ArrayBuffer(2560);
-      mocks.startPcmCapture.mock.calls[0][1](sent);
-      expect(sendMeetingAudio).toHaveBeenCalledWith(sent, 'you');
-    });
-
-    it('opens no microphone when the meeting has it off, and still does not request loopback', async () => {
-      await expect(beginCapture(unavailable, { microphone: false })).resolves.toBeUndefined();
-      expect(mocks.openLoopback).not.toHaveBeenCalled();
-      expect(mocks.openMicrophone).not.toHaveBeenCalled();
-    });
-
-    it('a later try of PC audio still does not request loopback', async () => {
-      await expect(startSource('pc', { source: unavailable })).resolves.toBe(false);
-      expect(mocks.openLoopback).not.toHaveBeenCalled();
-    });
   });
 });

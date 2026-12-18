@@ -89,18 +89,52 @@ describe('display media audio mode', () => {
     expect(await run()).toEqual({ video: SCREEN, audio: 'loopback' });
   });
 
+  it('grants the requesting frame without looking up a screen when videoSource is frame', async () => {
+    const screen = vi.fn(async () => SCREEN);
+    const frame = { parent: null, url: 'file:///overlay/index.html' };
+    let handler!: (
+      request: { frame?: { parent: unknown | null; url?: string } | null },
+      cb: (s: unknown) => void,
+    ) => void;
+    const ses = { setDisplayMediaRequestHandler: vi.fn((h: typeof handler) => (handler = h)) };
+    installDisplayMediaHandler(ses as never, {
+      allowed: (id) => id === OVERLAY,
+      trusted: () => true,
+      ownerOf: () => OVERLAY,
+      screen,
+      audioMode: () => 'loopback',
+      videoSource: () => 'frame',
+    });
+    const granted = await new Promise<unknown>((resolve) => handler({ frame }, resolve));
+    expect(granted).toEqual({ video: frame, audio: 'loopback' });
+    expect(screen).not.toHaveBeenCalled();
+  });
+
+  it('refuses when videoSource throws', async () => {
+    const screen = vi.fn(async () => SCREEN);
+    const { run } = setup({
+      screen,
+      videoSource: () => {
+        throw new Error('boom');
+      },
+    });
+    expect(await run()).toBeNull();
+    expect(screen).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ['darwin', 'arm64', '14.2.0', 'loopback'],
-    ['darwin', 'arm64', '14.1.9', 'unavailable'],
-    ['darwin', 'x64', '15.1.1', 'unavailable'],
-    ['win32', 'x64', '10.0.22631', 'loopback'],
-    ['win32', 'arm64', '', 'loopback'],
-    ['linux', 'x64', '', 'unavailable'],
-    ['linux', 'arm64', '6.8.0', 'unavailable'],
-  ] as const)('host %s %s %s answers %s', (platform, arch, version, expected) => {
+    ['darwin', 'arm64', '14.2.0', 'loopback', 'screen'],
+    ['darwin', 'arm64', '14.1.9', 'unavailable', 'screen'],
+    ['darwin', 'x64', '15.1.1', 'unavailable', 'screen'],
+    ['win32', 'x64', '10.0.22631', 'loopback', 'screen'],
+    ['win32', 'arm64', '', 'loopback', 'screen'],
+    ['linux', 'x64', '', 'loopback', 'frame'],
+    ['linux', 'arm64', '6.8.0', 'loopback', 'frame'],
+  ] as const)('host %s %s %s answers %s with %s video', (platform, arch, version, expected, expectedVideo) => {
     withHost(platform, arch, version, () => {
-      const mode = electronDisplayMedia(() => false, { devOrigin: null, rendererDir: '/tmp/renderer' }).audioMode?.();
-      expect(mode).toBe(expected);
+      const deps = electronDisplayMedia(() => false, { devOrigin: null, rendererDir: '/tmp/renderer' });
+      expect(deps.audioMode?.()).toBe(expected);
+      expect(deps.videoSource?.()).toBe(expectedVideo);
     });
   });
 

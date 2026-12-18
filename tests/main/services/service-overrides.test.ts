@@ -73,13 +73,13 @@ describe('the meeting wiring takes its capture source from the overrides', () =>
   afterEach(() => restoreHost());
 
   it.each([
-    ['arm64', '14.2.1', 'loopback'],
-    ['arm64', '14.1', 'unavailable'],
-    ['x64', '14.2.1', 'unavailable'],
-  ] as const)('darwin %s %s is %s', async (arch, version, source) => {
-    asHost('darwin', arch, version);
+    ['win32', 'x64', '10.0.22631'],
+    ['darwin', 'arm64', '14.2.1'],
+    ['linux', 'x64', '6.8.0'],
+  ] as const)('%s %s %s defaults to loopback', async (platform, arch, version) => {
+    asHost(platform, arch, version);
     const { realMeetingDeps } = await import('../../../src/main/services/meeting/meeting-wiring');
-    expect(realMeetingDeps(unused).captureSource()).toBe(source);
+    expect(realMeetingDeps(unused).captureSource()).toBe('loopback');
   });
 
   it('uses the override when one is given', async () => {

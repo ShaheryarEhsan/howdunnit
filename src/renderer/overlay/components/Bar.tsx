@@ -1,6 +1,5 @@
 import React from 'react';
 import { Icon } from '../../common/design/Icon';
-import { pcAudioUnavailable } from '../../common/host-platform';
 import { STATUS_WORKING } from '../../common/ask-state';
 import type { SourceName } from '../../../shared/audio';
 import type { BarView, SourceControlView } from '../bar-view';
@@ -127,17 +126,15 @@ export function Bar(p: BarProps): React.JSX.Element {
         <span className="bar-state" data-testid="meeting-status" role="status">
           {view.stateWord}
         </span>
-        {!pcAudioUnavailable() && (
-          <SourceControl
-            name="pc"
-            view={view.pc}
-            open={p.devicePanel === 'pc'}
-            onPress={() => p.onSource('pc')}
-            onMenu={() => p.onDevicePanel('pc')}
-            menuRef={p.deviceButtonRefs?.pc}
-            keepFocus={keepFocus}
-          />
-        )}
+        <SourceControl
+          name="pc"
+          view={view.pc}
+          open={p.devicePanel === 'pc'}
+          onPress={() => p.onSource('pc')}
+          onMenu={() => p.onDevicePanel('pc')}
+          menuRef={p.deviceButtonRefs?.pc}
+          keepFocus={keepFocus}
+        />
         <SourceControl
           name="mic"
           view={view.mic}

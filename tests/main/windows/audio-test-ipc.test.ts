@@ -169,17 +169,6 @@ describe('the audio test channels', () => {
     expect(h.state.windowUp).toBe(true);
   });
 
-  it('passes a report that PC audio is not available on this system', async () => {
-    const { testId } = (await start()) as { testId: number };
-    await reportCall(fromTest(), { mic: 1, pc: null, micError: false, pcError: false, pcUnavailable: true });
-    expect(h.state.sent).toEqual([
-      [
-        IPC.evAudioTestStatus,
-        { running: true, testId, mic: 1, pc: null, micError: false, pcError: false, pcUnavailable: true },
-      ],
-    ]);
-  });
-
   it("passes the test window's report to the main window as an event, tagged with the test", async () => {
     const { testId } = (await start()) as { testId: number };
     await reportCall(fromTest(), { mic: 2, pc: null, micError: false, pcError: true, micFellBack: true });

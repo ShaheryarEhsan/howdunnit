@@ -18,6 +18,8 @@ import {
   bootMeetingApp,
   built,
   launchApp,
+  launchFullscreenMacApp,
+  macOnScreenWindows,
   mainPage,
   closeBarWindow,
   expectMeetingOver,
@@ -144,6 +146,61 @@ test.describe('meeting path', () => {
           expect(await main.evaluate(() => window.howdunnit.meetingStatus())).toMatchObject({ state: 'listening' });
         }
       });
+
+      if (process.platform === 'darwin') {
+        await test.step('macOS: the bar stays in the system window list over another app in native full screen', async () => {
+          const fsDir = tempDir('howdunnit-mac-fs-');
+          const otherApp = await launchFullscreenMacApp(fsDir);
+          let otherPid = 0;
+          try {
+            await otherApp.firstWindow();
+            const appPid = await app.evaluate(() => process.pid);
+            otherPid = await otherApp.evaluate(() => process.pid);
+            const barBounds = (await barState(app))!.bounds;
+            await otherApp.evaluate(({ app: otherElectron, BrowserWindow }) => {
+              otherElectron.focus({ steal: true });
+              const win = BrowserWindow.getAllWindows()[0]!;
+              win.show();
+              win.focus();
+              win.setFullScreen(true);
+            });
+            await expect
+              .poll(
+                () =>
+                  otherApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isFullScreen() ?? false),
+                { timeout: 15_000 },
+              )
+              .toBe(true);
+            await expect
+              .poll(
+                () => macOnScreenWindows(fsDir).some((w) => w.pid === otherPid && w.width >= 600 && w.height >= 400),
+                { timeout: 15_000 },
+              )
+              .toBe(true);
+            await bar.waitForTimeout(500);
+            const onScreen = macOnScreenWindows(fsDir);
+            expect(onScreen.some((w) => w.pid === otherPid && w.width >= 600 && w.height >= 400)).toBe(true);
+            expect(
+              onScreen.some(
+                (w) =>
+                  w.pid === appPid &&
+                  w.layer > 0 &&
+                  Math.abs(w.width - barBounds.width) <= 4 &&
+                  Math.abs(w.height - barBounds.height) <= 4,
+              ),
+            ).toBe(true);
+          } finally {
+            await otherApp.close();
+            if (otherPid > 0) {
+              await expect
+                .poll(() => macOnScreenWindows(fsDir).some((w) => w.pid === otherPid), { timeout: 10_000 })
+                .toBe(false)
+                .catch(() => undefined);
+            }
+            removeTempDir(fsDir);
+          }
+        });
+      }
 
       await test.step('the main window cannot start a second meeting or agree to one', async () => {
         const result = await main.evaluate(() =>

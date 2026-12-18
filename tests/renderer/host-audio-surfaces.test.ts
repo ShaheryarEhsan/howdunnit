@@ -15,11 +15,10 @@ import { DEFAULT_SETTINGS } from '../../src/shared/constants';
 import type { MeetingDisclosure, Settings } from '../../src/shared/types';
 
 type Host = 'win32' | 'darwin' | 'linux';
-type Mode = 'loopback' | 'unavailable';
 
-function asHost(platform: Host, mode: Mode): void {
+function asHost(platform: Host): void {
   (globalThis as { window?: unknown }).window = {
-    howdunnit: { hostPlatform: () => platform, pcAudioMode: () => mode },
+    howdunnit: { hostPlatform: () => platform },
   };
 }
 
@@ -70,29 +69,16 @@ function startHtml(): string {
   );
 }
 
-function expectAutoAnswerOff(html: string, id: string): void {
-  expect(tag(html, id)).toContain('aria-checked="false"');
-  expect(tag(html, id)).toContain('aria-disabled="true"');
-  expect(html).toContain('data-testid="auto-answer-unavailable"');
-}
-
 function expectAutoAnswerOn(html: string, id: string): void {
   expect(tag(html, id)).toContain('aria-checked="true"');
   expect(tag(html, id)).not.toContain('aria-disabled');
-  expect(html).not.toContain('data-testid="auto-answer-unavailable"');
 }
 
-describe('automatic answers follow whether this host can hear the other side', () => {
-  const hosts: Array<[Host, Mode]> = [
-    ['win32', 'loopback'],
-    ['darwin', 'loopback'],
-    ['darwin', 'unavailable'],
-    ['linux', 'unavailable'],
-  ];
+describe('automatic answers stay available on every supported host', () => {
+  const hosts: Host[] = ['win32', 'darwin', 'linux'];
 
-  it.each(hosts)('%s %s keeps the start screen, settings and the bar menu aligned', (platform, mode) => {
-    asHost(platform, mode);
-    const off = mode === 'unavailable';
+  it.each(hosts)('%s keeps the start screen, settings and the bar menu enabled', (platform) => {
+    asHost(platform);
     const start = startHtml();
     const meetings = render(
       React.createElement(MeetingsSection, { settings: settings(true), update: async () => undefined }),
@@ -117,21 +103,14 @@ describe('automatic answers follow whether this host can hear the other side', (
         onClose: noop,
       }),
     );
-    if (off) {
-      expectAutoAnswerOff(start, 'meeting-auto-answer');
-      expectAutoAnswerOff(meetings, 'auto-answer');
-      expectAutoAnswerOff(barSection, 'auto-answer');
-      expectAutoAnswerOff(menu, 'menu-auto-answer');
-    } else {
-      expectAutoAnswerOn(start, 'meeting-auto-answer');
-      expectAutoAnswerOn(meetings, 'auto-answer');
-      expectAutoAnswerOn(barSection, 'auto-answer');
-      expectAutoAnswerOn(menu, 'menu-auto-answer');
-    }
+    expectAutoAnswerOn(start, 'meeting-auto-answer');
+    expectAutoAnswerOn(meetings, 'auto-answer');
+    expectAutoAnswerOn(barSection, 'auto-answer');
+    expectAutoAnswerOn(menu, 'menu-auto-answer');
   });
 });
 
-describe('the bar hides pc audio when this host cannot capture it', () => {
+describe('the bar shows both audio controls on every supported host', () => {
   const input = (): BarInput => ({
     meeting: {
       state: 'listening',
@@ -183,15 +162,10 @@ describe('the bar hides pc audio when this host cannot capture it', () => {
     );
   }
 
-  it.each([
-    ['win32', 'loopback', true],
-    ['darwin', 'loopback', true],
-    ['darwin', 'unavailable', false],
-    ['linux', 'unavailable', false],
-  ] as const)('%s %s shows the pc control: %s', (platform, mode, shown) => {
-    asHost(platform, mode);
+  it.each(['win32', 'darwin', 'linux'] as const)('%s shows the pc and mic controls', (platform) => {
+    asHost(platform);
     const html = barHtml();
-    expect(tag(html, 'pc-control') !== '').toBe(shown);
+    expect(tag(html, 'pc-control') !== '').toBe(true);
     expect(tag(html, 'mic-control') !== '').toBe(true);
   });
 });
@@ -202,7 +176,7 @@ describe('wording that names the computer', () => {
     ['darwin', 'Follow system', 'this Mac'],
     ['linux', 'Follow system', 'this PC'],
   ] as const)('%s names the theme and Ollama for that computer', (platform, theme, hint) => {
-    asHost(platform, platform === 'linux' ? 'unavailable' : 'loopback');
+    asHost(platform);
     const appearance = render(
       React.createElement(AppearanceSection, {
         settings: settings(),
@@ -216,7 +190,7 @@ describe('wording that names the computer', () => {
   });
 
   it('hides the screen-share switch on linux and does not name Windows capture exclusion on a Mac', () => {
-    asHost('linux', 'unavailable');
+    asHost('linux');
     const linux = render(
       React.createElement(ScreenShareSwitch, {
         checked: true,
@@ -226,7 +200,7 @@ describe('wording that names the computer', () => {
     );
     expect(tag(linux, 'screen-share-hiding')).toContain('data-state="unavailable"');
     expect(linux).not.toMatch(/Windows/);
-    asHost('darwin', 'loopback');
+    asHost('darwin');
     const mac = render(
       React.createElement(ScreenShareSwitch, {
         checked: true,
@@ -236,7 +210,7 @@ describe('wording that names the computer', () => {
     );
     expect(tag(mac, 'screen-share-hiding')).toContain('data-state="partial"');
     expect(mac).not.toMatch(/Windows capture exclusion/);
-    asHost('win32', 'loopback');
+    asHost('win32');
     const windows = render(
       React.createElement(ScreenShareSwitch, {
         checked: true,

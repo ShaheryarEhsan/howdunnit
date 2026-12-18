@@ -3,7 +3,6 @@ import { LISTEN_UNREACHABLE_SENTENCE } from '../../../shared/account-reasons';
 import { listensThroughAccount } from '../../../shared/account-listening';
 import { IPC } from '../../../shared/ipc-contract';
 import { isMeetingRunning } from '../../../shared/meeting-state';
-import { sharedPcAudioMode } from '../../platform/pc-audio-host';
 import { DEEPGRAM } from '../../../shared/stt-providers';
 import type { CaptureSource, MeetingEnded } from '../../../shared/types';
 import { getMainWindow, hideMainWindow } from '../../windows/main-window';
@@ -50,11 +49,6 @@ const listensNow = (): boolean => listensThroughAccount(settings().get().llm.pro
 const sttProviderNow = (o: MeetingOverrides) =>
   getSttProvider(o.sttProviderId ?? (listensNow() ? DEEPGRAM.id : settings().get().stt.provider));
 
-/** Loopback when this host can capture it, or when the supplied source is PC audio the bar should show. */
-function hearsLoopback(source: CaptureSource | undefined): boolean {
-  return sharedPcAudioMode(source) === 'loopback';
-}
-
 /**
  * What the before-you-start screen and the agreement are written from, read from the settings as they are now: the three switches, the
  * transcription provider (the test build's one when it is given), the one provider answers go to, and whether a key is stored.
@@ -78,7 +72,7 @@ function liveInputs(notes: () => Pick<NotesService, 'llmGap'>, o: MeetingOverrid
     // The same conditions `warmAnswerCache` checks first: the provider caches prompts and a model is chosen.
     warmsCache: cachesPrompt && s.llm.model.trim() !== '',
     microphone: s.meeting.microphone,
-    autoAnswer: hearsLoopback(o.captureSource) && s.meeting.autoAnswer,
+    autoAnswer: s.meeting.autoAnswer,
     hideFromScreenShare: s.meeting.hideFromScreenShare,
     sttProviderId: stt.id,
     sttName: stt.name,
@@ -86,7 +80,6 @@ function liveInputs(notes: () => Pick<NotesService, 'llmGap'>, o: MeetingOverrid
     destination: answerDestination(s.llm),
     hasKey: listensNow() || !stt.needsApiKey || getSecret(stt.id) !== null,
     blocked: notes().llmGap()?.sentence ?? null,
-    hearsSystemAudio: hearsLoopback(o.captureSource),
     platform: process.platform,
   };
 }
@@ -163,7 +156,7 @@ export function realMeetingDeps(
       agreements.clear();
       meetingEndHook(windows)(end);
     },
-    captureSource: () => o.captureSource ?? (hearsLoopback(o.captureSource) ? 'loopback' : 'unavailable'),
+    captureSource: () => o.captureSource ?? 'loopback',
     windowChars: () => settings().get().transcript.windowChars,
     emitState: (s) => sendToOverlay(IPC.evMeetingState, s),
     emitTranscript: (t) => sendToOverlay(IPC.evMeetingTranscript, t),
@@ -182,7 +175,7 @@ export function realMeetingDeps(
       callContext.clear();
       endMeetingAnswer();
     },
-    autoAnswer: () => hearsLoopback(o.captureSource) && settings().get().meeting.autoAnswer,
+    autoAnswer: () => settings().get().meeting.autoAnswer,
     // The question call goes out from main, to the answers provider, on its fast model; the service decides when. The project is
     // the meeting's own (the service passes it), never the active project as the settings have it now.
     questionCall: (call, signal) => {

@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
     win: null as ReturnType<typeof makeWin> | null,
     visible: true,
     minimized: false,
+    focused: false,
     bounds: { x: 0, y: 0, width: 0, height: 0 },
     extraWidth: 0,
     failNextBounds: false,
@@ -43,6 +44,8 @@ const h = vi.hoisted(() => {
       setOpacity: () => log('opacity'),
       show: () => {
         state.minimized = false;
+        state.visible = true;
+        state.focused = true;
         log('show');
       },
       showInactive: () => {
@@ -52,6 +55,7 @@ const h = vi.hoisted(() => {
       },
       restore: () => {
         state.minimized = false;
+        state.focused = true;
         log('restore');
       },
       close: () => log('close'),
@@ -62,8 +66,14 @@ const h = vi.hoisted(() => {
       isVisible: () => state.visible,
       isMinimized: () => state.minimized,
       setFocusable: (b: boolean) => log(`focusable:${b}`),
-      focus: () => log('focus'),
-      blur: () => log('blur'),
+      focus: () => {
+        state.focused = true;
+        log('focus');
+      },
+      blur: () => {
+        state.focused = false;
+        log('blur');
+      },
       setSkipTaskbar: (b: boolean) => log(`skipTaskbar:${b}`),
       // Windows reports a width larger than the one it was given on a scaled display.
       getBounds: () => ({ ...state.bounds, width: state.bounds.width + state.extraWidth }),
@@ -317,12 +327,17 @@ describe('overlay guard lines', () => {
     expect(focusable()).toEqual(['focusable:false']);
   });
 
-  it('a hidden bar is shown inactive when the meeting starts', () => {
+  it('a hidden bar comes back visible, not minimized, and without taking focus when the meeting starts', () => {
     overlay.createOverlay({}, WORK, screen, SHOWN);
     h.state.visible = false;
+    h.state.focused = false;
     h.state.calls.length = 0;
     overlay.setOverlayMeetingActive(true);
-    expect(h.state.calls).toEqual(['showInactive', 'blur']);
+    expect(h.state.visible).toBe(true);
+    expect(h.state.minimized).toBe(false);
+    expect(h.state.focused).toBe(false);
+    expect(h.state.calls).not.toContain('restore');
+    expect(h.state.calls).not.toContain('blur');
   });
 
   it('a minimized bar comes back while the meeting listens, and a hidden one is shown without focus', () => {
@@ -409,13 +424,17 @@ describe('overlay guard lines', () => {
     }
   });
 
-  it('a minimized bar is restored, not merely shown, when the meeting starts', () => {
+  it('a minimized bar comes back visible, not minimized, and without stealing focus when the meeting starts', () => {
     overlay.createOverlay({}, WORK, screen, SHOWN);
     h.state.minimized = true;
+    h.state.focused = false;
     h.state.calls.length = 0;
     overlay.setOverlayMeetingActive(true);
-    expect(h.state.calls).toEqual(['restore', 'blur']);
+    expect(h.state.visible).toBe(true);
     expect(h.state.minimized).toBe(false);
+    expect(h.state.focused).toBe(false);
+    expect(h.state.calls).not.toContain('restore');
+    expect(h.state.calls).not.toContain('blur');
   });
 
   it('does not put a minimized window back on the skip-taskbar list after a focus change', () => {

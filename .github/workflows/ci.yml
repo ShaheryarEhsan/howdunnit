@@ -159,6 +159,74 @@ jobs:
       - name: The installed deb keeps the sandbox on
         run: scripts/ci-linux-installed-sandbox.sh
 
+  ubuntu-audio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install PipeWire, Xvfb, and session keyring
+        run: sudo apt-get update && sudo apt-get install -y xvfb gnome-keyring dbus-x11 libsecret-1-0 pipewire pipewire-pulse wireplumber pulseaudio-utils
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - name: Real PipeWire PC audio loopback
+        run: |
+          export XDG_RUNTIME_DIR="/tmp/howdunnit-audio-runtime-$(id -u)"
+          rm -rf "$XDG_RUNTIME_DIR"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          unset DBUS_SESSION_BUS_ADDRESS
+          unset DBUS_SESSION_BUS_PID
+          eval "$(dbus-launch --sh-syntax)"
+          eval "$(echo 'keyring' | gnome-keyring-daemon --replace --unlock --components=secrets --daemonize)"
+          export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-GNOME}"
+          export DESKTOP_SESSION="${DESKTOP_SESSION:-gnome}"
+          pipewire >/tmp/pipewire.log 2>&1 &
+          pw_pid=$!
+          wireplumber >/tmp/wireplumber.log 2>&1 &
+          wp_pid=$!
+          pipewire-pulse >/tmp/pipewire-pulse.log 2>&1 &
+          pwp_pid=$!
+          cleanup() {
+            kill "$pwp_pid" "$wp_pid" "$pw_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 40); do
+            if pactl info >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.25
+          done
+          if [ "$ready" != 1 ]; then
+            cat /tmp/pipewire.log /tmp/wireplumber.log /tmp/pipewire-pulse.log || true
+            exit 1
+          fi
+          pactl load-module module-null-sink sink_name=howdunnit_null sink_properties=device.description=HowdunnitNull
+          pactl set-default-sink howdunnit_null
+          for _ in $(seq 1 20); do
+            if [ "$(pactl get-default-sink 2>/dev/null || true)" = "howdunnit_null" ]; then
+              break
+            fi
+            sleep 0.25
+          done
+          pactl info
+          pactl list short sources
+          # Mirror a packaged Wayland session relaunched on XWayland so display-media cannot rely on a desktop portal.
+          export XDG_SESSION_TYPE=wayland
+          export WAYLAND_DISPLAY=wayland-0
+          xvfb-run -a npx playwright test tests/e2e/loopback.spec.ts --reporter=list
+        env:
+          HOWDUNNIT_LOOPBACK: '1'
+          HOWDUNNIT_REQUIRE_KEYSTORE: '1'
+          HOWDUNNIT_PASSWORD_STORE: gnome-libsecret
+
   ubuntu-arm64:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
