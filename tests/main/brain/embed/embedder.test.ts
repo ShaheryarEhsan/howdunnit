@@ -68,14 +68,61 @@ const windowsArm64Vectors = [
   'e2ca89586e99881619718e0d3f1adc82f894d22401c2365eca5ba60cc7325de2',
   '80135137decc43e85d8eab52ddf49864ac94c964b993e31a1aff931300e9fa9c',
 ];
-// No saved list on macOS or linux/arm64: those vectors were not recorded, and they can differ the way Windows arm64 does.
-// The determinism tests above still run there. This skip is only the hash comparison.
-const savedVectors =
-  process.platform === 'win32' && process.arch === 'arm64'
-    ? windowsArm64Vectors
-    : process.arch === 'x64' && (process.platform === 'win32' || process.platform === 'linux')
-      ? windowsX64Vectors
-      : null;
+const macArm64Vectors = [
+  '0da5aa34629a57894c1341b9450424dcb71bf353372f07a6c43cfa6356518d33',
+  'b61feb2120e3b6d60c7b69853e1f080a8f57a9c7b62ac6e5e8d52b38d97d5783',
+  '2a8c9c5f380ea9bd11dfba2d3a43caa1aac3dbbcc4e37e20d7940fbfeea8a2cb',
+  '8081feec445f6aec934779b7f7b75c27d78336436f2f1217576d7ed341835372',
+  '31741702e2af397c3f122b92361d5ebc7fa5a51866be822518c488c5bfd5d628',
+  '02196510cecf7e22542251e23f4e0dc59012264959cd0a039f2763a4f77f7165',
+  '0d6e8bbc8c3cd9862931ce7c786300337deaf296fd88f014ea1fb397a048c0c2',
+  '8b25835187ee3ffdacb72943a1fb95219c8de258f2316e440cbe7a9a60d471ba',
+  '501fb65f7722fc7b893c11e9720995612521c45ed13d285c96c9e422a2e4a340',
+  '7d89b5d0e294640e621ecd1cc20da835995300032054b8d6f43491c5224e07dc',
+  '2433293eb16702ac7282c04e5383a6fa4cfa41f305ab66ec7ff50c9696070898',
+  '6b68f3c0ada8986c453618f87a03a4ad5f109d81919b1156d4ec2993e5dc6fd2',
+  'a8aa62558e78036667da7788d155d033245f25bd0cbe5b3eefc2d3282fbff41f',
+  'd57ad4f26108431a6740ab96ac3f6e86f0eefe819cba7fe3dd988925097a0e22',
+  '06c4627053c20d73a44243f6c35798853a5dc8437b9e8212a16cd53fa308c959',
+  '39c200951e0ba8580050dffb3119066471b7cac4547726b6a69aecccb08561c6',
+  'fff722d3be33e2f462dd9911725439b7dcc1ee29d5c3baa21c17e1324af5eef3',
+  'e9ac1a1944471efacbb941e8af3f9e2fc16aecdb50cfb56bfca7c58589615f16',
+  'a4d7bc3e0a494933de36f5fac46e60cc0de72d4baf8c08d2c05449a283268abc',
+  'd47f765b560ea70173236776e93e24d7f7a748b19bfa0400d3614e31b1797818',
+];
+const linuxArm64Vectors = [
+  '555d96a17feb099bb5751b95abbfba0ec4f3a510f261e3e3592e633506e9f7c1',
+  '3e1fd966997bfee0a964e5ad9e99ae816fbe0ed37bfbcda699e1019b2caf7691',
+  '4ceb303bf173a4bd5520cd6106b19102783ea527d19da03d76f8a811b3045c75',
+  '82188abc2c452c4050e67194736169356331799e2e20b95ce5a2b1550f59db94',
+  '7d39cabbd5f1ffc1fa056d50434f00cbe274062690daf7b1a3ad12a7679512b2',
+  '0fadd100f2debd760a12ba04e0b5dc90fa2391e165d2f8cd54aa7a7bfd8fcf0e',
+  'ebb670170795216ada70bdad51095be4f67a808a6cb8c45ed98d666dd8aa034e',
+  '026956068399479eaa02592be2363363964a457eed8bf63cec81ac6f37d1b642',
+  '1c1c85700d326068a0b9254d9aac50d28111a83c86c54cf793eacc271178418e',
+  '14808b516fdabbce6c8a61e96eec96df0465b03ae841df9a20277751d169e406',
+  'c81b35266c4a758d1f6f78a1f4168e7eb095dd5695e3630a3c31ac448c22a002',
+  '5f3ff85e0d5e3a3ba7d139b7c3c6ce0d31da71812a3c6ae2a7843082d35b3fc9',
+  'eade55d7abc8e8a5f282559e7a2da5e3de2a99479a78082b05eb6db52bff2d2c',
+  '1920cd61a86d384c9de92dbc812c05c8784ad00014a04b778b7689f03113493a',
+  'c59f5a79fe1940055186c84ee9a0b5b556c771614765c3e95959b92c744d381e',
+  'a06bb2fc3f66f6bc4412605cdce9113a8fc999a4c649517ec1d343e838c325e9',
+  '6e945e658bd392eeedc069901f0aff0f5c7f74f2ed2399b1a631d71e8b3d196c',
+  'e3b5bbc0f4bb1dd84da3da4efb686b3f5c0224fe2c8d21863456f65f8a2fc485',
+  '74c67677366e94414b7d455452989bc50ce61827ada1ac2ef49907e0555c38e3',
+  'f8c02dcafe6b807f8cfdbfa48d8374d7d41593eb81d4b0936ff45536bbb344a0',
+];
+// One saved list per platform and architecture. Linux x64 matches the Windows x64 list; the three arm64 lists all differ.
+// A platform missing from this map fails the test, which prints the hashes it computed, to copy from a CI log.
+const savedVectorsByPlatform: Record<string, string[]> = {
+  'win32-x64': windowsX64Vectors,
+  'linux-x64': windowsX64Vectors,
+  'win32-arm64': windowsArm64Vectors,
+  'darwin-arm64': macArm64Vectors,
+  'linux-arm64': linuxArm64Vectors,
+};
+const platformKey = `${process.platform}-${process.arch}`;
+const savedVectors: string[] | undefined = savedVectorsByPlatform[platformKey];
 const sha256 = (file: string): string =>
   createHash('sha256')
     .update(readFileSync(join(modelDir, file)))
@@ -239,15 +286,17 @@ describe('embedder', () => {
     }
   }, 60_000);
 
-  it.skipIf(savedVectors === null)(
-    'matches the saved v0.3.0 vectors for the twenty fixed passages',
-    async () => {
-      const hashes = [];
-      for (const passage of fixedPassages) hashes.push(vectorSha(await embedder.embed(passage, 'passage')));
-      expect(hashes).toEqual(savedVectors);
-    },
-    30_000,
-  );
+  it('matches the saved v0.3.0 vectors for the twenty fixed passages', async () => {
+    const hashes = [];
+    for (const passage of fixedPassages) hashes.push(vectorSha(await embedder.embed(passage, 'passage')));
+    if (!savedVectors || savedVectors.length === 0) {
+      const lines = hashes.map((h) => `  '${h}',`).join('\n');
+      expect.fail(
+        `No saved vectors for ${platformKey}. Computed on this platform; save them as its list:\n[\n${lines}\n]`,
+      );
+    }
+    expect(hashes).toEqual(savedVectors);
+  }, 30_000);
 
   it('rejects when the model folder does not exist', async () => {
     await expect(loadEmbedder(join(modelDir, 'no-such-folder'))).rejects.toThrow();
