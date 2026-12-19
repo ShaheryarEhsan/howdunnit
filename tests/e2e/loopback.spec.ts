@@ -2,7 +2,7 @@
 // removed -> worklet -> audio channel -> main -> answer in the overlay. The speech service is the fake (it hears "loud audio"
 // and returns scripted turns), so this costs nothing. On Linux CI it runs against a real PipeWire null sink with a tone played
 // through `paplay` (and verifies silence produces no turn); on Windows it needs speakers and runs only when HOWDUNNIT_LOOPBACK=1.
-import { expect, test } from '@playwright/test';
+import { expect, test, type ElectronApplication } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,6 +15,7 @@ import {
   indexFixture,
   launchApp,
   mainPage,
+  openStartScreen,
   overlayFocusable,
   startMeeting,
   pressEnd,
@@ -47,6 +48,25 @@ function writeToneWav(filePath: string, seconds = 4, freqHz = 440, sampleRate = 
   writeFileSync(filePath, buf);
 }
 
+/** The built app with the real loopback grant. On Linux under Xvfb or XWayland it runs on X11 even when WAYLAND_DISPLAY is set, as a packaged Wayland launch does after its relaunch. */
+async function launchLoopbackApp(base: string): Promise<ElectronApplication> {
+  const fx = createFixtureProject(join(base, 'fixture'));
+  const userData = join(base, 'userData');
+  mkdirSync(userData, { recursive: true });
+  const extraArgs = process.platform === 'linux' && process.env.DISPLAY ? ['--ozone-platform=x11'] : [];
+  return launchApp(
+    userData,
+    {
+      HOWDUNNIT_E2E: '1',
+      HOWDUNNIT_E2E_AUDIO: 'loopback',
+      HOWDUNNIT_E2E_PICK_FOLDER: fx.project,
+      CLAUDE_CONFIG_DIR: fx.claudeDir,
+    },
+    appRoot,
+    extraArgs,
+  );
+}
+
 test.describe('real loopback (needs a sound device)', () => {
   test.skip(process.env.HOWDUNNIT_LOOPBACK !== '1', 'set HOWDUNNIT_LOOPBACK=1 on a PC with a sound device');
   test.skip(!built, 'run `npm run build` first');
@@ -54,22 +74,7 @@ test.describe('real loopback (needs a sound device)', () => {
   test('a sound played on this PC reaches main through the sandboxed bar, and Answer answers', async () => {
     test.setTimeout(180_000);
     const base = tempDir('howdunnit-loopback-');
-    const fx = createFixtureProject(join(base, 'fixture'));
-    const userData = join(base, 'userData');
-    mkdirSync(userData, { recursive: true });
-    // On Linux with Xvfb/XWayland, force X11 even when WAYLAND_DISPLAY is set to mirror a packaged Wayland relaunch.
-    const extraArgs = process.platform === 'linux' && process.env.DISPLAY ? ['--ozone-platform=x11'] : [];
-    const app = await launchApp(
-      userData,
-      {
-        HOWDUNNIT_E2E: '1',
-        HOWDUNNIT_E2E_AUDIO: 'loopback',
-        HOWDUNNIT_E2E_PICK_FOLDER: fx.project,
-        CLAUDE_CONFIG_DIR: fx.claudeDir,
-      },
-      appRoot,
-      extraArgs,
-    );
+    const app = await launchLoopbackApp(base);
     try {
       const main = await mainPage(app);
       await indexFixture(main);
@@ -138,6 +143,29 @@ test.describe('real loopback (needs a sound device)', () => {
       expect(await overlayFocusable(app)).toBe(false); // answering did not make the overlay take focus
       await pressEnd(overlay);
       await expectMeetingOver(app, main);
+    } finally {
+      await app.close();
+      removeTempDir(base);
+    }
+  });
+
+  test('the audio check hears its own chime through the hidden window on this PC', async () => {
+    test.skip(
+      process.platform !== 'linux',
+      'needs the chime to come back through a real sink; elsewhere a person checks it with speakers',
+    );
+    test.setTimeout(120_000);
+    const base = tempDir('howdunnit-loopback-check-');
+    const app = await launchLoopbackApp(base);
+    try {
+      const main = await mainPage(app);
+      await indexFixture(main);
+      await openStartScreen(main);
+      // The check plays a chime as soon as PC audio is open. Hearing it means the chime went out through the default
+      // sink (the PipeWire null sink here) and came back in through the hidden window's capture; nothing else plays.
+      await main.getByTestId('audio-test-toggle').click();
+      await expect(main.getByTestId('audio-heard-pc')).toBeVisible({ timeout: 30_000 });
+      await main.getByTestId('audio-test-toggle').click();
     } finally {
       await app.close();
       removeTempDir(base);
