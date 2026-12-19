@@ -54,6 +54,7 @@ export function launchApp(
   userData: string,
   extraEnv: Record<string, string> = {},
   entry: string = appRoot,
+  extraArgs: string[] = [],
 ): Promise<ElectronApplication> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
@@ -74,9 +75,73 @@ export function launchApp(
   const cursorHome = join(userData, 'e2e-cursor-default');
   mkdirSync(cursorHome, { recursive: true });
   return electron.launch({
-    args: [entry, `--user-data-dir=${userData}`],
+    args: [entry, `--user-data-dir=${userData}`, ...extraArgs],
     cwd: userData,
     env: { ...env, ...gate, HOWDUNNIT_E2E_CURSOR_DIR: cursorHome, ...extraEnv },
+  });
+}
+
+export interface MacOnScreenWindow {
+  pid: number;
+  layer: number;
+  width: number;
+  height: number;
+}
+
+const MAC_WINDOW_LIST_SWIFT = [
+  'import CoreGraphics',
+  'import Foundation',
+  'let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []',
+  'var rows: [[String: Any]] = []',
+  'for w in info {',
+  '  let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.intValue ?? 0',
+  '  let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0',
+  '  let bounds = w[kCGWindowBounds as String] as? [String: Any] ?? [:]',
+  '  let width = (bounds["Width"] as? NSNumber)?.doubleValue ?? 0',
+  '  let height = (bounds["Height"] as? NSNumber)?.doubleValue ?? 0',
+  '  rows.append(["pid": pid, "layer": layer, "width": width, "height": height])',
+  '}',
+  'let data = try JSONSerialization.data(withJSONObject: rows)',
+  'try FileHandle.standardOutput.write(contentsOf: data)',
+].join('\n');
+
+/** On macOS, queries CGWindowListCopyWindowInfo for the windows currently on screen. */
+export function macOnScreenWindows(workDir: string): MacOnScreenWindow[] {
+  const bin = join(workDir, 'window-list');
+  if (!existsSync(bin)) {
+    const script = join(workDir, 'window-list.swift');
+    writeFileSync(script, MAC_WINDOW_LIST_SWIFT);
+    execFileSync('swiftc', [script, '-o', bin], { encoding: 'utf8', timeout: 60_000 });
+  }
+  const out = execFileSync(bin, [], { encoding: 'utf8', timeout: 15_000 });
+  return JSON.parse(out) as MacOnScreenWindow[];
+}
+
+/** Launches a separate Electron app with one regular window that can enter native macOS full screen. */
+export function launchFullscreenMacApp(workDir: string): Promise<ElectronApplication> {
+  const hostDir = join(workDir, 'host');
+  const userData = join(workDir, 'userData');
+  mkdirSync(hostDir, { recursive: true });
+  mkdirSync(userData, { recursive: true });
+  writeFileSync(join(hostDir, 'package.json'), JSON.stringify({ name: 'fullscreen-host', main: 'index.js' }));
+  writeFileSync(
+    join(hostDir, 'index.js'),
+    [
+      "const { app, BrowserWindow } = require('electron');",
+      'app.whenReady().then(() => {',
+      '  const win = new BrowserWindow({ width: 800, height: 600, show: true, fullscreenable: true });',
+      "  win.loadURL('data:text/html,<h1>Fullscreen host</h1>');",
+      '});',
+    ].join('\n'),
+  );
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && k !== 'ELECTRON_RUN_AS_NODE' && k !== 'ELECTRON_RENDERER_URL') env[k] = v;
+  }
+  return electron.launch({
+    args: [hostDir, `--user-data-dir=${userData}`],
+    cwd: workDir,
+    env,
   });
 }
 
@@ -119,6 +184,7 @@ export interface BarState {
   focusable: boolean | undefined;
   minimized: boolean;
   minimizable: boolean;
+  visibleOnAllWorkspaces: boolean;
   bounds: { x: number; y: number; width: number; height: number };
 }
 
@@ -168,6 +234,7 @@ export function barState(app: ElectronApplication): Promise<BarState | null> {
     focusable: (win as unknown as { isFocusable?: () => boolean }).isFocusable?.(),
     minimized: win.isMinimized(),
     minimizable: win.isMinimizable(),
+    visibleOnAllWorkspaces: win.isVisibleOnAllWorkspaces(),
     bounds: win.getBounds(),
   }));
 }

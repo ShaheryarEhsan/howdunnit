@@ -1,6 +1,8 @@
 // What the bar shows, worked out from the page's store as plain values, so each rule can be tested without a window.
 
 import type { MeetingNoticeCode, SourceName } from '../../shared/audio';
+import { systemAudioName } from '../../shared/platform';
+import { rendererPlatform } from '../common/host-platform';
 import { barSettingsView, type BarSettings } from '../../shared/bar-settings';
 import { DEFAULT_SETTINGS } from '../../shared/constants';
 import { isMeetingRunning } from '../../shared/meeting-state';
@@ -59,24 +61,30 @@ export interface SourceControlView {
   menuDisabled: boolean;
 }
 
-const NAMES: Record<SourceName, Record<SourceState, string>> = {
-  pc: {
-    on: 'Switch PC audio off',
-    off: 'Switch PC audio on',
-    unavailable: 'Try PC audio again',
-    starting: 'PC audio is not ready yet',
-  },
-  mic: {
-    on: 'Switch microphone off',
-    off: 'Switch microphone on',
-    unavailable: 'Try the microphone again',
-    starting: 'The microphone is not ready yet',
-  },
+const MIC_NAMES: Record<SourceState, string> = {
+  on: 'Switch microphone off',
+  off: 'Switch microphone on',
+  unavailable: 'Try the microphone again',
+  starting: 'The microphone is not ready yet',
 };
+
+function sourceNames(platform: string): Record<SourceName, Record<SourceState, string>> {
+  const audio = systemAudioName(platform);
+  return {
+    pc: {
+      on: `Switch ${audio} off`,
+      off: `Switch ${audio} on`,
+      unavailable: `Try ${audio} again`,
+      starting: `${audio} is not ready yet`,
+    },
+    mic: MIC_NAMES,
+  };
+}
 
 export function sourceControl(m: MeetingStatus, failed: CaptureFailed, name: SourceName): SourceControlView {
   const state = sourceState(m, failed, name);
-  const text = NAMES[name][state];
+  const platform = rendererPlatform();
+  const text = sourceNames(platform)[name][state];
   const locked = state === 'starting';
   return {
     state,
@@ -84,7 +92,7 @@ export function sourceControl(m: MeetingStatus, failed: CaptureFailed, name: Sou
     title: text,
     disabled: locked,
     crossed: state !== 'on' && state !== 'starting',
-    menuLabel: name === 'pc' ? 'PC audio device' : 'Choose microphone',
+    menuLabel: name === 'pc' ? `${systemAudioName(platform)} device` : 'Choose microphone',
     menuDisabled: locked,
   };
 }

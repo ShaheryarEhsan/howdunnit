@@ -103,8 +103,14 @@ describe('the audio test channels', () => {
   });
 
   it('keeps a device id out of a test that has no microphone', async () => {
-    await start(fromMain(), { microphone: false, micDeviceId: 'abc' });
-    expect(h.state.opened).toEqual([{ microphone: false, micDeviceId: null }]);
+    const saved = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
+    try {
+      await start(fromMain(), { microphone: false, micDeviceId: 'abc' });
+      expect(h.state.opened).toEqual([{ microphone: false, micDeviceId: null }]);
+    } finally {
+      if (saved) Object.defineProperty(process, 'platform', saved);
+    }
   });
 
   it('ends on request: the window is destroyed and nobody is told', async () => {

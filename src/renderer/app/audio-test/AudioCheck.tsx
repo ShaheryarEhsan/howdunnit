@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useId, useReducer, useRef } from 'react';
 import type { SavedMicrophone } from '../../common/devices';
 import { useMicrophones } from './microphones';
+import { rendererPlatform } from '../../common/host-platform';
+import { hostPlatformOf, systemAudioName } from '../../../shared/platform';
 import { Mark } from '../../common/design/Icon';
 import { Success } from '../../common/Success';
 import type { Settings } from '../../../shared/types';
@@ -34,6 +36,26 @@ export const AUDIO_CHECK_WORDS = {
   fellBack: 'The saved microphone was not found, so the default one is listening.',
 } as const;
 
+type AudioCheckWords = { [K in keyof typeof AUDIO_CHECK_WORDS]: string };
+
+/** macOS names Mac audio and the Mac default. Every other host keeps the Windows sentences. */
+function audioCheckWords(platform: string): AudioCheckWords {
+  const audio = systemAudioName(platform);
+  return {
+    ...AUDIO_CHECK_WORDS,
+    pc: audio,
+    defaultMic:
+      hostPlatformOf(platform) === 'darwin'
+        ? 'Mac default'
+        : hostPlatformOf(platform) === 'linux'
+          ? 'System default'
+          : AUDIO_CHECK_WORDS.defaultMic,
+    pcHeard: `${audio} heard`,
+    pcAnySound: `Play any sound to check ${audio}.`,
+    pcError: `${audio} could not be opened.`,
+  };
+}
+
 export interface AudioCheckViewProps {
   state: AudioTestState;
   /** The screen's microphone switch. Off: the test covers PC audio only and the list is not shown. */
@@ -63,6 +85,7 @@ function LevelMeter({ level, testId }: { level: number; testId: string }): React
 }
 
 function SourceRow(p: {
+  words: AudioCheckWords;
   name: TestSource;
   source: SourceState;
   heard: string;
@@ -70,7 +93,7 @@ function SourceRow(p: {
   instruction: string;
   control?: { id: string; node: React.ReactNode };
 }): React.JSX.Element {
-  const label = p.name === 'pc' ? AUDIO_CHECK_WORDS.pc : AUDIO_CHECK_WORDS.mic;
+  const label = p.name === 'pc' ? p.words.pc : p.words.mic;
   return (
     <li className="audio-check__row" data-testid={`audio-check-${p.name}`} data-status={p.source.status}>
       {p.control ? (
@@ -105,23 +128,25 @@ function SourceRow(p: {
 export function AudioCheckView(p: AudioCheckViewProps): React.JSX.Element {
   const selectId = useId();
   const { state } = p;
+  const words = audioCheckWords(rendererPlatform());
   const running = state.phase !== 'idle';
-  // The list is every microphone Windows has. A saved one that is not plugged in is not offered; the choice then reads Windows default.
+  // The list is every microphone the host has. A saved one that is not plugged in is not offered; the choice then reads the default.
   const current = state.micFellBack ? DEFAULT_VALUE : (p.savedMic?.id ?? DEFAULT_VALUE);
-  const pcInstruction = state.pcChimeMissed ? AUDIO_CHECK_WORDS.pcAnySound : AUDIO_CHECK_WORDS.pcChime;
+  const pcInstruction = state.pcChimeMissed ? words.pcAnySound : words.pcChime;
   return (
     <section className="audio-check" data-testid="audio-check" aria-labelledby={`${selectId}-h`}>
       <h2 id={`${selectId}-h`} className="label audio-check__heading">
-        {AUDIO_CHECK_WORDS.heading}
+        {words.heading}
       </h2>
       <ul className="audio-check__rows">
         {p.microphone && (
           <SourceRow
+            words={words}
             name="mic"
             source={state.mic}
-            heard={AUDIO_CHECK_WORDS.micHeard}
-            error={AUDIO_CHECK_WORDS.micError}
-            instruction={AUDIO_CHECK_WORDS.micInstruction}
+            heard={words.micHeard}
+            error={words.micError}
+            instruction={words.micInstruction}
             control={{
               id: selectId,
               node: (
@@ -135,7 +160,7 @@ export function AudioCheckView(p: AudioCheckViewProps): React.JSX.Element {
                     p.onPickDevice(id === DEFAULT_VALUE ? null : (p.choices.find((o) => o.id === id) ?? null));
                   }}
                 >
-                  <option value={DEFAULT_VALUE}>{AUDIO_CHECK_WORDS.defaultMic}</option>
+                  <option value={DEFAULT_VALUE}>{words.defaultMic}</option>
                   {p.choices.map((o) => (
                     <option key={o.id} value={o.id}>
                       {o.label}
@@ -147,10 +172,11 @@ export function AudioCheckView(p: AudioCheckViewProps): React.JSX.Element {
           />
         )}
         <SourceRow
+          words={words}
           name="pc"
           source={state.pc}
-          heard={AUDIO_CHECK_WORDS.pcHeard}
-          error={AUDIO_CHECK_WORDS.pcError}
+          heard={words.pcHeard}
+          error={words.pcError}
           instruction={pcInstruction}
         />
       </ul>
@@ -162,17 +188,17 @@ export function AudioCheckView(p: AudioCheckViewProps): React.JSX.Element {
           disabled={p.disabled && !running}
           onClick={p.onToggle}
         >
-          {running ? AUDIO_CHECK_WORDS.stop : AUDIO_CHECK_WORDS.test}
+          {running ? words.stop : words.test}
         </button>
         {state.endedBy === 'timeout' && (
           <span className="body-s hd-muted" role="status" data-testid="audio-test-timeout">
-            {AUDIO_CHECK_WORDS.timeout}
+            {words.timeout}
           </span>
         )}
       </div>
       {state.micFellBack && p.microphone && (
         <p className="body-s hd-muted" data-testid="audio-fell-back">
-          {AUDIO_CHECK_WORDS.fellBack}
+          {words.fellBack}
         </p>
       )}
       {state.refused && (

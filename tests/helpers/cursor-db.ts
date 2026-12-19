@@ -11,6 +11,19 @@ const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as {
   DatabaseSync: new (location: string, options?: { readOnly?: boolean }) => SqliteDatabase;
 };
 
+/**
+ * `file:///home/...` or `file:///Users/...` for an absolute POSIX folder. Each segment is percent-encoded.
+ * A drive-letter folder stays on `cursorFolderUri`, which still rejects a folder with no drive letter.
+ * The `fsPath` for the same folder is the absolute path itself.
+ */
+export function posixFolderUri(folder: string): string {
+  if (!folder.startsWith('/')) throw new Error('a POSIX Cursor folder starts with /');
+  return `file://${folder
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/')}`;
+}
+
 /** A row of the global `composerHeaders` table (Cursor 3.33). `value` is stored and must not be selected. */
 export interface CursorHeader {
   composerId: string;

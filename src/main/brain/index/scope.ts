@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { win32 } from 'node:path';
+import { posix, win32 } from 'node:path';
+import { isWin32Shaped, posixRules } from './path-rules';
 import { encodeProjectPath, isInside, pathKey } from './paths';
 
 // A shell word (quoted and bare parts with no space between), or a run of separators that starts a new command.
@@ -27,6 +28,12 @@ const PS_VAR = /^\$([A-Za-z_]\w*)$/;
 const BINARY = /\.(?:exe|com)$/i;
 const PROGRAMS =
   /^[a-z]:\\(?:program files(?: \(x86\))?|windows)\\|^[a-z]:\\users\\[^\\]+\\appdata\\(?:local\\(?:programs|microsoft\\winget|microsoft\\windowsapps)|roaming\\npm)\\/;
+// Install folders whose tool output is kept. A wider list keeps more. /usr/local and /opt/homebrew only keep
+// their program trees (bin, sbin, lib, libexec, include, share, Cellar, opt). src, var and the rest stay outside.
+const POSIX_PROGRAMS =
+  /^\/(?:usr\/(?:bin|lib|local\/(?:bin|sbin|lib|libexec|include|share|Cellar|opt))|bin|sbin|opt\/homebrew\/(?:bin|sbin|lib|libexec|include|share|Cellar|opt)|Applications)(?:\/|$)/;
+// A slash path with a real first segment. A lone "/X" stays a switch, as on Windows.
+const POSIX_ABSOLUTE = /^\/(?:[^/]{2,}|[^/]+\/)/;
 const PROFILE_TEMP = /^[a-z]:\\users\\[^\\]+\\appdata\\local\\temp$/;
 const CLAUDE_TEMP = /^(.*?)\\claude\\([^\\]+)(?:\\([^\\]+))?/;
 const HEREDOC = /(?<!<)<<(?!<)-?[ \t]*(['"]?)([A-Za-z_][\w.-]*)\1/g;
@@ -36,6 +43,13 @@ const HERE_STRING = /@(['"])[ \t]*$/;
 interface Ctx {
   base: string;
   vars: Map<string, string>;
+}
+
+/** How one command resolves paths. Win32 is the resolver this file always used. */
+interface ScopePath {
+  absolute(token: string): boolean;
+  resolve(token: string, ctx: Ctx): string | undefined;
+  isAbsolute(p: string): boolean;
 }
 
 const unquote = (word: string): string =>
@@ -64,24 +78,69 @@ function toWindows(token: string, ctx: Ctx): string | undefined {
   return win32.resolve(ctx.base, s);
 }
 
+/** A variable's value on a POSIX host. `~` and `$HOME` use HOME, and an unset HOME is not guessed. */
+function posixValue(name: string | undefined, ctx: Ctx): string | undefined {
+  if (name === undefined) return ctx.vars.has('HOME') ? ctx.vars.get('HOME') : process.env.HOME;
+  if (ctx.vars.has(name)) return ctx.vars.get(name);
+  const upper = name.toUpperCase();
+  if (upper === 'PWD' || upper === 'CLAUDE_PROJECT_DIR') return ctx.base;
+  if (process.env[name] !== undefined) return process.env[name];
+  return upper === 'HOME' ? process.env.HOME : undefined;
+}
+
+/** A POSIX path for a path as a shell writes it, or undefined under a variable nobody set. */
+function toPosix(token: string, ctx: Ctx): string | undefined {
+  let s = token.replace(/(?<=.{3})[,;:)\]}>]+$/, '');
+  const v = VAR.exec(s);
+  if (v) {
+    const value = posixValue(v[1] ?? v[2] ?? v[3], ctx);
+    if (value === undefined) return undefined;
+    s = value + s.slice(v[0].length);
+  }
+  if (isWin32Shaped(s)) return toWindows(s, { base: ctx.base, vars: ctx.vars });
+  return posix.resolve(ctx.base, s);
+}
+
+const win32Paths: ScopePath = {
+  absolute: (token) => ABSOLUTE.test(token),
+  resolve: (token, ctx) => toWindows(token, ctx),
+  isAbsolute: (p) => win32.isAbsolute(p),
+};
+
+const posixPaths: ScopePath = {
+  absolute: (token) => POSIX_ABSOLUTE.test(token) || isWin32Shaped(token),
+  resolve: (token, ctx) => (isWin32Shaped(token) ? toWindows(token, ctx) : toPosix(token, ctx)),
+  isAbsolute: (p) => (isWin32Shaped(p) ? win32.isAbsolute(p) : posix.isAbsolute(p)),
+};
+
+/**
+ * A slash path uses the POSIX resolver on every host. Git Bash `/c/...` and `/tmp` stay on the Windows resolver,
+ * because that runs only when the path or the cwd is a drive or UNC string, which is how those tokens appear.
+ */
+function usePosix(p: string, cwd: string): boolean {
+  if (isWin32Shaped(p) || isWin32Shaped(cwd)) return false;
+  const slash = (s: string): boolean => s.startsWith('/') && !s.startsWith('//');
+  return slash(p) || slash(cwd);
+}
+
 /**
  * The path a token names, resolved. Script text counts only absolute paths: its ".." are imports. A path under a
  * variable nobody set is returned as written, so outsidePath treats it as outside rather than guessing.
  */
-function asPath(word: string, ctx: Ctx, shell: boolean): string | undefined {
+function asPath(word: string, ctx: Ctx, shell: boolean, sp: ScopePath): string | undefined {
   const token = word.replace(LONG_PATH, '');
   const v = VAR.exec(token);
-  if (!ABSOLUTE.test(token) && !v && !(shell && CLIMBS.test(token))) return undefined;
-  const p = toWindows(token, ctx);
+  if (!sp.absolute(token) && !v && !(shell && CLIMBS.test(token))) return undefined;
+  const p = sp.resolve(token, ctx);
   if (!p) return v && token.length > v[0].length ? token : undefined;
   return BINARY.test(p) ? undefined : p;
 }
 
 /** Records a variable the command sets; its value counts as a path it reaches if it is one. */
-function assign(name: string, raw: string, ctx: Ctx, shell: boolean, out: string[]): void {
-  const p = asPath(raw, ctx, shell);
+function assign(name: string, raw: string, ctx: Ctx, shell: boolean, out: string[], sp: ScopePath): void {
+  const p = asPath(raw, ctx, shell, sp);
   if (p) out.push(p);
-  if (p && win32.isAbsolute(p)) ctx.vars.set(name, p);
+  if (p && sp.isAbsolute(p)) ctx.vars.set(name, p);
   else if (VAR.test(raw))
     ctx.vars.delete(name); // set from a variable nobody set: still unknown
   else ctx.vars.set(name, raw);
@@ -116,7 +175,7 @@ function splitBodies(command: string): { line: string; bodies: string[] } {
  * the command sets (X=..., export X=..., $x = ..., loop variables) are followed. Quoted text that isn't a path (an
  * inline script, a -Command string) is read as script text.
  */
-function scan(text: string, ctx: Ctx, shell: boolean, out: string[]): void {
+function scan(text: string, ctx: Ctx, shell: boolean, out: string[], sp: ScopePath): void {
   const words = [...text.matchAll(WORD)];
   let first = true;
   let mode: 'arg' | 'cd' | 'loop' | 'declare' = 'arg';
@@ -131,19 +190,19 @@ function scan(text: string, ctx: Ctx, shell: boolean, out: string[]): void {
     // PowerShell sets variables anywhere: $x = value, or $x=value.
     const ps = PS_ASSIGN.exec(value);
     if (ps) {
-      assign(ps[1], ps[2], ctx, shell, out);
+      assign(ps[1], ps[2], ctx, shell, out, sp);
       continue;
     }
     const psVar = PS_VAR.exec(value);
     if (psVar && words[i + 1]?.[1] === '=' && words[i + 2]?.[1]) {
-      assign(psVar[1], unquote(words[i + 2][1]), ctx, shell, out);
+      assign(psVar[1], unquote(words[i + 2][1]), ctx, shell, out, sp);
       i += 2;
       continue;
     }
     if (shell && first) {
       const sh = SHELL_ASSIGN.exec(value);
       if (sh) {
-        assign(sh[1], sh[2], ctx, shell, out);
+        assign(sh[1], sh[2], ctx, shell, out, sp);
         continue; // X=... then the program
       }
       first = false;
@@ -160,30 +219,30 @@ function scan(text: string, ctx: Ctx, shell: boolean, out: string[]): void {
     if (mode === 'declare') {
       const sh = SHELL_ASSIGN.exec(value);
       if (sh) {
-        assign(sh[1], sh[2], ctx, shell, out);
+        assign(sh[1], sh[2], ctx, shell, out, sp);
         continue;
       }
     }
     if (mode === 'cd') {
-      if (/^[-/][A-Za-z]/.test(value) && !ABSOLUTE.test(value)) continue; // cd -L, cd /d, Set-Location -Path
+      if (/^[-/][A-Za-z]/.test(value) && !sp.absolute(value)) continue; // cd -L, cd /d, Set-Location -Path
       mode = 'arg';
-      const target = asPath(value, ctx, true) ?? toWindows(value, ctx);
+      const target = asPath(value, ctx, true, sp) ?? sp.resolve(value, ctx);
       if (target) {
         out.push(target);
-        if (win32.isAbsolute(target)) ctx.base = target;
+        if (sp.isAbsolute(target)) ctx.base = target;
       }
       continue;
     }
     const eq = value.indexOf('=');
     const candidate = eq > 0 && !/[\\/]/.test(value.slice(0, eq)) ? value.slice(eq + 1) : value;
-    const p = asPath(candidate, ctx, shell);
+    const p = asPath(candidate, ctx, shell, sp);
     if (p) out.push(p);
     else {
       // A quoted part after a prefix (r"C:\a b", f'...') may itself be a path with spaces; otherwise it is script text.
       for (const q of [...m[1].matchAll(QUOTED)].map((x) => x[1] ?? x[2] ?? '')) {
-        const qp = asPath(q, ctx, false);
+        const qp = asPath(q, ctx, false, sp);
         if (qp) out.push(qp);
-        else scan(q, { base: ctx.base, vars: ctx.vars }, false, out);
+        else scan(q, { base: ctx.base, vars: ctx.vars }, false, out, sp);
       }
     }
   }
@@ -204,9 +263,10 @@ export function commandPaths(command: string, cwd: string): string[] {
       ['PSItem', '.'],
     ]),
   };
+  const sp = usePosix(cwd, cwd) ? posixPaths : win32Paths;
   const { line, bodies } = splitBodies(command);
-  scan(line, ctx, true, out);
-  for (const b of bodies) scan(b, { base: ctx.base, vars: ctx.vars }, false, out);
+  scan(line, ctx, true, out, sp);
+  for (const b of bodies) scan(b, { base: ctx.base, vars: ctx.vars }, false, out, sp);
   return out;
 }
 
@@ -225,6 +285,7 @@ export interface ScopeOptions {
  * that can't be resolved here (under a variable nobody set) is uncertain, so it counts as outside.
  */
 export function outsidePath(p: string, cwd: string, roots: string[], o: ScopeOptions = {}): boolean {
+  if (usePosix(p, cwd)) return outsidePosix(p, cwd, roots, o);
   const abs = toWindows(p, { base: cwd, vars: new Map() });
   if (!abs) return true;
   if (roots.some((r) => isInside(abs, r))) return false;
@@ -234,13 +295,41 @@ export function outsidePath(p: string, cwd: string, roots: string[], o: ScopeOpt
   if (!t || !(PROFILE_TEMP.test(t[1]) || t[1] === pathKey(tmpdir()))) return true;
   const names = [...roots, ...(o.sessionDirs ?? [])].map((r) => encodeProjectPath(r).toLowerCase());
   if (!names.includes(t[2])) return true;
-  if (!(o.sharedNames ?? []).includes(t[2])) return false;
+  // Windows only: this compare is case-insensitive because the temp-path key is already lower case. A POSIX
+  // temp-folder rule must compare these names with their case kept.
+  if (!(o.sharedNames ?? []).some((n) => n.toLowerCase() === t[2])) return false;
   return !(t[3] && (o.sessionIds ?? []).some((id) => id.toLowerCase() === t[3]));
+}
+
+/** Null and the standard streams are not project files. A redirect such as `2>/dev/null` must not count as outside. */
+function harmlessDevice(abs: string): boolean {
+  return (
+    abs === '/dev/null' ||
+    abs === '/dev/stdin' ||
+    abs === '/dev/stdout' ||
+    abs === '/dev/stderr' ||
+    /^\/dev\/fd\/\d+$/.test(abs)
+  );
+}
+
+/**
+ * POSIX twin of outsidePath. Claude Code's session temp folder on macOS and Linux is not known, so a path that is
+ * not inside a root and not an install folder is outside.
+ */
+function outsidePosix(p: string, cwd: string, roots: string[], o: ScopeOptions): boolean {
+  const abs = toPosix(p, { base: cwd, vars: new Map() });
+  if (!abs) return true;
+  if (isWin32Shaped(abs)) return outsidePath(abs, abs, roots, o);
+  if (harmlessDevice(abs)) return false;
+  if (roots.some((r) => posixRules.isInside(abs, r))) return false;
+  if (POSIX_PROGRAMS.test(posixRules.key(abs))) return false;
+  return true;
 }
 
 /**
  * Encoded names (Claude Code's folder names) of roots that another existing folder would get too, such as
  * C:\work\example_app beside C:\work\example-app. Under those names, other sessions' temp folders can't be told apart.
+ * On a case-sensitive system, Example_App is a different folder from example_app and is not a twin.
  */
 export async function sharedNames(
   roots: string[],
@@ -248,32 +337,64 @@ export async function sharedNames(
 ): Promise<string[]> {
   const out = new Set<string>();
   for (const root of roots) {
-    let dir = win32.resolve(root);
-    let below = '';
-    for (let parent = win32.dirname(dir); parent !== dir; dir = parent, parent = win32.dirname(dir)) {
-      const leaf = win32.basename(dir);
-      const enc = encodeProjectPath(leaf).toLowerCase();
-      let siblings: string[] = [];
-      // The encoding keeps the length and changes only characters other than letters and digits, so a name made of those has no twin but its own case, which is the same folder on Windows.
-      if (/[^A-Za-z0-9]/.test(leaf)) {
-        try {
-          siblings = await list(parent);
-        } catch {
-          // an unreadable folder gives no evidence either way
-        }
-      }
-      const twin = siblings.some(
-        (n) =>
-          n.toLowerCase() !== leaf.toLowerCase() &&
-          encodeProjectPath(n).toLowerCase() === enc &&
-          existsSync(win32.join(parent, n, below)),
-      );
-      if (twin) {
-        out.add(encodeProjectPath(win32.resolve(root)).toLowerCase());
-        break;
-      }
-      below = below ? win32.join(leaf, below) : leaf;
-    }
+    if (usePosix(root, root)) await sharedPosix(root, list, out);
+    else await sharedWin32(root, list, out);
   }
   return [...out];
+}
+
+async function sharedWin32(root: string, list: (dir: string) => Promise<string[]>, out: Set<string>): Promise<void> {
+  let dir = win32.resolve(root);
+  let below = '';
+  for (let parent = win32.dirname(dir); parent !== dir; dir = parent, parent = win32.dirname(dir)) {
+    const leaf = win32.basename(dir);
+    const enc = encodeProjectPath(leaf).toLowerCase();
+    let siblings: string[] = [];
+    // The encoding keeps the length and changes only characters other than letters and digits, so a name made of those has no twin but its own case, which is the same folder on Windows.
+    if (/[^A-Za-z0-9]/.test(leaf)) {
+      try {
+        siblings = await list(parent);
+      } catch {
+        // an unreadable folder gives no evidence either way
+      }
+    }
+    const twin = siblings.some(
+      (n) =>
+        n.toLowerCase() !== leaf.toLowerCase() &&
+        encodeProjectPath(n).toLowerCase() === enc &&
+        existsSync(win32.join(parent, n, below)),
+    );
+    if (twin) {
+      out.add(encodeProjectPath(win32.resolve(root)).toLowerCase());
+      break;
+    }
+    below = below ? win32.join(leaf, below) : leaf;
+  }
+}
+
+async function sharedPosix(root: string, list: (dir: string) => Promise<string[]>, out: Set<string>): Promise<void> {
+  let dir = posix.resolve(root);
+  let below = '';
+  for (let parent = posix.dirname(dir); parent !== dir; dir = parent, parent = posix.dirname(dir)) {
+    const leaf = posix.basename(dir);
+    const enc = encodeProjectPath(leaf);
+    let siblings: string[] = [];
+    if (/[^A-Za-z0-9]/.test(leaf)) {
+      try {
+        siblings = await list(parent);
+      } catch {
+        // an unreadable folder gives no evidence either way
+      }
+    }
+    const twin = siblings.some((n) => {
+      if (n === leaf || encodeProjectPath(n) !== enc) return false;
+      // A name the listing returned is an existing entry. A child under it still has to be there.
+      return below === '' || existsSync(posix.join(parent, n, below));
+    });
+    if (twin) {
+      out.add(encodeProjectPath(posix.resolve(root)));
+      break;
+    }
+    below = below ? posix.join(leaf, below) : leaf;
+  }
 }

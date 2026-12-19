@@ -11,6 +11,16 @@ import {
   pressEnd,
 } from './helpers';
 
+function heardWithMicrophone(): string {
+  const audio = process.platform === 'darwin' ? 'Mac audio' : 'PC audio';
+  return `Your ${audio} and your microphone, to transcribe them.`;
+}
+
+function heardWithoutMicrophone(): string {
+  const audio = process.platform === 'darwin' ? 'Mac audio' : 'PC audio';
+  return `Your ${audio}, to transcribe it. Your microphone too, if you switch it on during the meeting.`;
+}
+
 test.describe('meeting bar listening', () => {
   test.skip(!built && !process.env.CI, 'run `npm run build` first');
   test.beforeAll(() => {
@@ -26,9 +36,7 @@ test.describe('meeting bar listening', () => {
       await main.getByTestId('meeting-microphone').click();
       await expect(main.getByTestId('meeting-microphone')).toHaveAttribute('aria-checked', 'true');
       await expect(main.getByTestId('meeting-agree')).toBeEnabled(); // the words were read again for the new setting
-      await expect(main.getByTestId('meeting-disclosure')).toContainText(
-        'Your PC audio and your microphone, to transcribe them.',
-      );
+      await expect(main.getByTestId('meeting-disclosure')).toContainText(heardWithMicrophone());
       expect((await main.evaluate(() => window.howdunnit.settingsGet())).meeting.microphone).toBe(true); // remembered
       const bar = await agreeAndListen(app, main);
       await expect(bar.getByTestId('mic-control')).toHaveAttribute('aria-label', 'Switch microphone off');
@@ -62,9 +70,7 @@ test.describe('meeting bar listening', () => {
     try {
       await openStartScreen(main);
       await expect(main.getByTestId('meeting-microphone')).toHaveAttribute('aria-checked', 'false');
-      await expect(main.getByTestId('meeting-disclosure')).toContainText(
-        'Your PC audio, to transcribe it. Your microphone too, if you switch it on during the meeting.',
-      );
+      await expect(main.getByTestId('meeting-disclosure')).toContainText(heardWithoutMicrophone());
       expect((await main.evaluate(() => window.howdunnit.settingsGet())).meeting.microphone).toBe(false);
       const bar = await agreeAndListen(app, main);
       // The microphone is off, and its control is a live switch that can turn it on.

@@ -32,11 +32,11 @@ The ids T1 to T36 are stable: code comments and tests cite them. Each entry give
 
 ### T1. A key reaches a page, a log or plain text on disk
 
-Keys live in main, encrypted on disk with `safeStorage`; a packaged app never reads one from the environment. The Deepgram socket runs in main, pages learn only whether a key is set (in account mode there is no key, and the pass from the account server stays in main, T36), and every provider client gets its key per call from main. The account session token is guarded like a key: it is stored under an id that pages cannot write through `secrets:set`, only the account service writes it, and pages learn only whether the user is signed in, the email and the account status (T35). A provider's error text is never shown or logged, because it can echo the key: the key check returns fixed sentences (`classifyVerifyError` in `src/main/services/llm/verify-http.ts`).
+Keys live in main, encrypted on disk with `safeStorage`; a packaged app never reads one from the environment. On Linux a key is stored only when `safeStorage.getSelectedStorageBackend()` is a keyring (`gnome_libsecret`, `kwallet`, `kwallet5` or `kwallet6`). `basic_text`, `unknown`, and a failure to read the backend are refused, and the refusal is a fixed sentence that does not include the key. The Deepgram socket runs in main, pages learn only whether a key is set (in account mode there is no key, and the pass from the account server stays in main, T36), and every provider client gets its key per call from main. The account session token is guarded like a key: it is stored under an id that pages cannot write through `secrets:set`, only the account service writes it, and pages learn only whether the user is signed in, the email and the account status (T35). A provider's error text is never shown or logged, because it can echo the key: the key check returns fixed sentences (`classifyVerifyError` in `src/main/services/llm/verify-http.ts`).
 
 The meeting writes no speech to a log: a whole-meeting test with a console spy checks that no spoken word reaches a log on the normal path.
 
-Enforced in `src/main/services/config/secrets.ts`, `src/main/services/config/provider-context.ts` and `src/preload/index.ts`; checked by `tests/main/ipc/no-key-in-renderer.test.ts`, by `tests/main/services/llm/ai-sdk.test.ts` (an empty key is refused, never replaced from the environment) and by `tests/main/services/meeting/meeting-no-files.test.ts`.
+Enforced in `src/main/services/config/secrets.ts`, `src/main/services/config/provider-context.ts` and `src/preload/index.ts`; checked by `tests/main/ipc/no-key-in-renderer.test.ts`, by `tests/main/services/config/secrets-linux-backend.test.ts` (a Linux `basic_text` or `unknown` backend stores nothing, and a log line from that refusal contains no key), by `tests/main/services/llm/ai-sdk.test.ts` (an empty key is refused, never replaced from the environment) and by `tests/main/services/meeting/meeting-no-files.test.ts`.
 
 ### T2. A compromised page abuses IPC with foreign frames or bad arguments
 
@@ -66,7 +66,7 @@ Enforced in `src/main/windows/secure-window.ts` and `src/shared/csp.ts`; `tests/
 
 ### T6. A device permission is granted to the wrong page
 
-Permissions are denied by default. Display capture (for loopback audio) and audio-only microphone media go only to the top frame of one of the app's pages: the bar while its meeting listens, or the hidden audio test window while it exists, never during a meeting (T28). Camera, audio with video, other windows and subframes are refused. The main window gets only the check that shows microphone names (T30).
+Permissions are denied by default. Display capture (for loopback audio) and audio-only microphone media go only to the top frame of one of the app's pages: the bar while its meeting listens, or the hidden audio test window while it exists, never during a meeting (T28). Camera, audio with video, other windows and subframes are refused. The main window gets only the check that shows microphone names (T30). The macOS usage string `NSAudioCaptureUsageDescription` does not grant capture by itself; the same handler still decides who may ask.
 
 Chromium's fake device and prompt switches come only with the end-to-end fakes in `tests/e2e/app/`. `loadTestBuild` loads them only when the app is unpackaged and `HOWDUNNIT_E2E=1`, `build.files` in `package.json` leaves their build out of the installer, and an ESLint rule forbids anything under `src/` importing from `tests/`.
 
@@ -106,15 +106,23 @@ No file: enforced by an ESLint rule that keeps file system modules out of the me
 
 Capture runs only while a meeting listens; the socket, the audio channel and the capture grant refuse otherwise. The bar, with End, cannot be hidden, minimised or closed without ending the meeting, and its tile stays on top, wholly on screen, one press from End. Every end of a meeting closes the bar.
 
-The microphone is off until switched on. A green dot shows while any source is on. A source switched off sends nothing (T27). A PC audio capture that cannot start leaves the meeting running without that source: main closes its stream and tells the bar.
+The microphone is off until switched on. A green dot shows while any source is on. A source switched off sends nothing (T27). A PC audio capture that cannot start leaves the meeting running without that source: main closes its stream and tells the bar. On macOS the handler asks for loopback only for Apple silicon on macOS 14.2 or later (`pcAudioMode`); every other Darwin host is refused, and so is Linux. A loopback track that ends is the same failure: the meeting keeps running and the bar shows `pc-unavailable`. Quiet audio is not that failure.
 
 Enforced in `src/main/services/meeting/meeting.ts`, `src/main/services/meeting/meeting-audio.ts`, `src/main/ipc/meeting.ts`, `src/main/windows/permissions.ts` and `src/main/windows/overlay.ts`.
 
 ### T12. The bar shows in a screen share against the user's choice, or hides against it
 
-Hiding the bar from screen shares is the user's switch, off by default, shown before every meeting. Its value is part of the agreement. Main sets content protection before the window's first frame; it asks Windows to leave the bar out of captures that honour Windows capture exclusion. Main never changes it while the bar exists, and the setting cannot change during a meeting. The bar's page can neither read nor write it, and the tile, being the same window, keeps it. The main window is not excluded; it hides while a meeting listens.
+Hiding the bar from screen shares is the user's switch, off by default. What it can promise depends on the system (`screenShareHiding`).
 
-Enforced in `src/main/windows/overlay.ts`, `src/shared/bar-settings.ts` and `src/shared/settings-schema.ts`.
+On Windows the switch is offered. Main sets content protection before the window's first frame; it asks Windows to leave the bar out of captures that honour Windows capture exclusion.
+
+On macOS the switch is offered and main still sets content protection before the first frame, but the promise is partial: newer apps that capture with ScreenCaptureKit can include the bar anyway. The screen says so. Whether a recorder on Apple Silicon does so was not checked.
+
+On Linux the switch is not offered and content protection is not set. A stored choice of hidden is turned into shown before the bar is made, and the screen says hiding is not available. No Linux capture-exclusion call is made.
+
+The value that is applied is part of the agreement. Main never changes it while the bar exists, and the setting cannot change during a meeting. The bar's page can neither read nor write it, and the tile, being the same window, keeps whatever was set. The main window is not excluded; it hides while a meeting listens.
+
+Enforced in `src/shared/platform.ts`, `src/main/platform/window-chrome.ts`, `src/main/windows/overlay.ts`, `src/renderer/app/settings/screen-share-switch.tsx`, `src/shared/bar-settings.ts` and `src/shared/settings-schema.ts`.
 
 ### T13. Untrusted paths or refs reach git or a shell
 
@@ -146,7 +154,7 @@ Enforced in `.github/workflows/ci.yml`, `.github/dependabot.yml` and `scripts/li
 
 ### T17. A tampered installer
 
-No installer is downloaded. `npm run setup` builds the installer on the user's own PC from the source they cloned, after `npm ci` installs the dependencies the lockfile pins, and runs it from there. The release workflow packs the x64 and arm64 installers only to prove they still pack and attaches neither to the release.
+No installer is downloaded. `npm run setup` builds the installer on the user's own PC from the source they cloned, after `npm ci` installs the dependencies the lockfile pins, and runs it from there. The release workflow packs a Windows x64 installer, a Windows arm64 installer, a Linux AppImage and deb, and an Apple silicon disk image and zip, only to prove they still pack, and attaches none to the release.
 
 Enforced in `scripts/setup.mjs` and `.github/workflows/release.yml`.
 
@@ -192,7 +200,7 @@ Enforced in `src/main/services/notes/decision-mining.ts` and `src/main/brain/und
 
 The model runs in main on the CPU through `onnxruntime-node`, with no network code in the path; no dependency downloads models. Text is only tokenised, cut to a fixed length and turned into numbers that order topics the app already holds. Vectors of speech and questions are never stored or logged. The model files ship in the installer, pinned by SHA-256 in a test. Every use has a time bound and falls back to keywords, and a model that fails to load is reported once.
 
-Enforced in `src/main/brain/embed/embedder.ts` and `src/main/services/notes/semantic.ts`; `scripts/check-package.mjs`, run by the release workflow, checks that only the Windows CPU runtime of the architecture being packed is packaged.
+Enforced in `src/main/brain/embed/embedder.ts` and `src/main/services/notes/semantic.ts`; `scripts/check-package.mjs`, run by the release workflow, checks that the unpacked app holds only the CPU runtime for the operating system and architecture being packed.
 
 ### T25. A compromised main-window page gives consent for the user
 

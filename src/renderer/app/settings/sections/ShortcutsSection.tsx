@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Settings } from '../../../../shared/types';
 import { prettyAccelerator } from '../../../common/accelerator';
+import { rendererPlatform } from '../../../common/host-platform';
 import { SettingsGroup } from '../controls';
 
 export function ShortcutsSection({ settings }: { settings: Settings }): React.JSX.Element {
@@ -19,7 +20,7 @@ export function ShortcutsSection({ settings }: { settings: Settings }): React.JS
               <tr key={r.label}>
                 <th scope="row">{r.label}</th>
                 <td>
-                  <kbd className="hd-kbd">{prettyAccelerator(r.accelerator)}</kbd>
+                  <kbd className="hd-kbd">{prettyAccelerator(r.accelerator, rendererPlatform())}</kbd>
                 </td>
               </tr>
             ))}

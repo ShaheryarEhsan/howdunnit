@@ -1,16 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { LISTEN_UNREACHABLE_SENTENCE } from '../../../shared/account-reasons';
 import { listensThroughAccount } from '../../../shared/account-listening';
-import { DEEPGRAM } from '../../../shared/stt-providers';
-import { createListenClient } from '../account/listen-client';
-import { accountListening } from '../stt/account-listening';
 import { IPC } from '../../../shared/ipc-contract';
 import { isMeetingRunning } from '../../../shared/meeting-state';
+import { DEEPGRAM } from '../../../shared/stt-providers';
 import type { CaptureSource, MeetingEnded } from '../../../shared/types';
 import { getMainWindow, hideMainWindow } from '../../windows/main-window';
 import { closeBar, createBar, type BarWatch } from '../../windows/open-overlay';
 import { getOverlay, setOverlayListening, setOverlayMeetingActive } from '../../windows/overlay';
 import { overlayWebContentsId } from '../../windows/overlay-id';
+import { createListenClient } from '../account/listen-client';
 import { askQuestion } from '../ask/ask';
 import { askTracker } from '../ask/ask-tracker';
 import { warmAnswerCache } from './cache-warm';
@@ -29,6 +28,7 @@ import { askQuestionCall, defaultQuestionCallDeps } from './question-call';
 import { getSecret } from '../config/secrets';
 import { warmSemantic } from '../notes/semantic';
 import { settings } from '../config/settings';
+import { accountListening } from '../stt/account-listening';
 import { getSttProvider } from '../stt/registry';
 
 function sendToOverlay(channel: string, payload: unknown): void {
@@ -80,6 +80,7 @@ function liveInputs(notes: () => Pick<NotesService, 'llmGap'>, o: MeetingOverrid
     destination: answerDestination(s.llm),
     hasKey: listensNow() || !stt.needsApiKey || getSecret(stt.id) !== null,
     blocked: notes().llmGap()?.sentence ?? null,
+    platform: process.platform,
   };
 }
 

@@ -109,8 +109,13 @@ export function createSecureWindow(
     webPreferences: secureWebPreferences(join(__dirname, '../preload/index.js')),
   });
   const url = pageUrl(page, undefined, theme);
-  guardNavigation(win.webContents, url);
-  beforeLoad?.(win); // e.g. content protection must be set before the page is shown
+  try {
+    guardNavigation(win.webContents, url);
+    beforeLoad?.(win); // e.g. content protection must be set before the page is shown
+  } catch (err) {
+    if (!win.isDestroyed()) win.destroy();
+    throw err;
+  }
   // A window destroyed while it still loads (the audio test stopped at once) rejects with ERR_ABORTED: nobody is left to care. Any other failure is thrown on as before.
   win.loadURL(fragment ? url + '#' + fragment : url).catch((err: unknown) => {
     if (!win.isDestroyed()) throw err;

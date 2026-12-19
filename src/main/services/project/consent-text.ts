@@ -5,6 +5,7 @@ import type { Pricing } from '../llm/prices';
 import { effectiveAddress, endpointOf, usesCustomAddress } from '../../../shared/provider-endpoints';
 import { clean } from '../../brain/model/text';
 import { accountAvailable } from '../../../shared/flavour';
+import { computerWord } from '../../../shared/platform';
 import { isAccountProviderId } from '../../../shared/providers';
 
 // The words of the prepare sheet. They are written here, in the main process, and reach the window through one IPC channel:
@@ -62,6 +63,8 @@ export interface DisclosureInfo {
   pricing: Pricing;
   /** The address typed for the provider (local and compatible providers); empty or absent means the default. Decides whether "on this PC" may be said. */
   endpoint?: string;
+  /** macOS says Mac. Absent keeps the Windows word, which is what the existing sheets say. */
+  platform?: string;
 }
 
 /** Is the provider's model said to run on this PC? Only a locally priced (free) provider whose effective address is this PC. */
@@ -110,8 +113,8 @@ export interface Estimate {
 }
 
 /** The added line about decision records. Reading history can run on a later build. */
-function decisionsLine(): string {
-  return 'Decisions are also looked for in that history, and a short record of each decision found is stored on this PC. Reading history can run again on a later build when new history exists.';
+function decisionsLine(platform?: string): string {
+  return `Decisions are also looked for in that history, and a short record of each decision found is stored on this ${computerWord(platform ?? 'win32')}. Reading history can run again on a later build when new history exists.`;
 }
 
 /** The project notes are a map of the functionalities of the project. They send no new kind of data; their size, and so their cost, grows with the project. */
@@ -135,8 +138,9 @@ function apiName(providerName: string): string {
 function costItem(i: DisclosureInfo): string {
   if (billedByOf(i.providerId)) return `Cost: included in your ${ACCOUNT_BILLER} account.`;
   const other = otherMachine(i);
-  if (other) return `Cost: none tracked, the model runs at ${other}, which is not this PC`;
-  if (i.pricing === 'free') return 'Cost: none, the model runs on this PC';
+  if (other)
+    return `Cost: none tracked, the model runs at ${other}, which is not this ${computerWord(i.platform ?? 'win32')}`;
+  if (i.pricing === 'free') return `Cost: none, the model runs on this ${computerWord(i.platform ?? 'win32')}`;
   if (i.pricing === 'unknown') return "Cost: this endpoint's prices are unknown, so what a build costs is not known";
   return `Cost: billed by ${apiName(i.providerName)} for what the build uses. It grows with the number of features in the project`;
 }
@@ -184,27 +188,28 @@ export function disclosure(i: DisclosureInfo): Disclosure {
   const provider = account ? ACCOUNT_NAME : i.providerName;
   const local = runsHere(i);
   const other = otherMachine(i);
+  const word = computerWord(i.platform ?? 'win32');
   return {
     summary: [
-      'Read on this PC: the code, the git history and the Claude Code and Cursor history of this folder.',
+      `Read on this ${word}: the code, the git history and the Claude Code and Cursor history of this folder.`,
       account
         ? `Sent to ${ACCOUNT_NAME}: redacted code and that history, to write the project notes.`
         : other
           ? `Sent to your AI provider, now ${provider} at ${other}: redacted code and that history, to write the project notes.`
           : local
-            ? `Used by your AI provider, now ${provider}, on this PC: redacted code and that history, to write the project notes.`
+            ? `Used by your AI provider, now ${provider}, on this ${word}: redacted code and that history, to write the project notes.`
             : `Sent to your AI provider, now ${provider}: redacted code and that history, to write the project notes.`,
-      `Kept on this PC: the project notes and the index. Questions you ask later ${account ? `send redacted excerpts the same way, to ${ACCOUNT_NAME}` : other ? 'send redacted excerpts to that address' : local ? 'use the same local model' : 'send redacted excerpts to your provider'}.`,
+      `Kept on this ${word}: the project notes and the index. Questions you ask later ${account ? `send redacted excerpts the same way, to ${ACCOUNT_NAME}` : other ? 'send redacted excerpts to that address' : local ? 'use the same local model' : 'send redacted excerpts to your provider'}.`,
       'Secrets are removed in common key and password formats.',
     ],
     lines: [
-      'This folder is read on this PC: its code, its git history and the Claude Code and Cursor history for this folder.',
+      `This folder is read on this ${word}: its code, its git history and the Claude Code and Cursor history for this folder.`,
       `Its redacted code and its Claude Code and Cursor history are sent to ${provider} to write the project notes: how it is built, run and deployed, and how each feature works.`,
       `Copies of this project's files, with secrets removed, go to ${provider} while the project notes are written.`,
       `This folder's Claude Code and Cursor history (conversations and commit messages) is also sent to ${provider}, so the project notes can say why things were built a certain way.`,
-      decisionsLine(),
+      decisionsLine(i.platform),
       mapLine(i),
-      'The project notes are kept on this PC, in the project index. Nothing else is sent while they are written.',
+      `The project notes are kept on this ${word}, in the project index. Nothing else is sent while they are written.`,
       `Once written, the project notes go with each question to ${provider}, together with redacted history excerpts: a few with any question, more with a question about why something was built. Code goes only where a decision record rests on a comment in the code: the redacted lines of that comment.`,
       changeOfProviderLine(),
       'Secret removal covers common key and password formats. It can miss others.',
@@ -237,11 +242,13 @@ export function prepareDisclosure(i: {
   fingerprint: string;
   endpoint?: string;
   notes: Pick<NotesStatus, 'consent' | 'blocked'>;
+  platform?: string;
 }): PrepareDisclosure {
   const d = disclosure({
     providerId: i.providerId,
     providerName: i.providerName,
     pricing: i.pricing,
+    platform: i.platform ?? process.platform,
     ...(i.endpoint ? { endpoint: i.endpoint } : {}),
   });
   return {

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { VerifyResult } from '../../../shared/types';
 import { accountAvailable } from '../../../shared/flavour';
+import { rendererPlatform } from '../../common/host-platform';
 import { isAccountProviderId } from '../../../shared/providers';
 import type { SettingsProps } from '../useSettings';
 import { LlmSection } from '../fields/LlmSection';
@@ -11,6 +12,7 @@ import { Welcome } from '../account/Welcome';
 import { Strip } from '../home/EmptyHome';
 import {
   KEYS_INTRO,
+  keysLead,
   backFromStep1,
   canAdvance,
   canSkip,
@@ -20,6 +22,7 @@ import {
   nextHint,
   previousStep,
   WELCOME,
+  welcomeLead,
   type SetupStep,
 } from './setup-steps';
 
@@ -195,7 +198,7 @@ export function Setup({
           <h1 className="display-l" tabIndex={-1} data-view-heading>
             {WELCOME.heading}
           </h1>
-          <p className="body hd-muted">{WELCOME.lead}</p>
+          <p className="body hd-muted">{welcomeLead(rendererPlatform())}</p>
           {stepList}
           {step === 1 ? keysBody : transcriptionBody}
         </div>
@@ -209,7 +212,7 @@ export function Setup({
       <h1 className="display-m" tabIndex={-1} data-view-heading>
         {KEYS_INTRO.heading}
       </h1>
-      <p className="lead hd-muted">{KEYS_INTRO.lead}</p>
+      <p className="lead hd-muted">{keysLead(rendererPlatform())}</p>
 
       {stepList}
 

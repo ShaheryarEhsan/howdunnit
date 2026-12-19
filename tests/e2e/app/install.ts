@@ -36,12 +36,16 @@ export function install({
   registerSttProvider,
   appendSwitch,
 }: InstallDeps): ServiceOverrides {
-  for (const name of MEDIA_SWITCHES) appendSwitch(name);
+  const captureSource = captureSourceOf(env.HOWDUNNIT_E2E_AUDIO);
+  // Real loopback must go through setDisplayMediaRequestHandler and the host audio stack, not Chromium's fake stream.
+  if (captureSource !== 'loopback') {
+    for (const name of MEDIA_SWITCHES) appendSwitch(name);
+  }
   registerLlmProvider(fakeProvider);
   registerSttProvider(fakeSttProvider);
   const overrides: ServiceOverrides = {
     sttProviderId: FAKE_STT_ID,
-    captureSource: captureSourceOf(env.HOWDUNNIT_E2E_AUDIO),
+    captureSource,
   };
   const folder = env.HOWDUNNIT_E2E_PICK_FOLDER;
   if (folder) overrides.pickFolder = () => folder;

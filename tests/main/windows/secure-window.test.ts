@@ -46,6 +46,10 @@ vi.mock('electron', () => ({
       if (h.destroyOnLoad) this.destroyed = true;
       return h.load();
     }
+    destroy() {
+      this.order.push('destroy');
+      this.destroyed = true;
+    }
   },
 }));
 
@@ -100,6 +104,16 @@ describe('createSecureWindow', () => {
       (win as unknown as { order: string[] }).order.push('before');
     });
     expect(h.created[0].order).toEqual(['before', 'load']);
+  });
+
+  it('destroys the hidden window and skips loading when beforeLoad throws', () => {
+    expect(() =>
+      mod.createSecureWindow('overlay', {}, () => {
+        throw new Error('protection failed');
+      }),
+    ).toThrow('protection failed');
+    expect(h.created).toHaveLength(1);
+    expect(h.created[0].order).toEqual(['destroy']);
   });
 
   it('loads the page url for the named page', () => {

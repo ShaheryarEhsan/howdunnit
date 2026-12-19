@@ -183,6 +183,17 @@ describe('KeyField', () => {
     expect(html).not.toMatch(/<input[^>]*\svalue="[^"]+"/);
   });
 
+  it('on a Mac, a stored key says this Mac', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'darwin' } };
+    try {
+      const placeholder = /placeholder="([^"]*)"/.exec(render(true))![1];
+      expect(placeholder).toMatch(/this Mac/);
+      expect(placeholder).not.toMatch(/this PC/);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
   it('tells a stored key from none: the placeholder and the button differ', () => {
     const none = render(false);
     const stored = render(true);

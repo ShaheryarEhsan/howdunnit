@@ -17,6 +17,7 @@ import {
   prepareDisclosure,
   PROVIDER_CHANGED_ON_SHEET,
 } from '../../../../src/main/services/project/consent-text';
+import { computerWord } from '../../../../src/shared/platform';
 import type { CoverageSummary, PrepareDisclosure, ProjectInfo } from '../../../../src/shared/types';
 
 const noop = (): void => undefined;
@@ -358,7 +359,13 @@ describe('card fixes that need consent open the sheet', () => {
 
 describe('what the sheet text says', () => {
   it('is built from main text only', () => {
-    const d = disclosure({ providerId: 'anthropic', providerName: 'Anthropic', pricing: 'known' });
+    const d = disclosure({
+      providerId: 'anthropic',
+      providerName: 'Anthropic',
+      pricing: 'known',
+      platform: process.platform,
+    });
     expect(disc().lines).toEqual(d.lines);
+    expect(d.lines.join('\n')).toContain(`this ${computerWord(process.platform)}`);
   });
 });

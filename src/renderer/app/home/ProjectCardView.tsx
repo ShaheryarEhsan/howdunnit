@@ -1,5 +1,7 @@
 import React, { useId } from 'react';
+import { computerWord } from '../../../shared/platform';
 import type { CatchUpResult, NotesStatus, ProjectInfo } from '../../../shared/types';
+import { rendererPlatform } from '../../common/host-platform';
 import { Icon, Mark } from '../../common/design/Icon';
 import { summaryLines } from './coverage-lines';
 import { ProgressRows } from './ProgressRows';
@@ -25,18 +27,21 @@ const FIX_TESTID: Record<FixKind, string> = {
   read: 'read-project', // not 'prepare-project': that id is the sheet's primary button, and the sheet opens over this card
 };
 
-const QUESTION: Record<
-  Exclude<ConfirmState, 'idle'>,
-  { text: string; yesId: string; yes: string; noId: string; no: string }
-> = {
+const QUESTION: Record<Exclude<ConfirmState, 'idle'>, { yesId: string; yes: string; noId: string; no: string }> = {
   remove: {
-    text: 'Remove this project from Howdunnit? Its index and project notes on this PC are deleted. The folder is not touched.',
     yesId: 'remove-project-yes',
     yes: 'Yes, remove it',
     noId: 'remove-project-no',
     no: 'Keep it',
   },
 };
+
+function removeQuestion(platform: string): { text: string; yesId: string; yes: string; noId: string; no: string } {
+  return {
+    ...QUESTION.remove,
+    text: `Remove this project from Howdunnit? Its index and project notes on this ${computerWord(platform)} are deleted. The folder is not touched.`,
+  };
+}
 
 /** What the card keeps between renders; the view draws it and decides nothing. */
 export interface CardUi {
@@ -104,7 +109,7 @@ export function ProjectCardView({ project: p, notes, view, ui, on, refs }: Proje
   const catchUpText = catchUpLine(ui.catchUp, notes, builtDateOf(view.facts), ui.click);
   const finished = catchUpText !== null && catchUpTick(ui.catchUp, notes, ui.click);
   const { fix } = view;
-  const question = ui.confirm === 'idle' ? null : QUESTION[ui.confirm];
+  const question = ui.confirm === 'idle' ? null : removeQuestion(rendererPlatform());
 
   // Stop is quiet: the page has one primary button and it is Start meeting. It is drawn in one place, the card's foot, so it stays mounted from reading to ready.
   const stopView = view.stop ? stopButton(view.stop, p.name, ui.stopping === view.stop) : null;

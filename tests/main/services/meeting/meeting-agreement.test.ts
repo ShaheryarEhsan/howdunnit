@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { answerDestination } from '../../../../src/main/services/llm/destination';
-import { servicesNamedIn } from '../../../helpers/account-wording';
 import { ollamaSpec } from '../../../../src/shared/provider-specs/ollama';
+import { servicesNamedIn } from '../../../helpers/account-wording';
 import {
   AGREEMENT_TTL_MS,
   MEETING_NOTE,

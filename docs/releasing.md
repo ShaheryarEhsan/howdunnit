@@ -1,6 +1,6 @@
 # Releasing
 
-Users build and install Howdunnit from a release tag with `npm run setup`, so the installer is made on their own PC and is unsigned. The release workflow checks the tagged commit, packs the x64 installer and then the arm64 installer to prove each still packs, and creates a draft GitHub release. It never publishes.
+Users build and install Howdunnit from a release tag with `npm run setup`, so the installer is made on their own PC and is unsigned. The release workflow checks the tagged commit, packs a Windows x64 installer and a Windows arm64 installer, a Linux AppImage and deb, and an Apple silicon dmg and zip, to prove each still packs, and creates a draft GitHub release. It never publishes. A workflow dispatch builds and checks only; it cannot create a release.
 
 Versions follow semantic versioning. A version with a hyphen, such as `0.2.0-beta.1`, is marked a prerelease.
 
@@ -16,7 +16,7 @@ Versions follow semantic versioning. A version with a hyphen, such as `0.2.0-bet
    Then run `npm run test:e2e` with `HOWDUNNIT_REQUIRE_KEYSTORE=1` set, as CI does, so a missing key store fails the run instead of skipping tests. The run also builds the Store flavour into `out-store/`; `out/`, which the installer packs, must stay the GitHub flavour.
 4. **Merge to `main` and check CI** on that exact commit. If the push skipped CI, run the CI workflow by hand on `main`.
 5. **Tag the commit and push the tag**, for example `git tag v0.1.0 && git push origin v0.1.0`. The workflow refuses a tag that is not `v` plus the `package.json` version, and a tagged commit that is not on `main`.
-6. **Let the release workflow run** (`.github/workflows/release.yml`). On a clean Windows runner it reruns the checks of the CI Windows job, `npm audit` and the end-to-end tests among them, packs the x64 installer and then the arm64 installer, checks each packed app with `scripts/check-package.mjs`, and creates the draft release.
+6. **Let the release workflow run** (`.github/workflows/release.yml`). The guard refuses a tag that is not `v` plus the `package.json` version, and a tagged commit that is not on `main`. The Windows job reruns the checks of the CI Windows job, `npm audit` and the end-to-end tests among them, packs the x64 installer and then the arm64 installer, and checks each packed app with `scripts/check-package.mjs`. The Linux job packs an AppImage and a deb, then runs `scripts/check-package.mjs --platform=linux` and the Linux smoke. The macOS job runs on `macos-15` and packs an arm64 dmg and an arm64 zip only, then runs `scripts/check-package.mjs --platform=darwin` and `scripts/mac-package.mjs`. The draft is created only after those jobs pass.
 7. **Verify the release** with [the manual checks](manual-checks.md) on a clean Windows account or VM, and record the results.
 8. **Publish the draft** on GitHub once the checks pass. If something fails, fix it on `main` and cut a new version. Never move a tag that has been pushed; if the draft's notes are wrong, fix the changelog heading and tag a new version.
 

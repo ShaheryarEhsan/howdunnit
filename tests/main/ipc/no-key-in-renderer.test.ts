@@ -150,6 +150,7 @@ const NO_ARGS = new Set([
   'meetingStatus',
   'meetingCaptureFailed',
   'showMain',
+  'hostPlatform',
   'accountStatus',
   'accountSignIn',
   'accountSignOut',

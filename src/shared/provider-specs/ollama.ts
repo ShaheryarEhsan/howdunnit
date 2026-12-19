@@ -1,3 +1,4 @@
+import { computerWord } from '../platform';
 import type { AddressSpec } from './types';
 
 export const ollamaSpec = {
@@ -14,7 +15,10 @@ export const ollamaSpec = {
   },
 } as const satisfies AddressSpec;
 
-/** The address Ollama is called at when the setting is empty. */
+/** The hint the field shows. macOS says this Mac. */
+export function ollamaHint(platform: string): string {
+  return `No account or API key needed. At the default address it runs on this ${computerWord(platform)}.`;
+}
 export const OLLAMA_DEFAULT_URL = ollamaSpec.defaultAddress;
 
 /**

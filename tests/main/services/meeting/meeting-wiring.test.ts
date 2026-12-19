@@ -10,8 +10,30 @@ import { NOT_FROM_THIS_WINDOW } from '../../../../src/main/ipc/handle';
 import { PREPARE_FIRST } from '../../../../src/main/services/project/consent-text';
 import { MEETING_ENDED } from '../../../../src/main/services/meeting/meeting-ask';
 import { MSG_NOTHING_HEARD } from '../../../../src/main/services/meeting/meeting-types';
+import { computerWord } from '../../../../src/shared/platform';
 
 type Fn = Mock<(...a: unknown[]) => unknown>;
+
+const savedHost = {
+  platform: Object.getOwnPropertyDescriptor(process, 'platform'),
+  arch: Object.getOwnPropertyDescriptor(process, 'arch'),
+  getSystemVersion: Object.getOwnPropertyDescriptor(process, 'getSystemVersion'),
+};
+
+function asHost(platform: string, arch: string, version: string): void {
+  const proc = process as NodeJS.Process & { getSystemVersion?: () => string };
+  Object.defineProperty(proc, 'platform', { configurable: true, value: platform });
+  Object.defineProperty(proc, 'arch', { configurable: true, value: arch });
+  Object.defineProperty(proc, 'getSystemVersion', { configurable: true, value: () => version });
+}
+
+function restoreHost(): void {
+  const proc = process as NodeJS.Process & { getSystemVersion?: () => string };
+  if (savedHost.platform) Object.defineProperty(proc, 'platform', savedHost.platform);
+  if (savedHost.arch) Object.defineProperty(proc, 'arch', savedHost.arch);
+  if (savedHost.getSystemVersion) Object.defineProperty(proc, 'getSystemVersion', savedHost.getSystemVersion);
+  else Reflect.deleteProperty(proc, 'getSystemVersion');
+}
 const h = vi.hoisted(() => ({
   on: new Map<string, (e: unknown, ...a: unknown[]) => void>(),
   handle: new Map<string, (e: unknown, ...a: unknown[]) => Promise<unknown>>(),
@@ -228,6 +250,38 @@ describe('the real meeting wiring (getMeeting)', () => {
     h.packaged = false;
   });
 
+  it('realMeetingDeps.autoAnswer follows the live setting across platforms and capture sources', async () => {
+    await load();
+    const { realMeetingDeps } = await import('../../../../src/main/services/meeting/meeting-wiring');
+    const shared = {
+      meeting: () => ({ activeTopic: () => ({ ids: [] as string[], titles: [] as string[] }) }),
+      notes: () => ({ llmGap: () => null }),
+    };
+    const answer = (source?: 'synthetic' | 'loopback' | 'silent') => {
+      const fn = realMeetingDeps(shared, source === undefined ? {} : { captureSource: source }).autoAnswer;
+      expect(fn).toEqual(expect.any(Function));
+      return fn!();
+    };
+    for (const [platform, arch, version] of [
+      ['win32', 'x64', '10.0.22631'],
+      ['darwin', 'arm64', '15.1.1'],
+      ['linux', 'x64', '6.8.0'],
+    ] as const) {
+      asHost(platform, arch, version);
+      try {
+        h.autoAnswer = true;
+        expect(answer(), platform).toBe(true);
+        expect(answer('loopback'), platform).toBe(true);
+        expect(answer('synthetic'), platform).toBe(true);
+        h.autoAnswer = false;
+        expect(answer(), platform).toBe(false);
+        expect(answer('loopback'), platform).toBe(false);
+      } finally {
+        restoreHost();
+      }
+    }
+  });
+
   it('opens no dialog: a meeting start that is refused shows the user none', async () => {
     const { getMeeting, registerMeetingIpc } = await load();
     registerMeetingIpc();
@@ -252,11 +306,16 @@ describe('the real meeting wiring (getMeeting)', () => {
     registerMeetingIpc();
     await agree();
     expect(h.openBar).toHaveBeenCalledOnce();
-    await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({
-      ok: true,
-      source: 'loopback',
-      microphone: true,
-    });
+    asHost('win32', 'x64', '10.0.22631');
+    try {
+      await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({
+        ok: true,
+        source: 'loopback',
+        microphone: true,
+      });
+    } finally {
+      restoreHost();
+    }
     expect(getMeeting().status()).toMatchObject({ state: 'listening', microphone: true, autoAnswer: true });
     expect(h.opens).toBe(2);
     expect([...new Set(h.providerIds)]).toEqual(['deepgram']);
@@ -299,10 +358,11 @@ describe('the real meeting wiring (getMeeting)', () => {
     const { getMeeting, registerMeetingIpc } = await load();
     registerMeetingIpc();
     const d = (await h.handle.get(IPC.meetingDisclosure)!(mainEvent(), 'p-one')) as { map: { label: string }[] };
+    const here = `on this ${computerWord(process.platform)}`;
     expect(d.map.map((r) => r.label)).toEqual([
       'To Deepgram',
-      'To Ollama on this PC',
-      'Also to Ollama on this PC',
+      `To Ollama ${here}`,
+      `Also to Ollama ${here}`,
       'Kept by Howdunnit',
     ]);
     await agree();
@@ -350,7 +410,12 @@ describe('the real meeting wiring (getMeeting)', () => {
     await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({ ok: false });
     h.win = null;
     await agree();
-    await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({ ok: true, source: 'loopback' });
+    asHost('win32', 'x64', '10.0.22631');
+    try {
+      await expect(getMeeting().start(OVERLAY)).resolves.toMatchObject({ ok: true, source: 'loopback' });
+    } finally {
+      restoreHost();
+    }
     expect([...new Set(h.providerIds)]).toEqual(['deepgram']);
   });
 

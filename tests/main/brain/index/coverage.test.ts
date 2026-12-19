@@ -45,6 +45,21 @@ describe('skip examples', () => {
   });
 });
 
+describe('a Cursor notice names the computer it is kept on', () => {
+  it('says this Mac when the process is darwin', () => {
+    const saved = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'darwin' });
+    try {
+      const coverage = { ...base, cursorNotice: 2 };
+      expect(formatCoverage(coverage)).toMatch(/this Mac/);
+      expect(formatCoverage(coverage)).not.toMatch(/this PC/);
+      expect(coverageSummary(coverage).notices?.join('\n')).toMatch(/this Mac/);
+    } finally {
+      if (saved) Object.defineProperty(process, 'platform', saved);
+    }
+  });
+});
+
 describe('formatCoverage', () => {
   it('says when no history was found, points at --previous, and counts the files with what was skipped', () => {
     const out = formatCoverage(base);

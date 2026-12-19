@@ -11,6 +11,22 @@ import {
 import { DEFAULT_SETTINGS } from '../../../../src/shared/constants';
 import { DEFAULT_PROVIDER } from '../../../../src/shared/providers';
 
+describe('first-run wording', () => {
+  it('on a Mac the leads say this Mac, and on Windows and Linux they say this PC', async () => {
+    const mod = (await import('../../../../src/renderer/app/setup/setup-steps')) as Record<string, unknown>;
+    const welcomeLead = mod.welcomeLead as ((platform: string) => string) | undefined;
+    const keysLead = mod.keysLead as ((platform: string) => string) | undefined;
+    expect(welcomeLead).toEqual(expect.any(Function));
+    expect(keysLead).toEqual(expect.any(Function));
+    expect(welcomeLead!('darwin')).toMatch(/this Mac/);
+    expect(welcomeLead!('darwin')).not.toMatch(/this PC/);
+    expect(keysLead!('darwin')).toMatch(/this Mac/);
+    expect(keysLead!('darwin')).not.toMatch(/this PC/);
+    expect(welcomeLead!('win32')).toMatch(/this PC/);
+    expect(welcomeLead!('linux')).toMatch(/this PC/);
+  });
+});
+
 describe('welcome step logic', () => {
   it('opens on the welcome step only when the account is listed', () => {
     expect(firstStep(true)).toBe(0);

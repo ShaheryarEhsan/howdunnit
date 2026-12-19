@@ -2,7 +2,9 @@ import React, { useEffect, useReducer, useRef } from 'react';
 import type { MeetingDisclosure } from '../../../shared/types';
 import { Icon, Mark } from '../../common/design/Icon';
 import { SettingSwitch } from '../settings/controls';
-import { AUTO_ANSWER_SWITCH, MICROPHONE_SWITCH, SCREEN_SHARE_SWITCH } from '../settings/meeting-switch-words';
+import { rendererPlatform } from '../../common/host-platform';
+import { AUTO_ANSWER_SWITCH, MICROPHONE_SWITCH, microphoneTip } from '../settings/meeting-switch-words';
+import { ScreenShareSwitch } from '../settings/screen-share-switch';
 import type { SettingsProps } from '../useSettings';
 import { AudioCheck, useAudioCheck } from '../audio-test/AudioCheck';
 import { afterMeetingStartChange } from '../focus';
@@ -122,7 +124,7 @@ export function MeetingStartView(p: MeetingStartViewProps): React.JSX.Element {
         <div className="meeting-start__switches">
           <SettingSwitch
             label={MICROPHONE_SWITCH.label}
-            tip={MICROPHONE_SWITCH.tip}
+            tip={microphoneTip(rendererPlatform())}
             checked={microphone}
             onChange={p.onMicrophone}
             disabled={waiting}
@@ -136,9 +138,7 @@ export function MeetingStartView(p: MeetingStartViewProps): React.JSX.Element {
             disabled={waiting}
             testId="meeting-auto-answer"
           />
-          <SettingSwitch
-            label={SCREEN_SHARE_SWITCH.label}
-            tip={SCREEN_SHARE_SWITCH.tip}
+          <ScreenShareSwitch
             checked={hideFromScreenShare}
             onChange={p.onHideFromScreenShare}
             disabled={waiting}

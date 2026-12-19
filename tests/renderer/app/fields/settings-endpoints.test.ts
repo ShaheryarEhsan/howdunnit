@@ -54,7 +54,7 @@ describe('the Ollama address in a stored settings file', () => {
     const saved = {
       ...DEFAULT_SETTINGS,
       llm: { ...DEFAULT_SETTINGS.llm, provider: 'ollama', model: 'qwen3:8b', endpoints: NEW.llm.endpoints },
-      projects: [{ id: 'p1', name: 'Shop', path: 'C:\\work\\shop' }],
+      projects: [{ id: 'p1', name: 'Shop', path: process.platform === 'win32' ? 'C:\\work\\shop' : '/work/shop' }],
       activeProjectId: 'p1',
       setupDone: true,
     };

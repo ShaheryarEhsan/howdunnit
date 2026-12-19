@@ -99,6 +99,26 @@ describe('where the data goes', () => {
     expect(line).toMatch(/comment/i);
   });
 
+  it('prepareDisclosure on a Mac says this Mac', () => {
+    const saved = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'darwin' });
+    try {
+      const d = prepareDisclosure({
+        projectName: 'a',
+        providerId: 'anthropic',
+        providerName: 'Anthropic',
+        pricing: 'known',
+        fingerprint: 'abcd1234abcd1234',
+        notes: { consent: null, blocked: null },
+      });
+      const text = [...d.summary, ...d.lines].join('\n');
+      expect(text).toMatch(/this Mac/);
+      expect(text).not.toMatch(/this PC/);
+    } finally {
+      if (saved) Object.defineProperty(process, 'platform', saved);
+    }
+  });
+
   it('prepareDisclosure carries the summary and a fingerprint that holds no key', () => {
     const d = prepareDisclosure({
       projectName: 'a',
@@ -272,7 +292,7 @@ describe('"on this PC" only when the model really runs on this PC', () => {
     expect(prepareDisclosure({ ...base, endpoint: 'http://10.0.0.5:11434' }).estimate.items[0]).toContain(
       '10.0.0.5:11434',
     );
-    expect(prepareDisclosure(base).estimate.items[0]).toContain('on this PC');
+    expect(prepareDisclosure({ ...base, platform: 'win32' }).estimate.items[0]).toContain('on this PC');
   });
 });
 

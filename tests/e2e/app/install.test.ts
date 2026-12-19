@@ -15,6 +15,19 @@ describe('install (the end-to-end test build)', () => {
     expect(run({ HOWDUNNIT_E2E_CURSOR_DIR: 'C:\\cursor-fixture' }).overrides.cursorDir).toBe('C:\\cursor-fixture');
   });
 
+  it('omits fake media switches for real loopback and adds them for synthetic or silent runs', () => {
+    for (const env of [{}, { HOWDUNNIT_E2E_AUDIO: 'synthetic' }, { HOWDUNNIT_E2E_AUDIO: 'silent' }]) {
+      const { deps } = run(env);
+      expect(deps.appendSwitch.mock.calls.map((c) => c[0])).toEqual([
+        'use-fake-device-for-media-stream',
+        'use-fake-ui-for-media-stream',
+      ]);
+    }
+    const { overrides, deps } = run({ HOWDUNNIT_E2E_AUDIO: 'loopback' });
+    expect(overrides.captureSource).toBe('loopback');
+    expect(deps.appendSwitch).not.toHaveBeenCalled();
+  });
+
   it('stands in for the system browser only with HOWDUNNIT_E2E_OPEN_EXTERNAL=capture, and records the addresses it was given', async () => {
     const g = globalThis as { __howdunnitOpenedUrls?: string[] };
     delete g.__howdunnitOpenedUrls;

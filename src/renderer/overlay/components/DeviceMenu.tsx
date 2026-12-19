@@ -1,11 +1,21 @@
 import React, { useRef } from 'react';
 import type { SourceName } from '../../../shared/audio';
+import { rendererPlatform } from '../../common/host-platform';
 import type { MicrophoneListState } from '../../common/devices';
 import { useDismiss } from '../../common/useDismiss';
 
-/** The sentence the PC audio menu says, exactly: there is no choice to make there. */
+/** The sentence the system-audio menu says, exactly: there is no choice to make there. */
 export const PC_AUDIO_SENTENCE =
   "Howdunnit hears what Windows plays on its default output. Change it in Windows' sound settings.";
+
+/** macOS names this Mac. Linux names no operating system. Windows keeps its own sentence. */
+export function systemAudioSentence(platform: string): string {
+  if (platform === 'darwin')
+    return 'Howdunnit hears what this Mac plays on its default output. Change it in System Settings.';
+  if (platform === 'linux')
+    return 'Howdunnit hears what this computer plays on its default output. Change it in the sound settings.';
+  return PC_AUDIO_SENTENCE;
+}
 
 /** What the microphone menu says when it has no list to show. Nothing is said while the list loads. */
 export const MIC_LIST_SENTENCES = {
@@ -13,6 +23,13 @@ export const MIC_LIST_SENTENCES = {
   failed: 'The microphone list could not be read.',
   empty: 'The microphone list is empty.',
 } as const;
+
+/** macOS and Linux do not name Windows. */
+export function micNamesSentence(platform: string): string {
+  return platform === 'win32'
+    ? MIC_LIST_SENTENCES['no-names']
+    : 'Microphone names are shown once the microphone is on.';
+}
 
 export interface DeviceMenuProps {
   kind: SourceName;
@@ -45,7 +62,7 @@ export function DeviceMenu(p: DeviceMenuProps): React.JSX.Element {
       {p.kind === 'pc' ? (
         <>
           <p className="bar-menu__text" data-testid="pc-audio-sentence">
-            {PC_AUDIO_SENTENCE}
+            {systemAudioSentence(rendererPlatform())}
           </p>
           {p.outputName && (
             <p className="bar-menu__text" data-testid="pc-output-name">
@@ -55,7 +72,7 @@ export function DeviceMenu(p: DeviceMenuProps): React.JSX.Element {
         </>
       ) : p.listState === 'loading' ? null : p.listState !== 'choices' ? (
         <p className="bar-menu__text" data-testid="mic-choices-empty" data-list-state={p.listState}>
-          {MIC_LIST_SENTENCES[p.listState]}
+          {p.listState === 'no-names' ? micNamesSentence(rendererPlatform()) : MIC_LIST_SENTENCES[p.listState]}
         </p>
       ) : (
         <ul className="bar-menu__list" data-testid="mic-choices">
