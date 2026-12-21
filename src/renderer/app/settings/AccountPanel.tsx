@@ -4,38 +4,27 @@ import { PlanStep } from '../plans/PlanStep';
 import { billingLineOf } from './plan-meters';
 import { blocksCheckout } from '../plans/plan-step';
 import type { AccountStatus, ProviderInfo } from '../../../shared/types';
-import { autoUseNow } from '../setup/setup-steps';
 import { isAccountProviderId } from '../../../shared/providers';
 import { Mark } from '../../common/design/Icon';
 import { cleanIpcError } from '../../common/format';
 import { SettingsGroup } from './controls';
 import { ACCOUNT_BANNERS } from '../account/account-view';
-import { HostedConfirm } from './HostedConfirm';
 import {
-  CLOSED,
   SIGN_IN_LABEL,
   endsSignIn,
   signInLabel,
   CODE_MAX_LENGTH,
-  afterConfirmClose,
   focusRequest,
   settleFocusRequest,
   type FocusRequest,
   codeToSend,
-  confirmOpenCount,
-  accountState,
+  accountLine,
   codeErrorSentence,
   unavailableSentence,
-  confirmUse,
-  useAccountAtOnce,
-  openConfirm,
-  setupAccountStatus,
-  SIGNED_OUT,
   nextSignInProgress,
   watchSignInExpiry,
   type SignInEvent,
   type SignInProgress,
-  type ConfirmState,
   planStepOpen,
 } from './account-flow';
 
@@ -48,15 +37,13 @@ export interface AccountPanelViewProps {
   status: AccountStatus | null;
   /** Why the state could not be read, or null. */
   statusError: string | null;
-  /** Answers already use the account. */
-  inUse: boolean;
   code: string;
   onCode: (v: string) => void;
   /** Why the last code was refused, or null. */
   codeError: string | null;
   /** A request is on its way (a sign-in, a code, a sign-out). */
   busy: boolean;
-  /** An error from the sign-in, sign-out or opening the confirmation. */
+  /** An error from the sign-in, sign-out or opening a page of the website. */
   actionError: string | null;
   /** The sign-in was started and the person may paste the code. */
   signInStarted: boolean;
@@ -70,17 +57,12 @@ export interface AccountPanelViewProps {
   onSignIn: () => void;
   onUseCode: () => void;
   onSignOut: () => void;
-  onUse: () => void;
   /** Asks for the state again. */
   onRetry: () => void;
-  /** Where focus returns when the confirmation closes. */
-  useButtonRef?: React.Ref<HTMLButtonElement>;
   signOutRef?: React.Ref<HTMLButtonElement>;
   signInRef?: React.Ref<HTMLButtonElement>;
   /** `settings` (the default) draws the panel as a group of fields; `plain` is first-run setup's sign-in on the welcome page, with no group or field grid. */
   layout?: 'settings' | 'plain';
-  /** Leaves the account for own keys (the stopped account's way out); the button is drawn only when this is given. */
-  onOwnKeys?: () => void;
   /** Opens the plan step. Given, a pending account is offered Choose a plan. */
   onChoosePlan?: () => void;
   /** Opens the account page on the website. Given, an account with a subscription is offered Manage account. */
@@ -121,7 +103,6 @@ function ErrorLine({ id, text }: { id?: string; text: string | null }): React.JS
 export function AccountPanelView(p: AccountPanelViewProps): React.JSX.Element {
   const codeId = useId();
   const codeErrorId = useId();
-  const reasonId = useId();
   const { status } = p;
   const plain = p.layout === 'plain';
   /** A control on its own line: the settings grid's field, or bare in the plain layout. */
@@ -284,8 +265,8 @@ export function AccountPanelView(p: AccountPanelViewProps): React.JSX.Element {
     );
   }
 
-  // A stopped account that answers use: say so, and offer the way out. "Answers use this account" would be true and no help.
-  if (status.status === 'stopped' && p.inUse) {
+  // A stopped account: say so, and offer Sign out. Answers go through the account, so nothing else is on offer.
+  if (status.status === 'stopped') {
     return frame(
       ACCOUNT_BANNERS.stopped.text,
       <>
@@ -296,11 +277,6 @@ export function AccountPanelView(p: AccountPanelViewProps): React.JSX.Element {
           {ACCOUNT_BANNERS.stopped.text}
         </p>
         <div className="row">
-          {p.onOwnKeys && (
-            <button className="hd-btn hd-btn--primary hd-btn--sm" {...busyProps(p.busy, p.onOwnKeys)}>
-              Use your own API keys
-            </button>
-          )}
           <button
             ref={p.signOutRef}
             className="hd-btn hd-btn--secondary hd-btn--sm"
@@ -314,7 +290,6 @@ export function AccountPanelView(p: AccountPanelViewProps): React.JSX.Element {
     );
   }
 
-  const state = accountState(status.status);
   const billing = billingLineOf(status.billing);
   return frame(
     'Signed in.',
@@ -322,8 +297,7 @@ export function AccountPanelView(p: AccountPanelViewProps): React.JSX.Element {
       <p className="body-s">
         Signed in as <strong>{status.email}</strong>
       </p>
-      <p className="body-s hd-muted">{`Account: ${state.line}`}</p>
-      {p.inUse && <p className="body-s hd-muted">Answers use this account.</p>}
+      <p className="body-s hd-muted">{`Account: ${accountLine(status.status)}`}</p>
       {status.status === 'active' ? <PlanMeters status={status} /> : null}
       {status.status === 'pending' && blocksCheckout({ ...status }) && (
         <p className="body-s" data-testid="plan-subscribed">
@@ -338,21 +312,10 @@ export function AccountPanelView(p: AccountPanelViewProps): React.JSX.Element {
       {field(
         <>
           <div className="row">
-            {!p.inUse && (
-              <button
-                ref={p.useButtonRef}
-                className="hd-btn hd-btn--primary hd-btn--sm"
-                disabled={!state.canUse}
-                aria-describedby={state.reason ? reasonId : undefined}
-                {...busyProps(p.busy, p.onUse)}
-              >
-                Use Howdunnit account for answers
-              </button>
-            )}
             {status.status === 'pending' && p.onChoosePlan && !blocksCheckout({ ...status }) && (
               <button
                 ref={p.choosePlanRef}
-                className={`hd-btn hd-btn--sm ${p.inUse ? 'hd-btn--primary' : 'hd-btn--secondary'}`}
+                className="hd-btn hd-btn--primary hd-btn--sm"
                 {...busyProps(p.busy, p.onChoosePlan)}
               >
                 Choose a plan
@@ -375,11 +338,6 @@ export function AccountPanelView(p: AccountPanelViewProps): React.JSX.Element {
               Sign out
             </button>
           </div>
-          {!p.inUse && state.reason && (
-            <p id={reasonId} className="hint">
-              {state.reason}
-            </p>
-          )}
         </>,
       )}
       <ErrorLine text={p.actionError} />
@@ -389,44 +347,34 @@ export function AccountPanelView(p: AccountPanelViewProps): React.JSX.Element {
 }
 
 /**
- * The Howdunnit account in Settings, Answers: sign in, paste a code, see the account, and switch answers to it after the confirmation.
- * Draws nothing unless the provider list has the account and it is the provider chosen on this screen.
+ * The Howdunnit account in Settings, Answers: sign in, paste a code, see the account and its plan. Answers always go through it.
+ * Draws nothing unless the build offers the account.
  */
 export function AccountPanel({
   providers,
   listed,
-  chosen,
-  inUse,
   onStatus,
   layout,
   startIntent,
-  autoUse,
   hideIntro,
   back,
-  onOwnKeys,
 }: {
   /** The provider list, which says whether the account is offered. Left out when `listed` says so. */
   providers?: readonly ProviderInfo[];
   /** Whether the account is offered, when the caller knows it without the list (first-run setup, from the build). */
   listed?: boolean;
-  chosen: boolean;
-  inUse: boolean;
   /** First-run setup draws the panel plain; Settings leaves this out. */
   layout?: 'settings' | 'plain';
   /** First-run setup: once, when the panel first reads that nobody is signed in, starts the sign-in with this intent. */
   startIntent?: 'sign-up' | 'sign-in';
-  /** First-run setup: when the account is active and answers do not use it yet, use it at once if no project is prepared. */
-  autoUse?: boolean;
   /** First-run setup: the page around the panel already says what signing in does. */
   hideIntro?: boolean;
   /** A link in the action row beside the sign-in button (Back on the welcome page, Cancel in a banner). */
   back?: { label: string; onClick: () => void; testId?: string };
-  /** Leaves the account for own keys; offered when the account is stopped and in use. */
-  onOwnKeys?: () => void;
   /** Told the account state as it is read (null until the first answer), so first-run setup knows when it may go on. */
   onStatus?: (status: AccountStatus | null) => void;
 }): React.JSX.Element | null {
-  const available = (listed ?? hasAccountProvider(providers ?? [])) && chosen;
+  const available = listed ?? hasAccountProvider(providers ?? []);
   const [status, setStatus] = useState<AccountStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [code, setCode] = useState('');
@@ -435,9 +383,6 @@ export function AccountPanel({
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<SignInProgress>('idle');
   const step = (e: SignInEvent): void => setProgress((p) => nextSignInProgress(p, e));
-  const [confirm, setConfirm] = useState<ConfirmState>(CLOSED);
-  const [openCount, setOpenCount] = useState(0);
-  const useButton = useRef<HTMLButtonElement>(null);
   const signOutButton = useRef<HTMLButtonElement>(null);
   const signInButton = useRef<HTMLButtonElement>(null);
   const openAgainButton = useRef<HTMLButtonElement>(null);
@@ -447,10 +392,6 @@ export function AccountPanel({
   const label = signInLabel(startIntent);
   const [pendingFocus, setPendingFocus] = useState<FocusRequest | null>(null);
   const [settled, setSettled] = useState(0);
-  const show = (next: ConfirmState): void => {
-    setOpenCount((n) => confirmOpenCount(n, confirm, next));
-    setConfirm(next);
-  };
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
@@ -475,17 +416,22 @@ export function AccountPanel({
     if (planOpen && !planStepOpen(planOpen, status)) setPlanOpen(false);
   }, [planOpen, status]);
 
-  // Focus the control that stands in for the one that opened the dialog, once the panel has drawn it.
+  // Focus the control that stands in for the one that was pressed, once the panel has drawn it.
   useEffect(() => {
     const r = focusRequest(
       pendingFocus,
-      { signOut: signOutButton.current !== null, signIn: signInButton.current !== null },
+      {
+        signOut: signOutButton.current !== null,
+        signIn: signInButton.current !== null,
+        plan: (choosePlanButton.current ?? manageAccountButton.current) !== null,
+      },
       settled,
     );
-    if (r.focus) (r.focus === 'sign-out' ? signOutButton : signInButton).current?.focus();
+    if (r.focus === 'plan') (choosePlanButton.current ?? manageAccountButton.current)?.focus();
+    else if (r.focus) (r.focus === 'sign-out' ? signOutButton : signInButton).current?.focus();
     // Clear what this draw saw, not what is held by now: a request made after this draw began is for the next one.
     setPendingFocus((now) => settleFocusRequest(now, pendingFocus, r.keep));
-  }, [pendingFocus, status, inUse, settled]);
+  }, [pendingFocus, status, settled]);
 
   // The control that was pressed is gone when the panel changes state (Sign in becomes the waiting row, Use code leaves with the field):
   // focus goes to what stands in its place, never to the page body. Focus the person moved elsewhere is left where it is.
@@ -562,39 +508,6 @@ export function AccountPanel({
     if (!status.signedIn) void signIn(startIntent);
   }, [available, startIntent, status]);
 
-  const afterUsed = (outcome: Awaited<ReturnType<typeof confirmUse>>): void | Promise<void> => {
-    if (outcome.kind === 'stay') return;
-    setPendingFocus({
-      target: afterConfirmClose(outcome.kind === 'used' ? 'used' : 'signed-out') as 'sign-out' | 'sign-in',
-      since: settled,
-    });
-    if (outcome.kind === 'signed-out') {
-      setActionError(SIGNED_OUT);
-      return refresh();
-    }
-  };
-
-  // Setup uses the account at once when no prepared project would be sent through it; otherwise the button and its dialog stay.
-  const triedUse = useRef(false);
-  useEffect(() => {
-    if (!available || !autoUse) return;
-    const s = setupAccountStatus(status);
-    if (s === 'signed-out' || s === 'stopped') {
-      triedUse.current = false;
-      return;
-    }
-    if (!autoUseNow({ status: s, inUse, tried: triedUse.current })) return;
-    triedUse.current = true;
-    void act(async () => {
-      const outcome = await useAccountAtOnce(window.howdunnit);
-      if (outcome.kind === 'needs-confirmation') return;
-      if (outcome.kind === 'stay') {
-        const st = outcome.state;
-        setActionError((st.step === 'open' && (st.error ?? st.notice)) || null);
-      } else if (outcome.kind !== 'used') await afterUsed(outcome);
-    });
-  }, [available, autoUse, status, inUse]);
-
   if (!available) return null;
 
   const useCode = (): Promise<void> =>
@@ -615,94 +528,54 @@ export function AccountPanel({
   /** The plan step is over: paid for (the state is read again, so the panel shows the plan) or left. Focus goes to what stands in the opener's place. */
   const closePlan = async (paid: boolean): Promise<void> => {
     setPlanOpen(false);
+    // Focus waits for the read to settle and the panel to draw its result (see focusRequest), so it lands on a control that stays.
+    setPendingFocus({ target: 'plan', since: paid ? settled : settled - 1 });
     if (paid) await refresh();
-    requestAnimationFrame(() => (choosePlanButton.current ?? manageAccountButton.current)?.focus());
-  };
-
-  const closeConfirm = (): void => {
-    setConfirm(CLOSED);
-    if (afterConfirmClose('cancelled') === 'opener') useButton.current?.focus();
-  };
-
-  const openUse = (): Promise<void> =>
-    act(async () => {
-      const r = await openConfirm(window.howdunnit);
-      if ('error' in r) setActionError(r.error);
-      else show(r.state);
-    });
-
-  const confirmed = async (): Promise<void> => {
-    if (confirm.step !== 'open') return;
-    const shown = confirm.projects;
-    setConfirm({ step: 'submitting', projects: shown });
-    const outcome = await confirmUse(window.howdunnit, shown);
-    if (outcome.kind === 'stay') show(outcome.state);
-    else {
-      setConfirm(CLOSED);
-      await afterUsed(outcome);
-    }
   };
 
   return (
-    <>
-      <AccountPanelView
-        status={status}
-        statusError={statusError}
-        inUse={inUse}
-        code={code}
-        onCode={(v) => {
-          setCode(v);
+    <AccountPanelView
+      status={status}
+      statusError={statusError}
+      code={code}
+      onCode={(v) => {
+        setCode(v);
+        setCodeError(null);
+      }}
+      codeError={codeError}
+      busy={busy}
+      actionError={actionError}
+      signInStarted={progress === 'waiting'}
+      signInEnded={progress === 'ended'}
+      signInLabel={label}
+      back={back}
+      openAgainRef={openAgainButton}
+      onSignIn={() => void signIn(startIntent)}
+      layout={layout}
+      hideIntro={hideIntro}
+      onUseCode={() => void useCode()}
+      onSignOut={() =>
+        void act(() => {
+          step('signed-out');
           setCodeError(null);
-        }}
-        codeError={codeError}
-        busy={busy}
-        actionError={actionError}
-        signInStarted={progress === 'waiting'}
-        signInEnded={progress === 'ended'}
-        signInLabel={label}
-        back={back}
-        onOwnKeys={onOwnKeys}
-        openAgainRef={openAgainButton}
-        onSignIn={() => void signIn(startIntent)}
-        layout={layout}
-        hideIntro={hideIntro}
-        onUseCode={() => void useCode()}
-        onSignOut={() =>
-          void act(() => {
-            step('signed-out');
-            setCodeError(null);
-            setPendingFocus({ target: 'sign-in', since: settled });
-            return window.howdunnit.accountSignOut().then(() => refresh());
-          })
-        }
-        onUse={() => void openUse()}
-        onRetry={() => void act(() => refresh())}
-        useButtonRef={useButton}
-        signOutRef={signOutButton}
-        signInRef={signInButton}
-        {...(layout === 'plain'
-          ? {}
-          : {
-              onChoosePlan: () => setPlanOpen(true),
-              onManageAccount: () => void act(() => window.howdunnit.accountOpenWeb('account')),
-              choosePlanRef: choosePlanButton,
-              manageAccountRef: manageAccountButton,
-              planStep: planStepOpen(planOpen, status) ? (
-                <PlanStep onFunded={() => void closePlan(true)} onCancel={() => void closePlan(false)} />
-              ) : null,
-            })}
-      />
-      {confirm.step !== 'closed' && (
-        <HostedConfirm
-          projects={confirm.projects}
-          notice={confirm.step === 'open' ? confirm.notice : null}
-          error={confirm.step === 'open' ? confirm.error : null}
-          submitting={confirm.step === 'submitting'}
-          onConfirm={() => void confirmed()}
-          onCancel={closeConfirm}
-          focusKey={openCount}
-        />
-      )}
-    </>
+          setPendingFocus({ target: 'sign-in', since: settled });
+          return window.howdunnit.accountSignOut().then(() => refresh());
+        })
+      }
+      onRetry={() => void act(() => refresh())}
+      signOutRef={signOutButton}
+      signInRef={signInButton}
+      {...(layout === 'plain'
+        ? {}
+        : {
+            onChoosePlan: () => setPlanOpen(true),
+            onManageAccount: () => void act(() => window.howdunnit.accountOpenWeb('account')),
+            choosePlanRef: choosePlanButton,
+            manageAccountRef: manageAccountButton,
+            planStep: planStepOpen(planOpen, status) ? (
+              <PlanStep onFunded={() => void closePlan(true)} onCancel={() => void closePlan(false)} />
+            ) : null,
+          })}
+    />
   );
 }

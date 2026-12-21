@@ -1,6 +1,6 @@
 // The Howdunnit account, on the built app. The Store flavour is a build of its own (out-store/, made by global-setup.ts) pointed at a fake
-// account server on 127.0.0.1: sign in through the pasted-code path, switch answers to the account through the confirmation, and get one
-// typed answer. The GitHub flavour (out/) shows no account and answers on a keyed provider with the server stopped.
+// account server on 127.0.0.1: sign in through the pasted-code path, prepare a project and get one typed answer, with answers on the
+// account from the first start (it is the Store build's only provider). The GitHub flavour (out/) shows no account and answers on a keyed provider with the server stopped.
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -11,7 +11,9 @@ import { startFakeAccountServer, type FakeAccountServer } from './app/fake-accou
 import {
   built,
   expectMeetingOver,
+  connectFixture,
   indexFixture,
+  prepareFixture,
   launchApp,
   mainPage,
   openStartScreen,
@@ -55,12 +57,10 @@ test.describe('Howdunnit account', () => {
     return all.map((u) => new URL(u));
   }
 
-  const inDialog = (page: Page): Promise<boolean> =>
-    page.evaluate(() => !!document.activeElement?.closest('[data-testid="hosted-confirm"]'));
   const focusedName = (page: Page): Promise<string> =>
     page.evaluate(() => (document.activeElement as HTMLElement | null)?.textContent?.trim() ?? '');
 
-  test('Store flavour: sign in with a pasted code, switch answers to the account, get one answer', async () => {
+  test('Store flavour: sign in with a pasted code, prepare a project, get one answer through the account', async () => {
     test.setTimeout(180_000);
     const server: FakeAccountServer = await startFakeAccountServer();
     const base = tempDir('howdunnit-account-');
@@ -85,12 +85,14 @@ test.describe('Howdunnit account', () => {
       );
       const running: ElectronApplication = app;
       const main = await mainPage(running);
-      await indexFixture(main); // the fake provider reads the project: the account takes over once it is signed in
+      // First-run setup is done; answers are on the account from the first start, as in every Store install. Nobody is signed in yet, so
+      // there is no project to connect: that comes after the sign-in.
+      await main.evaluate(() => window.howdunnit.settingsSet({ setupDone: true }));
 
       await test.step('Settings lists the account; Sign in opens the sign-in page with a challenge', async () => {
         await main.getByTestId('open-settings').click();
         await expect(main.getByTestId('settings-view')).toBeVisible();
-        await main.getByTestId('llm-provider').selectOption({ label: 'Howdunnit account' });
+        await expect(main.getByTestId('llm-provider')).toHaveCount(0); // the Store build lists no providers
         await expect(main.getByRole('button', { name: 'Sign in' })).toBeVisible();
         await expect(main.getByLabel('Paste code')).toHaveCount(0); // the field is for a sign-in that waits
         await main.getByRole('button', { name: 'Sign in' }).click();
@@ -115,33 +117,14 @@ test.describe('Howdunnit account', () => {
         expect(createHash('sha256').update(sent.verifier!).digest('base64url')).toBe(challenge);
       });
 
-      await test.step('the confirmation: focus goes in and stays in, Escape closes it and gives focus back to its opener', async () => {
-        const use = main.getByRole('button', { name: 'Use Howdunnit account for answers' });
-        await use.click();
-        const dialog = main.getByRole('dialog', { name: 'Use Howdunnit account' });
-        await expect(dialog).toBeVisible();
-        await expect(dialog.getByText('howdunnit billing sample')).toBeVisible(); // the prepared project it names
-        expect(await inDialog(main)).toBe(true);
-        for (let i = 0; i < 6; i++) {
-          await main.keyboard.press('Tab');
-          expect(await inDialog(main), `after Tab ${i + 1}`).toBe(true);
-        }
-        await main.keyboard.press('Shift+Tab');
-        expect(await inDialog(main)).toBe(true);
-        await main.keyboard.press('Escape');
-        await expect(dialog).toHaveCount(0);
-        await expect(use).toBeFocused();
-        expect((await main.evaluate(() => window.howdunnit.settingsGet())).llm.provider).toBe('fake'); // cancelling changed nothing
-      });
-
-      await test.step('confirming switches answers to the account and puts focus on Sign out', async () => {
-        await main.getByRole('button', { name: 'Use Howdunnit account for answers' }).click();
-        const dialog = main.getByRole('dialog', { name: 'Use Howdunnit account' });
-        await dialog.getByRole('button', { name: 'Use Howdunnit account' }).click();
-        await expect(dialog).toHaveCount(0);
-        await expect(main.getByRole('button', { name: 'Use Howdunnit account for answers' })).toHaveCount(0);
-        await expect.poll(() => focusedName(main)).toBe('Sign out');
+      await test.step('answers are on the account already: nothing offers a switch or an own key', async () => {
         expect((await main.evaluate(() => window.howdunnit.settingsGet())).llm.provider).toBe('howdunnit');
+        await expect(main.getByRole('button', { name: 'Use Howdunnit account for answers' })).toHaveCount(0);
+        await expect(main.getByRole('button', { name: 'Use your own API keys' })).toHaveCount(0);
+        await expect(main.getByRole('dialog')).toHaveCount(0);
+        expect(
+          await main.evaluate(() => Object.keys(window.howdunnit).filter((k) => /accountUse|accountHosted/.test(k))),
+        ).toEqual([]);
       });
 
       await test.step('Settings draws the plan meters for an active account, by role and name', async () => {
@@ -157,6 +140,12 @@ test.describe('Howdunnit account', () => {
         await expect(main.getByRole('meter', { name: 'Typed questions' })).toHaveAttribute('aria-valuenow', '500');
         await expect(main.getByTestId('plan-meters').getByRole('alert')).toHaveCount(0); // a full meter is not an alarm
         server.setUsage({ typedQuestions: 0 });
+      });
+
+      await test.step('the project is connected and prepared through the account', async () => {
+        await main.getByTestId('go-home').click();
+        await connectFixture(main, 'build-default');
+        await prepareFixture(main);
       });
 
       await test.step('one typed question is answered through the server, with a source', async () => {
@@ -314,7 +303,7 @@ test.describe('Howdunnit account', () => {
       expect((await main.evaluate(() => window.howdunnit.settingsGet())).setupDone).toBe(false);
       await expect(main.getByTestId('welcome-create')).toBeVisible();
       await expect(main.getByTestId('welcome-sign-in')).toBeVisible();
-      await expect(main.getByTestId('welcome-own-keys')).toBeVisible();
+      await expect(main.getByTestId('welcome-own-keys')).toHaveCount(0);
 
       await test.step('Sign in opens the sign-in page and the panel stands in place on the same page; Back returns to the buttons', async () => {
         await main.getByTestId('welcome-sign-in').click();
@@ -577,7 +566,7 @@ test.describe('Howdunnit account', () => {
     }
   });
 
-  test('Store flavour: first run with a stopped account offers own keys or Sign out; a paused service lands home', async () => {
+  test('Store flavour: first run with a stopped account offers Sign out only; a paused service lands home', async () => {
     test.setTimeout(180_000);
     const stoppedServer: FakeAccountServer = await startFakeAccountServer('person@example.test', 'stopped');
     const base = tempDir('howdunnit-account-stopped-');
@@ -596,7 +585,8 @@ test.describe('Howdunnit account', () => {
       await pasteCodeForPage(running, main, stoppedServer, 1);
       const stopped = main.getByTestId('welcome-stopped');
       await expect(stopped.getByRole('button', { name: 'Sign out' })).toBeVisible({ timeout: 30_000 });
-      await expect(stopped.getByRole('button', { name: 'Use your own API keys' })).toBeFocused();
+      await expect(stopped.getByRole('button', { name: 'Sign out' })).toBeFocused();
+      await expect(main.getByRole('button', { name: 'Use your own API keys' })).toHaveCount(0);
       await expect(main.getByRole('button', { name: 'Use Howdunnit account for answers' })).toHaveCount(0);
       await stopped.getByRole('button', { name: 'Sign out' }).click();
       await expect(main.getByTestId('welcome-sign-in')).toBeVisible();
@@ -719,52 +709,40 @@ test.describe('Howdunnit account', () => {
       );
       const running: ElectronApplication = app;
       const main = await mainPage(running);
-      await indexFixture(main);
+      await main.evaluate(() => window.howdunnit.settingsSet({ setupDone: true }));
       const banner = main.getByTestId('home').getByTestId('account-banner');
       const start = main.getByTestId('start-meeting').first();
 
-      await test.step('sign in through Settings and switch answers to the account', async () => {
+      await test.step('sign in through Settings and prepare the project on the account', async () => {
         await main.getByTestId('open-settings').click();
-        await main.getByTestId('llm-provider').selectOption({ label: 'Howdunnit account' });
         await main.getByRole('button', { name: 'Sign in' }).click();
         await pasteCodeForPage(running, main, server, 1);
         await expect(main.getByText(server.email)).toBeVisible({ timeout: 30_000 });
-        await main.getByRole('button', { name: 'Use Howdunnit account for answers' }).click();
-        await main
-          .getByRole('dialog', { name: 'Use Howdunnit account' })
-          .getByRole('button', { name: 'Use Howdunnit account' })
-          .click();
         await expect.poll(() => focusedName(main)).toBe('Sign out');
         await main.getByTestId('go-home').click();
-        await expect(main.getByTestId('project-card')).toBeVisible();
+        await connectFixture(main, 'build-default');
+        await prepareFixture(main);
         await expect(banner).toHaveCount(0);
         await expect(start).toBeEnabled();
       });
 
-      await test.step('a stopped account: one banner with its way out, and the card greyed', async () => {
+      await test.step('a stopped account: one banner with Sign out alone, and the card greyed', async () => {
         server.setAccountStatus('stopped');
         await reopenHome(main);
         await expect(banner).toHaveAttribute('data-block', 'stopped');
-        await expect(main.getByRole('button', { name: 'Use your own API keys' })).toBeVisible();
+        await expect(banner.getByRole('button', { name: 'Sign out' })).toBeVisible();
+        await expect(main.getByRole('button', { name: 'Use your own API keys' })).toHaveCount(0);
         await expect(start).toBeDisabled();
-        // Settings says the same and offers the way out; the provider list then shows what answers use until the account is switched back.
+        // Settings says the same, with Sign out and no way to own keys: there is no provider list to leave for.
         await main.getByTestId('open-settings').click();
         const answers = main.getByTestId('settings-answers');
-        await expect(answers.getByRole('button', { name: 'Use your own API keys' })).toBeVisible();
+        await expect(answers.getByRole('button', { name: 'Sign out' })).toBeVisible();
+        await expect(answers.getByRole('button', { name: 'Use your own API keys' })).toHaveCount(0);
+        await expect(answers.getByTestId('llm-provider')).toHaveCount(0);
         await expect(answers).not.toContainText('Answers use this account.');
-        await answers.getByRole('button', { name: 'Use your own API keys' }).click();
-        await expect(main.getByTestId('key-input-anthropic')).toBeVisible();
-        await expect(main.getByTestId('llm-provider')).toHaveValue('anthropic');
         server.setAccountStatus('active');
-        await main.getByTestId('llm-provider').selectOption({ label: 'Howdunnit account' });
-        await expect(main.getByTestId('provider-in-use-note')).toHaveText('Answers still use Anthropic (Claude).');
-        await main.getByRole('button', { name: 'Use Howdunnit account for answers' }).click();
-        await main
-          .getByRole('dialog', { name: 'Use Howdunnit account' })
-          .getByRole('button', { name: 'Use Howdunnit account' })
-          .click();
-        await expect(main.getByTestId('provider-in-use-note')).toHaveCount(0);
         await main.getByTestId('go-home').click();
+        await reopenHome(main);
         await expect(banner).toHaveCount(0);
       });
 
@@ -827,7 +805,8 @@ test.describe('Howdunnit account', () => {
       await test.step('Sign out in Settings, then Home shows the same signed-out banner', async () => {
         await signOutInSettings(main);
         await expect(banner).toHaveAttribute('data-block', 'signed-out');
-        await expect(main.getByRole('button', { name: 'Use your own API keys' })).toBeVisible();
+        await expect(main.getByRole('button', { name: 'Use your own API keys' })).toHaveCount(0);
+        await expect(banner.getByRole('button', { name: 'Sign in' })).toBeVisible();
         await expect(main.getByTestId('open-settings-key')).toHaveCount(0);
         await expect(start).toBeDisabled();
       });
@@ -837,10 +816,10 @@ test.describe('Howdunnit account', () => {
     }
   });
 
-  test('Store flavour: "Use your own API keys" leads to the provider list without the account and a key field', async () => {
+  test('Store flavour: the account is the only way to answer, and a page cannot choose an own-key provider', async () => {
     test.setTimeout(120_000);
     const server: FakeAccountServer = await startFakeAccountServer();
-    const base = tempDir('howdunnit-account-keys-');
+    const base = tempDir('howdunnit-account-only-');
     let app: ElectronApplication | undefined;
     try {
       const userData = join(base, 'userData');
@@ -851,13 +830,20 @@ test.describe('Howdunnit account', () => {
         storeMain,
       );
       const main = await mainPage(app);
-      await main.getByTestId('welcome-own-keys').click();
-      await expect(main.getByRole('heading', { name: "One key and you're in." })).toBeVisible();
-      const provider = main.getByTestId('llm-provider');
-      await expect(provider).toBeVisible();
-      await expect(provider.locator('option', { hasText: 'Howdunnit account' })).toHaveCount(0);
-      await expect(main.getByTestId('key-input-anthropic')).toBeVisible();
-      await expect(main.getByTestId('setup-back-welcome')).toBeVisible();
+      await expect(main.getByTestId('welcome-create')).toBeVisible();
+      await expect(main.getByTestId('welcome-own-keys')).toHaveCount(0);
+      await expect(main.getByRole('button', { name: 'Use your own API keys' })).toHaveCount(0);
+      expect((await main.evaluate(() => window.howdunnit.settingsGet())).llm.provider).toBe('howdunnit');
+      const providers = await main.evaluate(() => window.howdunnit.providersList());
+      const ids = providers.llm.map((p) => p.id);
+      expect(ids).toContain('howdunnit');
+      for (const own of ['anthropic', 'openai', 'gemini', 'ollama', 'openai-compatible'])
+        expect(ids).not.toContain(own);
+      // A page that asks for an own-key provider gets the account back.
+      const after = await main.evaluate(() =>
+        window.howdunnit.settingsSet({ llm: { provider: 'anthropic', model: 'claude-sonnet-5-5' } }),
+      );
+      expect(after.llm.provider).toBe('howdunnit');
     } finally {
       await Promise.allSettled([server.close(), app?.close()]);
       removeTempDir(base);
