@@ -18,7 +18,10 @@ export function ProjectTypePicker({
       {PROJECT_TYPES.map((type) => {
         const profile = profileOf(type);
         return (
-          <label key={type} className="project-type__option">
+          <label
+            key={type}
+            className={`project-type__option${value === type ? ' project-type__option--selected' : ''}`}
+          >
             <input
               className="hd-focus"
               type="radio"
@@ -27,8 +30,8 @@ export function ProjectTypePicker({
               checked={value === type}
               onChange={() => onChange(type)}
             />
-            <span>{profile.label}</span>
-            <span className="hd-muted body-s">{profile.description}</span>
+            <span className="project-type__label">{profile.label}</span>
+            <span className="project-type__desc hd-muted body-s">{profile.description}</span>
           </label>
         );
       })}

@@ -670,6 +670,17 @@ describe('factsLine', () => {
     expect(facts).toContain('412');
     expect(facts).toContain('13');
   });
+  it('names features on a codebase card and topics on a corpus card', () => {
+    const notes = [note({ id: 'a' }), note({ id: 'b' })];
+    const codebase = factsLine(project(), status({ notes }), now)!;
+    const research = factsLine(project({ type: 'research' }), status({ notes }), now)!;
+    const one = factsLine(project({ type: 'documents' }), status({ notes: [note()] }), now)!;
+    expect(codebase).toMatch(/\bfeatures\b/);
+    expect(codebase).not.toMatch(/\btopics\b/);
+    expect(research).toMatch(/\btopics\b/);
+    expect(research).not.toMatch(/\bfeatures\b/);
+    expect(one).toMatch(/\b1 topic\b/);
+  });
 });
 
 describe('catchUpLine', () => {

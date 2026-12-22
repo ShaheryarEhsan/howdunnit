@@ -1,4 +1,5 @@
 import type { CatchUpResult, IndexProgress, NotesNeeds, NotesStatus, ProjectInfo } from '../../../shared/types';
+import { profileOf, projectTypeOf } from '../../../shared/project-profiles';
 import { plural } from '../../common/format';
 import {
   ACCOUNT_CARD_LINES,
@@ -91,7 +92,8 @@ export function factsLine(p: ProjectInfo, n: NotesStatus | null, now: Date = new
     const topics = n.notes.filter((x) => TOPIC_KINDS.includes(x.kind)).length;
     const newest = Math.max(...n.notes.map((x) => x.updatedAt));
     const from = p.summary ? ` from ${plural(p.summary.codeFiles, 'file')}` : '';
-    return `${plural(topics, 'feature')}${from}. Project notes written ${dateText(newest, now)}.`;
+    const unit = profileOf(projectTypeOf(p)).ingestionMode === 'corpus' ? 'topic' : 'feature';
+    return `${plural(topics, unit)}${from}. Project notes written ${dateText(newest, now)}.`;
   }
   if (p.summary) return `${plural(p.summary.codeFiles, 'file')} read.`;
   return null;
