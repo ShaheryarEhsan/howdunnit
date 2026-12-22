@@ -22,6 +22,25 @@ describe('latex extractor', () => {
     expect(chunks.map((c) => c.text).join('\n')).not.toContain('../secret');
   });
 
+  it('keeps caption, footnote and citation text while dropping non-prose command arguments', () => {
+    const src = [
+      '\\section{Results}',
+      'See \\caption{The measured yield} and \\footnote{Counted twice} with \\cite{knuth1984}.',
+      '\\label{sec:results}',
+      '\\includegraphics{plot.png}',
+      '\\usepackage{amsmath}',
+    ].join('\n');
+    const text = extractLatex(src, 'paper.tex')
+      .map((c) => c.text)
+      .join('\n');
+    expect(text).toContain('The measured yield');
+    expect(text).toContain('Counted twice');
+    expect(text).toContain('knuth1984');
+    expect(text).not.toContain('plot.png');
+    expect(text).not.toContain('amsmath');
+    expect(text).not.toContain('sec:results');
+  });
+
   it('splits a bib file by entry key', () => {
     const src = '@article{knuth1984,\n  title={The Book},\n  author={Knuth}\n}\n@book{lamport,\n  title={LaTeX}\n}\n';
     const chunks = extractBib(src, 'refs.bib');

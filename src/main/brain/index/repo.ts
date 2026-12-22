@@ -169,20 +169,27 @@ export async function listRepoFiles(
   problem?: string;
 }> {
   const rootReal = await realpath(root);
-  const listed = await gitList(root, git);
   let rels: string[];
-  if ('rels' in listed) rels = listed.rels;
-  else if (insideGitRepo(root)) {
-    // Walking would pull in what git ignores (local settings, private notes): index no code and say why.
-    return {
-      files: [],
-      skipped: {},
-      skippedExamples: {},
-      tooLarge: [],
-      policy: '',
-      problem: `git could not read this repo (${listed.error})`,
-    };
-  } else rels = await walk(root); // not a git repo
+  let listed: Awaited<ReturnType<typeof gitList>> | { walked: true };
+  if (opts.mode === 'corpus') {
+    // Corpus folders are walked directly: gitignore must not drop documents the person put in the folder.
+    listed = { walked: true };
+    rels = await walk(root);
+  } else {
+    listed = await gitList(root, git);
+    if ('rels' in listed) rels = listed.rels;
+    else if (insideGitRepo(root)) {
+      // Walking would pull in what git ignores (local settings, private notes): index no code and say why.
+      return {
+        files: [],
+        skipped: {},
+        skippedExamples: {},
+        tooLarge: [],
+        policy: '',
+        problem: `git could not read this repo (${listed.error})`,
+      };
+    } else rels = await walk(root); // not a git repo
+  }
   // A glob also excludes everything under a folder it names: "private" and "private/" cover private/notes.md.
   // A "!" pattern re-includes a path that the type rules would skip; it never re-includes a secret.
   const toRegExp = (g: string): RegExp => globToRegExp(g.replace(/\/+$/, ''));

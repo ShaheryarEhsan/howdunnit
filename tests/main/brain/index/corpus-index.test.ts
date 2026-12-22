@@ -43,7 +43,9 @@ describe('corpus indexing', () => {
       expect(coverage.commits).toBe(0);
       expect(coverage.sessions.included).toBe(0);
       const docs = store.docs.search('Findings', 10, ['doc-chunk']);
-      expect(docs.some((d) => d.locator === 'sec:Findings' && d.source === 'notes.md')).toBe(true);
+      expect(
+        docs.some((d) => d.locator === 'sec:Findings' && d.source.replaceAll('\\', '/').endsWith('/notes.md')),
+      ).toBe(true);
       const csv = store.docs.search('row', 10, ['doc-chunk']);
       expect(csv.some((d) => d.locator.startsWith('sheet:table.csv:'))).toBe(true);
       const tex = store.docs.search('measured', 10, ['doc-chunk']);

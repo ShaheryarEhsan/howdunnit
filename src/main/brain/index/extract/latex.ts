@@ -15,15 +15,25 @@ function stripComments(src: string): string {
     .join('\n');
 }
 
+/** Commands whose braced argument is not prose: drop the command and the argument. `\input` is never followed. */
+const DROP_ARG =
+  /\\(?:includegraphics|bibliographystyle|documentclass|usepackage|bibliography|include|input|label|eqref|pageref|ref)\*?(?:\s*\[[^\]]*\])?(?:\s*\{[^{}]*\})?/g;
+
 /**
- * Strip macros without reading any other file. `\input` and `\include` are removed with their argument and never followed.
+ * Strip macros without reading any other file. Braced prose is kept by default; only the drop-argument list loses its argument.
  */
 export function stripLatex(src: string): string {
   let text = stripComments(src);
-  text = text.replace(/\\(?:input|include)\s*\{[^}]*\}/g, '');
   text = text.replace(/\\(?:input|include)\s+[^\s]+/g, '');
+  text = text.replace(DROP_ARG, ' ');
   text = text.replace(/\\(?:textbf|textit|emph|texttt|underline|textrm|textsf)\s*\{([^{}]*)\}/g, '$1');
-  text = text.replace(/\\[a-zA-Z]+\*?(?:\s*\[[^\]]*\])?(?:\s*\{[^{}]*\})?/g, ' ');
+  // Keep the braced text of remaining commands (captions, footnotes, citations, sections already split).
+  for (let i = 0; i < 8; i++) {
+    const next = text.replace(/\\[a-zA-Z]+\*?(?:\s*\[[^\]]*\])?\s*\{([^{}]*)\}/g, '$1');
+    if (next === text) break;
+    text = next;
+  }
+  text = text.replace(/\\[a-zA-Z]+\*?/g, ' ');
   text = text.replace(/[{}]/g, ' ');
   return text
     .replace(/[ \t]+\n/g, '\n')

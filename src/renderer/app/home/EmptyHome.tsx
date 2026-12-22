@@ -79,8 +79,9 @@ export function EmptyHome({
           You haven&apos;t dunnit yet.
         </h1>
         <p className="body hd-muted">
-          Connect a project folder. Howdunnit reads the code and your Claude Code and Cursor history for it, and writes
-          project notes and an index of the project, ready for your meetings.
+          {projectType === 'codebase'
+            ? 'Connect a project folder. Howdunnit reads the code and your Claude Code and Cursor history for it, and writes project notes and an index of the project, ready for your meetings.'
+            : 'Connect a project folder. Howdunnit reads the documents in it and writes project notes and an index of those documents, ready for your meetings. Git history and coding-assistant history are not read.'}
         </p>
         {notice}
         {onProjectType && <ProjectTypePicker value={projectType} onChange={onProjectType} disabled={connecting} />}

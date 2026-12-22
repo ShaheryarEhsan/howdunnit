@@ -44,6 +44,19 @@ describe('project type picker', () => {
     expect(html).toMatch(/checked[^>]*value="codebase"|value="codebase"[^>]*checked/);
   });
 
+  it('does not describe a Research folder as code and coding-assistant history', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(EmptyHome, {
+        onConnect: noop,
+        connecting: false,
+        projectType: 'research',
+        onProjectType: noop,
+      }),
+    );
+    expect(html).not.toMatch(/reads the code and your Claude Code and Cursor history/);
+    expect(html.toLowerCase()).toMatch(/document|research|paper/);
+  });
+
   it('shows the same picker on Home when projects already exist', () => {
     const html = renderToStaticMarkup(
       React.createElement(HomeView, {

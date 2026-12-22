@@ -156,9 +156,9 @@ describe('no secret fragment reaches any table', () => {
     const project = join(base, 'papers');
     mkdirSync(project, { recursive: true });
     const { slackToken, npmToken } = SECRET_SHAPES;
-    put(join(project, 'notes.md'), `# Setup\n\nThe token is ${slackToken}.\n`);
-    put(join(project, 'table.csv'), `name,key\nrow,${npmToken}\n`);
-    put(join(project, 'paper.tex'), `\\section{Keys}\napiKey = "${generic}"\n`);
+    put(join(project, 'notes.md'), `# Setup ${slackToken}\n\nThe token is ${slackToken}.\n`);
+    put(join(project, 'table.csv'), `name,${npmToken}\nrow,${npmToken}\n`);
+    put(join(project, 'paper.tex'), `\\section{Keys ${slackToken}}\napiKey = "${generic}"\n`);
     const db = join(base, 'i.db');
     await syncProject({ projectDir: project, dbPath: db, projectType: 'research' });
     expectNoFragments(dumpAll(db));

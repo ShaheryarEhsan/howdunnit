@@ -429,6 +429,7 @@ async function storeCorpusFile(
 ): Promise<'text' | 'blank' | PolicySkip> {
   const clean = (await redactTexts([text.replace(/^\uFEFF/, '')]))[0];
   if (clean.trim() === '') {
+    store.docs.deleteSource(f.abs);
     store.docs.deleteSource(f.rel);
     store.fileTable.deleteFileIndex(f.abs);
     put('{"skipped":"blank"}');
@@ -440,21 +441,23 @@ async function storeCorpusFile(
   const bodies = await redactDocs(
     extracted.map((c, i) => ({
       kind: 'doc-chunk' as const,
-      source: f.rel,
+      source: f.abs,
       locator: headings[i] ?? c.locator,
       ts: f.mtimeMs,
       text: c.text,
     })),
   );
   if (bodies.length === 0) return skip('not-utf8');
-  store.docs.replaceSource(f.rel, bodies);
+  store.docs.deleteSource(f.rel);
+  store.docs.replaceSource(f.abs, bodies);
+  const storedText = bodies.map((d) => d.text).join('\n');
   store.fileTable.replaceFileIndex({
     path: f.abs,
     rel: f.rel,
     lang: (f.rel.split('.').pop() ?? 'text').toLowerCase(),
     role: 'other',
     method: 'none',
-    lines: clean.split(/\r?\n/).length,
+    lines: storedText === '' ? 0 : storedText.split('\n').length,
     pathTokens: f.rel,
     symbolTokens: role,
     symbols: [],
@@ -476,6 +479,7 @@ async function storeBinaryCorpusFile(
   if (extracted.skip) return skip(extracted.skip);
   const chunks = extracted.chunks ?? [];
   if (chunks.length === 0) {
+    store.docs.deleteSource(f.abs);
     store.docs.deleteSource(f.rel);
     store.fileTable.deleteFileIndex(f.abs);
     put(JSON.stringify({ skipped: 'blank', pagesWithoutText: extracted.pagesWithoutText ?? 0 }));
@@ -486,20 +490,22 @@ async function storeBinaryCorpusFile(
   const bodies = await redactDocs(
     chunks.map((c, i) => ({
       kind: 'doc-chunk' as const,
-      source: f.rel,
+      source: f.abs,
       locator: headings[i] ?? c.locator,
       ts: f.mtimeMs,
       text: c.text,
     })),
   );
-  store.docs.replaceSource(f.rel, bodies);
+  store.docs.deleteSource(f.rel);
+  store.docs.replaceSource(f.abs, bodies);
+  const storedText = bodies.map((d) => d.text).join('\n');
   store.fileTable.replaceFileIndex({
     path: f.abs,
     rel: f.rel,
     lang: (f.rel.split('.').pop() ?? 'text').toLowerCase(),
     role: 'other',
     method: 'none',
-    lines: bodies.length,
+    lines: storedText === '' ? 0 : storedText.split('\n').length,
     pathTokens: f.rel,
     symbolTokens: role,
     symbols: [],

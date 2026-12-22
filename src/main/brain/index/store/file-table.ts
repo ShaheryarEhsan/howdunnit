@@ -133,14 +133,24 @@ export class FileTableRepo {
     const row = toFileIndexRow(r);
     const lines: string[] = [];
     let ts = 0;
-    for (const c of this.docs.chunksOf(row.path)) {
-      const m = /^L(\d+)-(\d+)$/.exec(c.locator);
-      if (!m) continue;
-      const [a, b] = [Number(m[1]), Number(m[2])];
-      ts = Math.max(ts, c.ts);
-      // A chunk is one header line ("File: ... (lines a-b)") then lines a..b.
-      const body = c.text.split('\n').slice(1);
-      for (let i = 0; i < body.length && a + i <= b; i++) lines[a + i - 1] = body[i];
+    const code = this.docs.chunksOf(row.path);
+    if (code.length > 0) {
+      for (const c of code) {
+        const m = /^L(\d+)-(\d+)$/.exec(c.locator);
+        if (!m) continue;
+        const [a, b] = [Number(m[1]), Number(m[2])];
+        ts = Math.max(ts, c.ts);
+        // A chunk is one header line ("File: ... (lines a-b)") then lines a..b.
+        const body = c.text.split('\n').slice(1);
+        for (let i = 0; i < body.length && a + i <= b; i++) lines[a + i - 1] = body[i];
+      }
+    } else {
+      const chunks = this.docs.corpusChunksOf(row.path);
+      const corpus = chunks.length > 0 ? chunks : this.docs.corpusChunksOf(row.rel);
+      for (const c of corpus) {
+        ts = Math.max(ts, c.ts);
+        for (const line of c.text.split('\n')) lines.push(line);
+      }
     }
     for (let i = 0; i < lines.length; i++) lines[i] ??= '';
     return { row, lines, ts };

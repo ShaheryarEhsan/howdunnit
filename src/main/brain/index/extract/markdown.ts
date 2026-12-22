@@ -1,6 +1,7 @@
 import type { ExtractedChunk } from './limits';
 
 const HEADING = /^(#{1,6})\s+(.+?)\s*$/;
+const FENCE = /^\s*(```|~~~)/;
 
 /** Split markdown or plain text by ATX headings. A file with no heading is one chunk named after the file. */
 export function extractMarkdown(text: string, filename: string): ExtractedChunk[] {
@@ -9,13 +10,15 @@ export function extractMarkdown(text: string, filename: string): ExtractedChunk[
   let title = filename;
   let body: string[] = [];
   let seenHeading = false;
+  let fenced = false;
   const flush = (): void => {
     const piece = body.join('\n').trim();
     if (piece !== '' || seenHeading) chunks.push({ locator: `sec:${title}`, text: piece || title });
     body = [];
   };
   for (const line of lines) {
-    const m = HEADING.exec(line);
+    if (FENCE.test(line)) fenced = !fenced;
+    const m = !fenced ? HEADING.exec(line) : null;
     if (m) {
       if (seenHeading || body.some((l) => l.trim() !== '')) flush();
       else body = [];
