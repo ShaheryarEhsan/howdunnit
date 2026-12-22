@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CatchUp, CHECK_FAILED, type CatchUpDeps } from '../../../../src/main/services/notes/catch-up';
-import { IndexCancelledError, UserFacingError } from '../../../../src/main/ipc/user-facing-error';
+import { IndexCancelledError, PlanRefusedError, UserFacingError } from '../../../../src/main/ipc/user-facing-error';
 import type { NotesStatus } from '../../../../src/shared/types';
 import { BUILD_RUNNING } from '../../../../src/main/services/notes/notes';
 import { MEETING_RUNNING } from '../../../../src/main/services/project/consent-text';
@@ -14,6 +14,7 @@ const notes = (over: Partial<NotesStatus> = {}): NotesStatus =>
     last: null,
     notes: [{ id: 'a', kind: 'feature', title: 'A', status: 'ok', updatedAt: 1 }],
     missing: 0,
+    pendingHistory: 0,
     blocked: null,
     ...over,
   }) as NotesStatus;
@@ -105,6 +106,18 @@ describe('CatchUp', () => {
     const t = setup(
       {},
       { notes: notes({ missing: 2 }), report: { changedFiles: 0, stalePages: 0, droppedPages: 0 }, building: false },
+    );
+    expect(await t.svc.run('p1', noop)).toMatchObject({ started: true });
+    expect(t.deps.build).toHaveBeenCalledWith('p1');
+  });
+  it('unread history is built even when no page is stale or missing and no file is new', async () => {
+    const t = setup(
+      {},
+      {
+        notes: notes({ pendingHistory: 3 }),
+        report: { changedFiles: 0, stalePages: 0, droppedPages: 0 },
+        building: false,
+      },
     );
     expect(await t.svc.run('p1', noop)).toMatchObject({ started: true });
     expect(t.deps.build).toHaveBeenCalledWith('p1');
@@ -223,5 +236,28 @@ describe('CatchUp', () => {
     expect(t.deps.index).toHaveBeenCalledTimes(1);
     release();
     await first;
+  });
+});
+
+describe('CatchUp and the plan', () => {
+  it('a build the plan refuses gives its sentence as the blocked reason, and nothing started', async () => {
+    const t = setup(
+      { build: vi.fn().mockRejectedValue(new PlanRefusedError('No room.')) },
+      { notes: notes({ notes: stale }), report: { changedFiles: 1, stalePages: 1, droppedPages: 0 }, building: false },
+    );
+    const res = await t.svc.run('p1', noop);
+    expect(res).toMatchObject({ started: false, off: false, blocked: 'No room.' });
+    expect(t.svc.inFlight).toBe(false);
+  });
+
+  it('a plan that is pending or stopped is refused before the folder is read', async () => {
+    const t = setup(
+      { planRefusal: vi.fn(async () => 'Stopped.') },
+      { notes: notes({ notes: stale }), report: { changedFiles: 1, stalePages: 1, droppedPages: 0 }, building: false },
+    );
+    const res = await t.svc.run('p1', noop);
+    expect(res).toMatchObject({ started: false, blocked: 'Stopped.' });
+    expect(t.deps.index).not.toHaveBeenCalled();
+    expect(t.deps.build).not.toHaveBeenCalled();
   });
 });

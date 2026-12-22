@@ -3,9 +3,17 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ClaudeCodeSource } from '../../../../../src/main/brain/index/sources/claude-code';
-import type { Exchange } from '../../../../../src/main/brain/index/sources/exchanges';
+import {
+  OUTSIDE_MARK,
+  cleanPrompt,
+  clipWords,
+  restrictStoredDoc,
+  touchesOutside,
+  unwrapNamedBlocks,
+  type Exchange,
+} from '../../../../../src/main/brain/index/sources/exchanges';
+import type { NewDoc } from '../../../../../src/main/brain/types';
 import type { SessionFile } from '../../../../../src/main/brain/index/sources/types';
-import { clipWords } from '../../../../../src/main/brain/index/sources/exchanges';
 import { Store } from '../../../../../src/main/brain/index/store';
 import { syncProject } from '../../../../../src/main/brain/sync-project';
 import { fakeGit } from '../../../../helpers/fake-git';
@@ -339,5 +347,134 @@ describe('exchange locators and edge cases', () => {
       expect(out.length).toBeLessThanOrEqual(k);
     }
     expect(clipWords('x' + String.fromCodePoint(0x1f600) + 'y', 2)).toBe('x');
+  });
+
+  it('removes mismatched command wrappers and multiline pasted_content attrs like before', () => {
+    expect(cleanPrompt('<command-message>mismatched</command-args>hello').text).toBe('hello');
+    expect(cleanPrompt('  <pasted_content a="1\n2">  \nkept line\n  </pasted_content>  ').text).toBe('kept line');
+  });
+
+  it('removes mismatched command wrappers without going quadratic when one closer is absent', () => {
+    const raw = '<command-message></command-args>x'.repeat(20_000);
+    expect(raw.length).toBeGreaterThan(600_000);
+    const start = performance.now();
+    const cleaned = cleanPrompt(raw);
+    const elapsedMs = performance.now() - start;
+    expect(cleaned.text).toBe('x'.repeat(20_000));
+    expect(elapsedMs).toBeLessThan(3000);
+  });
+
+  it('cleans a large prompt of unclosed opening tags without going quadratic', () => {
+    const unclosed = '  <timestamp tz="utc">\n'.repeat(20_000);
+    const raw = `<timestamp>noon</timestamp>\n<user_query>Why SKIP LOCKED?</user_query>\n${unclosed}`;
+    expect(raw.length).toBeGreaterThan(400_000);
+    const start = performance.now();
+    const unwrapped = unwrapNamedBlocks(raw, ['user_query']);
+    const cleaned = cleanPrompt(unwrapped, ['timestamp', 'system_notification']);
+    const elapsedMs = performance.now() - start;
+    expect(cleaned.text).toContain('Why SKIP LOCKED?');
+    expect(cleaned.text).not.toContain('noon');
+    expect(elapsedMs).toBeLessThan(3000);
+  });
+});
+
+const posixRoot = '/home/someone/project-A';
+const stored = (text: string): NewDoc => ({ kind: 'action', source: 'session.jsonl', locator: 's#1', ts: 0, text });
+
+describe('file URIs in tool inputs', () => {
+  it('treats file:///home/... outside the project as outside', () => {
+    expect(touchesOutside('Read', { uri: 'file:///home/someone/other/x.md' }, posixRoot, [posixRoot], {})).toBe(true);
+  });
+
+  it('treats file:///Users/... outside the project as outside', () => {
+    expect(touchesOutside('Read', { file_path: 'file:///Users/someone/other/x.txt' }, posixRoot, [posixRoot], {})).toBe(
+      true,
+    );
+  });
+
+  it('keeps file:///home/... inside the project', () => {
+    expect(
+      touchesOutside('Read', { file_path: 'file:///home/someone/project-A/src/a.ts' }, posixRoot, [posixRoot], {}),
+    ).toBe(false);
+  });
+
+  it('still treats a file URI for another Windows drive path as outside', () => {
+    const win = 'C:\\work\\example';
+    expect(touchesOutside('Read', { file_path: 'file:///C:/other/x.txt' }, win, [win], {})).toBe(true);
+    expect(touchesOutside('Read', { file_path: 'file:///C:/work/example/src/a.ts' }, win, [win], {})).toBe(false);
+  });
+
+  it('reduces a stored action whose uri is a POSIX file URI outside the project', () => {
+    const doc = stored('mcp__fs__read_text_file\n{"uri":"file:///home/someone/other/x.md"}\n→ OTHER-MCP');
+    expect(restrictStoredDoc(doc, posixRoot, [posixRoot])?.text).toBe(`mcp__fs__read_text_file\n${OUTSIDE_MARK}`);
+  });
+
+  it('reduces a stored action whose path is a file:///Users URI outside the project', () => {
+    const doc = stored('Read\n{"file_path":"file:///Users/someone/other/x.txt"}\n→ OTHER-USERS');
+    expect(restrictStoredDoc(doc, posixRoot, [posixRoot])?.text).toBe(`Read\n${OUTSIDE_MARK}`);
+  });
+
+  it('keeps a stored action whose file URI is inside the project', () => {
+    const doc = stored('Read\n{"file_path":"file:///home/someone/project-A/src/a.ts"}\n→ INSIDE-READ');
+    expect(restrictStoredDoc(doc, posixRoot, [posixRoot])?.text).toContain('INSIDE-READ');
+  });
+
+  it('treats file://localhost/... outside the project as outside, in any host case', () => {
+    expect(
+      touchesOutside('Read', { uri: 'file://localhost/home/someone/other/x.md' }, posixRoot, [posixRoot], {}),
+    ).toBe(true);
+    expect(
+      touchesOutside('Read', { uri: 'file://LOCALHOST/home/someone/other/x.md' }, posixRoot, [posixRoot], {}),
+    ).toBe(true);
+  });
+
+  it('keeps file://localhost/... inside the project', () => {
+    expect(
+      touchesOutside(
+        'Read',
+        { file_path: 'file://Localhost/home/someone/project-A/src/a.ts' },
+        posixRoot,
+        [posixRoot],
+        {},
+      ),
+    ).toBe(false);
+  });
+
+  it('treats a file URI whose host is not localhost as outside', () => {
+    expect(touchesOutside('Read', { uri: 'file://server/share/x.md' }, posixRoot, [posixRoot], {})).toBe(true);
+  });
+
+  it.each([
+    'file://localhost',
+    'file://localhost/',
+    'FILE://localhost',
+    'file://localhostx/home/someone/project-A/src/a.ts',
+    'file://localhost.evil/home/someone/project-A/src/a.ts',
+    'file://localhost:80/home/someone/project-A/src/a.ts',
+    'file://127.0.0.1/home/someone/project-A/src/a.ts',
+  ])('treats %s as outside the project', (uri) => {
+    expect(touchesOutside('Read', { file_path: uri }, posixRoot, [posixRoot], {})).toBe(true);
+  });
+
+  it.each([
+    'file:///home/me/other#/../app/x',
+    'file:///home/me/other?/../app/x',
+    'file:///home/me/app/..%2F..%2Fother/x',
+    'file:///home/me/app/%2e%2e/other/x',
+    'file:///home/me/app/x%',
+    'file:///home/me/app/%GG',
+  ])('treats %s as outside the project', (uri) => {
+    const root = '/home/me/app';
+    expect(touchesOutside('Read', { file_path: uri }, root, [root], {})).toBe(true);
+  });
+
+  it('reduces a stored localhost file URI outside the project', () => {
+    const doc = stored('Read\n{"file_path":"file://localhost/home/someone/other/x.md"}\n→ OTHER-LOCALHOST');
+    expect(restrictStoredDoc(doc, posixRoot, [posixRoot])?.text).toBe(`Read\n${OUTSIDE_MARK}`);
+  });
+
+  it('reduces a stored file URI with another host', () => {
+    const doc = stored('mcp__fs__read_text_file\n{"uri":"file://server/share/x.md"}\n→ OTHER-HOST');
+    expect(restrictStoredDoc(doc, posixRoot, [posixRoot])?.text).toBe(`mcp__fs__read_text_file\n${OUTSIDE_MARK}`);
   });
 });

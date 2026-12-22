@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { historyLabeller } from '../../../../src/main/brain/answer/pipeline';
 import { Store } from '../../../../src/main/brain/index/store';
@@ -34,6 +35,26 @@ describe('historyLabeller', () => {
     expect(label({ type: 'memory', locator: 'm.md' })).toEqual({ label: 'Memory note m.md', date: '2026-10-03' });
     expect(label({ type: 'commit', sha: 'f'.repeat(40) })).toBeNull();
     expect(label({ type: 'session', locator: 'nope#1' })).toBeNull();
+    s.close();
+  });
+
+  it('names an untitled Cursor chat Cursor session from its stored source id, not its path', () => {
+    const s = new Store(':memory:');
+    const source = join('C:\\custom-history', 'chat-1');
+    s.files.putFile({
+      path: source,
+      kind: 'session',
+      size: 1,
+      mtimeMs: 1,
+      present: true,
+      info: JSON.stringify({ source: 'cursor', sessionId: 'chat-1', inProjectDir: true, cwds: [] }),
+    });
+    s.docs.replaceSource(source, [
+      { kind: 'message', source, locator: 'chat-1#u1', ts: Date.UTC(2026, 8, 15), text: 'User: why five retries?' },
+    ]);
+    const label = historyLabeller(s);
+    expect(label({ type: 'session', locator: 'chat-1#u1' })).toEqual({ label: 'Cursor session', date: '2026-09-15' });
+    expect(label({ type: 'session', locator: 'chat-1#u1' })?.label).not.toContain('Claude Code');
     s.close();
   });
 });

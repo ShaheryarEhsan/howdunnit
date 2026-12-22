@@ -24,7 +24,10 @@ export function parseOptions(hash: string): PageOptions {
   const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
   const microphone = params.get('mic') === '1';
   const dev = params.get('dev');
-  return { microphone, micDeviceId: microphone && dev && dev.length <= 256 ? dev : null };
+  return {
+    microphone,
+    micDeviceId: microphone && dev && dev.length <= 256 ? dev : null,
+  };
 }
 
 export interface PageDeps {
@@ -77,7 +80,13 @@ export async function runAudioTestPage(options: PageOptions, deps: PageDeps): Pr
     if (stopped) return;
     lastSent = { mic, pc, micError, pcError, micFellBack };
     lastAt = deps.now();
-    deps.report({ mic, pc, micError, pcError, ...(micFellBack ? { micFellBack } : {}) });
+    deps.report({
+      mic,
+      pc,
+      micError,
+      pcError,
+      ...(micFellBack ? { micFellBack } : {}),
+    });
   };
   const changed = (): boolean =>
     !lastSent ||

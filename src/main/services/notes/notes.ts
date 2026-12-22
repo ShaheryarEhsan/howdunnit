@@ -1,11 +1,17 @@
-import type { NotesConsent, NotesStatus } from '../../../shared/types';
+import type { NotesConsent, NotesNeeds, NotesStatus } from '../../../shared/types';
+import { ACCOUNT_SENTENCES } from '../../../shared/account-reasons';
+import { pageGateOf, type PlanCheck } from '../../../shared/plan-room';
+import { PLAN_NEEDED_SENTENCE } from '../../../shared/payments';
+import { isAccountProviderId } from '../../../shared/providers';
 import type { Store } from '../../brain/index/store';
 import { NoteTree } from '../../brain/understand/tree';
+import { episodePlan } from '../../brain/understand/episodes';
 import { markStaleNotes, saveStaleReasons } from '../../brain/understand/refresh';
 import { errorTag } from '../../brain/model/errors';
 import { CONSENT_KEY, consentRecord, notesInUse, readConsent } from './notes-usable';
-import { UserFacingError } from '../../ipc/user-facing-error';
+import { PlanRefusedError, UserFacingError } from '../../ipc/user-facing-error';
 import { buildNotes } from './build/orchestrator';
+import { pageWorkOf } from './build/plan-fit';
 import { systemPagePending } from './build/stored-notes';
 import { newImportantFiles } from './build/stage-map';
 import { buildMapDigest } from '../../brain/understand/map-digest';
@@ -46,6 +52,10 @@ export interface NotesDeps {
   embedder?: NotesBuildDeps['embedder'];
   /** Marks the project's index as being synced for the length of one of the build's vector syncs; returns the function that ends the mark. */
   vectorSyncGuard?(id: string): () => void;
+  /** What the account plan allows now. Absent, or `none`, means no pre-check: the server decides. Only the Store build's account provider has one. */
+  plan?: () => Promise<PlanCheck>;
+  /** The ids of the projects as they are now, for the plan's project count. */
+  projectIds?: () => string[];
 }
 
 /** The agent run the notes build makes its model calls through; the app uses the real one, a test may pass its own. */
@@ -53,6 +63,10 @@ export type NotesRun = NonNullable<NotesBuildDeps['run']>;
 
 /** A build of this project is running (or still winding down): nothing may start or be agreed to meanwhile. */
 export const BUILD_RUNNING = 'The project notes are already being written.';
+
+/** What a prepare is refused with when the plan's projects are all connected. Names only controls that exist. */
+export const projectsFullSentence = (limit: number): string =>
+  `Your Howdunnit account covers ${limit} ${limit === 1 ? 'project' : 'projects'} at a time. Open the Project menu on a project card and choose Remove project to make room.`;
 
 export const OUT_OF_DATE = 'Some pages are out of date. Prepare the project to update them.';
 export const STILL_OUT_OF_DATE = 'Some pages are still out of date. Press Catch up on changes to finish.';
@@ -77,6 +91,15 @@ function pagesMissing(store: Store, tree: NoteTree): number {
   );
 }
 
+/**
+ * How many pieces of history the notes still have to read: what the next build's history passes would read (every kind, the pieces left
+ * out after two failed tries excluded). The decision ledger is the one record of what was read, so this holds after a crash or a closed
+ * app as well as after a build that reached its bound. No model call.
+ */
+export function historyPending(store: Store): number {
+  return episodePlan(store).episodes.length;
+}
+
 /** What the staleness pass of one index found: files in the change log (0 for a first read), notes newly marked stale, notes dropped. */
 export interface RefreshReport {
   changedFiles: number;
@@ -90,6 +113,10 @@ interface Running {
   controller: AbortController;
   progress: BuildProgress | null;
 }
+
+/** What a build, a catch-up or a prepare that has no plan step to take over says to a pending or a stopped account. The code decides which. */
+const refusedSentence = (reason: 'account_pending' | 'account_stopped'): string =>
+  reason === 'account_pending' ? PLAN_NEEDED_SENTENCE : ACCOUNT_SENTENCES.account_stopped;
 
 export class NotesService {
   private readonly running = new Map<string, Running>();
@@ -112,6 +139,18 @@ export class NotesService {
       console.warn('[notes] the consent record could not be read; it counts as no agreement');
     }
     return r.kind === 'record' ? r.consent : null;
+  }
+
+  /** Pieces of history left unread per project, kept between status reads: counting them walks every piece of history (about 40 ms at 1,200 commits and 0.3 s at 10,000, measured on synthetic indexes), and status is read often. Dropped whenever the index or a build changes the ledger. */
+  private readonly pending = new Map<string, number>();
+
+  /** The cached count, or a fresh one when none is kept. While a build runs the count is not recomputed: the card shows the build's own progress, and the count is dropped when the build ends. */
+  private pendingOf(id: string, store: Store, running: boolean): number {
+    const kept = this.pending.get(id);
+    if (kept !== undefined || running) return kept ?? 0;
+    const n = historyPending(store);
+    this.pending.set(id, n);
+    return n;
   }
 
   private project(id: string): { id: string; name: string } {
@@ -142,9 +181,13 @@ export class NotesService {
   /**
    * What is missing for the answers provider to be used for notes now, with main's sentence for it, or null when it is usable.
    * The one function behind the "Add an API key" and "Choose a model" sentences and the status flags, so they cannot disagree.
-   * 'key': the provider needs a key and none is stored. 'model': every other case (no model, no address, a provider that cannot write notes).
+   * 'sign-in': the account provider is chosen and no session token is stored. 'key': the provider needs a key and none is stored. 'model': every other case (no model, no address, a provider that cannot write notes).
    */
-  llmGap(): { needs: 'key' | 'model'; sentence: string } | null {
+  llmGap(): { needs: NotesNeeds; sentence: string } | null {
+    // The account has no key to be missing: its token is a sign-in. With no token stored, nothing that calls a model can work, and the
+    // sentence is the one the server's refusal would give (`not_signed_in`), so it is said up front, before any request.
+    if (isAccountProviderId(this.deps.provider()) && !(this.deps.hasKey?.() ?? false))
+      return { needs: 'sign-in', sentence: ACCOUNT_SENTENCES.not_signed_in };
     if (this.deps.llm()) {
       // Notes of a cloud provider use a fixed model, but an answer uses the user's: with none stored, a model is needed.
       const answerModel = this.deps.answerModel?.();
@@ -179,6 +222,41 @@ export class NotesService {
     return null;
   }
 
+  /** The project's agreement to send it to the AI provider is on record: what the project card calls prepared. False for a project with no index. */
+  agreed(id: string): boolean {
+    this.project(id);
+    return this.withStore(id, (s) => readConsent(s)?.on === true) === true;
+  }
+
+  /** Whether the account has no plan yet (pending), so a prepare is to show the plan step before it reads anything. */
+  async planNeeded(): Promise<boolean> {
+    const check = (await this.deps.plan?.()) ?? { kind: 'none' as const };
+    return check.kind === 'refused' && check.reason === 'account_pending';
+  }
+
+  /** A sentence for an account that is pending or stopped, or null. Needs no project, so a caller can ask it before reading anything. */
+  async planRefusal(): Promise<string | null> {
+    const check = (await this.deps.plan?.()) ?? { kind: 'none' as const };
+    return check.kind === 'refused' ? refusedSentence(check.reason) : null;
+  }
+
+  /**
+   * A sentence to show instead of starting work the plan has no room for, or null. Called before a build, before a prepare reads, and
+   * before a catch-up builds. No plan check (own keys, signed out, unreadable account) never refuses: the server decides.
+   */
+  async planGate(id: string, o: { connecting: boolean }): Promise<string | null> {
+    const check = (await this.deps.plan?.()) ?? { kind: 'none' as const };
+    if (check.kind === 'none') return null;
+    if (check.kind === 'refused') return refusedSentence(check.reason);
+    if (o.connecting && !this.agreed(id)) {
+      const connected = (this.deps.projectIds?.() ?? []).filter((p) => p !== id && this.agreed(p)).length;
+      if (connected >= check.projects.limit) return projectsFullSentence(check.projects.limit);
+    }
+    const work = this.withStore(id, (s) => pageWorkOf(s, newImportantFiles(s, buildMapDigest(s)).length > 0));
+    const gate = pageGateOf(check.room, work ?? { updates: 0, created: 0, mapMayAdd: true });
+    return gate === null ? null : ACCOUNT_SENTENCES[gate];
+  }
+
   /** `notesInUse` for one project: false for a project with no index. */
   usable(id: string): boolean {
     this.project(id);
@@ -208,6 +286,7 @@ export class NotesService {
         .map((c) => ({ id: c.id, kind: c.kind, title: c.title, status: c.status, updatedAt: c.updatedAt }));
       // Notes with pages and no system page (a build stopped before it) still have pages to write.
       const missing = notes.length > 0 ? pagesMissing(store, tree) : 0;
+      const pendingHistory = this.pendingOf(id, store, !!run);
       const consent = this.consentOf(id, store);
       return {
         stored: readStopRecord(store),
@@ -216,6 +295,7 @@ export class NotesService {
         staleNote: staleNote(consent, tree, !!run),
         notes,
         missing,
+        pendingHistory,
         blocked: run ? null : this.blockedReason(id, store),
       };
     });
@@ -228,6 +308,7 @@ export class NotesService {
           staleNote: null,
           notes: [],
           missing: 0,
+          pendingHistory: 0,
           blocked: this.blockedReason(id, null),
           ...base,
         };
@@ -248,6 +329,7 @@ export class NotesService {
   /** The one place consent is turned on, reached only from ProjectConnect after the prepare sheet's agreement. The agreement covers the project's code and history and does not name a provider. The index must exist. */
   grantConsent(id: string): void {
     this.project(id);
+    this.pending.delete(id);
     if (this.withStore(id, (s) => s.fileTable.hasCurrentFileIndex()) !== true) throw new UserFacingError(PREPARE_FIRST);
     this.writeConsent(id, { on: true, history: true });
     // A new agreement starts a new preparation: what an earlier one left (why it stopped, what it spent) no longer applies.
@@ -291,20 +373,41 @@ export class NotesService {
     const store = this.deps.openStore(id);
     if (!store) throw new UserFacingError(PREPARE_FIRST);
     let started = false;
+    let state: Running | null = null;
     try {
       const consent = this.consentOf(id, store);
       if (!consent?.on) throw new UserFacingError(PREPARE_FIRST);
       const reason = this.blockedReason(id, store);
       if (reason) throw new UserFacingError(reason);
-      this.launch(id, project.name, store);
+      // The build counts as running from here: the plan check below can be a network call, and a status read during it must not see an idle project.
+      state = { controller: new AbortController(), progress: null };
+      this.running.set(id, state);
+      const why = await this.planGate(id, { connecting: false });
+      if (why) throw new PlanRefusedError(why);
+      // Stop was pressed during the check: nothing starts and nothing is recorded.
+      if (state.controller.signal.aborted) return;
+      this.launch(id, project.name, store, state);
       started = true;
     } finally {
-      if (!started) store.close();
+      if (!started) {
+        const mine = state !== null && this.running.get(id) === state;
+        if (mine) this.running.delete(id);
+        try {
+          store.close();
+        } catch {
+          // Already closed.
+        }
+        if (mine) {
+          // An index that finished during the check deferred its pass behind this build.
+          if (this.deferred.delete(id)) this.onIndexed(id, { autoStart: true });
+          else if (this.deferredNoStart.delete(id)) this.onIndexed(id, { autoStart: false });
+        }
+      }
     }
   }
 
-  private launch(id: string, projectName: string, store: Store): void {
-    const state: Running = { controller: new AbortController(), progress: null };
+  private launch(id: string, projectName: string, store: Store, existing?: Running): void {
+    const state: Running = existing ?? { controller: new AbortController(), progress: null };
     this.running.set(id, state);
     this.last.delete(id);
     void this.runJob(id, projectName, store, state);
@@ -317,6 +420,7 @@ export class NotesService {
    */
   onIndexed(id: string, opts: { autoStart?: boolean } = {}): RefreshReport | null {
     const autoStart = opts.autoStart === true;
+    this.pending.delete(id); // the index changed what is left to read
     if (this.running.has(id)) {
       // The running build's stores would undo a staleness mark made now; the pass runs when the build ends.
       if (autoStart) {
@@ -400,6 +504,10 @@ export class NotesService {
         isIndexing: () => this.deps.isIndexing(id),
         meetingActive: () => this.deps.meetingActive(),
         run: this.deps.run,
+        pageRoom: async () => {
+          const c = (await this.deps.plan?.()) ?? { kind: 'none' as const };
+          return c.kind === 'room' ? c.room : null;
+        },
         redact: this.deps.redact,
         maxRetries: this.deps.maxRetries,
         embedder: this.deps.embedder,
@@ -458,6 +566,7 @@ export class NotesService {
       // The record is a convenience; the in-memory result still stands.
     }
     this.running.delete(id);
+    this.pending.delete(id);
     try {
       store.close();
     } catch {
@@ -470,6 +579,7 @@ export class NotesService {
   /** The project was removed: drop what this service remembers about it in memory. */
   forget(id: string): void {
     this.last.delete(id);
+    this.pending.delete(id);
     this.deferred.delete(id);
     this.deferredNoStart.delete(id);
   }
@@ -483,5 +593,6 @@ export class NotesService {
       clearBuildState(s);
     });
     this.last.delete(id);
+    this.pending.delete(id);
   }
 }

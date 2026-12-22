@@ -1,9 +1,12 @@
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { builtPage } from '../helpers/built-page';
 import { devOriginOf, isTrustedPage, type SenderPolicy } from '../../src/main/trusted-frame';
 
-const dev: SenderPolicy = { devOrigin: 'http://localhost:5173', rendererDir: 'C:\\app\\out\\renderer' };
-const file: SenderPolicy = { devOrigin: null, rendererDir: 'C:\\app\\out\\renderer' };
-const filePage = 'file:///C:/app/out/renderer/overlay/index.html';
+const rendererDir = resolve('/app/out/renderer');
+const dev: SenderPolicy = { devOrigin: 'http://localhost:5173', rendererDir };
+const file: SenderPolicy = { devOrigin: null, rendererDir };
+const filePage = builtPage(rendererDir, 'overlay/index.html').pageUrl;
 
 describe('isTrustedPage', () => {
   it('trusts the dev server page only with the dev origin', () => {
@@ -28,7 +31,9 @@ describe('isTrustedPage', () => {
     expect(isTrustedPage(devUrl, 'http://localhost:5173', dev)).toBe(true);
   });
   it('does not trust a file page outside the renderer folder, query or not', () => {
-    expect(isTrustedPage('file:///C:/elsewhere/overlay/index.html?theme=dark', 'file:///', file)).toBe(false);
+    expect(
+      isTrustedPage(builtPage(resolve('/elsewhere'), 'overlay/index.html?theme=dark').pageUrl, 'file:///', file),
+    ).toBe(false);
   });
   it('does not trust an http page when there is no dev origin', () => {
     expect(isTrustedPage('http://localhost:5173/overlay/index.html', 'http://localhost:5173', file)).toBe(false);
@@ -38,7 +43,7 @@ describe('isTrustedPage', () => {
 describe('devOriginOf', () => {
   it('gives the origin of an http URL and null for file:, data: and garbage', () => {
     expect(devOriginOf('http://localhost:5173/x')).toBe('http://localhost:5173');
-    expect(devOriginOf('file:///C:/a.html')).toBeNull();
+    expect(devOriginOf(builtPage(resolve('/a'), 'a.html').pageUrl)).toBeNull();
     expect(devOriginOf('data:text/html,hi')).toBeNull();
     expect(devOriginOf('garbage')).toBeNull();
     expect(devOriginOf(undefined)).toBeNull();

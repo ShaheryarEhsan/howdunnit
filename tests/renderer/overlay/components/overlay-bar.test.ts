@@ -311,18 +311,19 @@ describe('the answer card', () => {
     status: 'done',
     projectId: 'p1',
     text: 'It reads the retry-after header.',
-    cost: null,
   };
   const card = (state: AskState, question: string | undefined): string =>
-    renderToStaticMarkup(React.createElement(AnswerCard, { state, question, elapsedMs: 1400, onClose: noop }));
+    renderToStaticMarkup(React.createElement(AnswerCard, { state, question, onClose: noop }));
 
   it('is closed when there is no answer', () => {
     expect(card(initialAsk, undefined)).toBe('');
   });
-  it('shows the time, the question and the answer, with a close button and a copy button that are named', () => {
+  it('shows no status line, no time, the question and the answer, with a close button and a copy button that are named', () => {
     const html = card(done, 'How does the retry know when to back off?');
     expect(has(html, 'answer-card')).toBe(true);
-    expect(html).toContain('1.4');
+    expect(has(html, 'ask-status')).toBe(false);
+    expect(html).not.toMatch(/\d+(\.\d+)?s\b/);
+    expect(html).not.toContain('$');
     expect(html).toContain('How does the retry know when to back off?');
     expect(html).toContain('It reads the retry-after header.');
     expect(tag(html, 'answer-close')).toContain('aria-label="Close answer"');
@@ -332,6 +333,9 @@ describe('the answer card', () => {
     const html = card(working, 'Who owns the queue?');
     expect(html).toContain(STATUS_WORKING);
     expect(has(html, 'copy-answer')).toBe(false);
+  });
+  it('a not-found answer still shows its status', () => {
+    expect(has(card({ ...done, text: '', notFound: 'the kettle' }, 'q'), 'ask-status')).toBe(true);
   });
   it('without a question yet (a heard one not announced) shows no question line and does not break', () => {
     const html = card(working, undefined);

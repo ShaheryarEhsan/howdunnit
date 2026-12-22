@@ -17,6 +17,7 @@ import {
   prepareDisclosure,
   PROVIDER_CHANGED_ON_SHEET,
 } from '../../../../src/main/services/project/consent-text';
+import { computerWord } from '../../../../src/shared/platform';
 import type { CoverageSummary, PrepareDisclosure, ProjectInfo } from '../../../../src/shared/types';
 
 const noop = (): void => undefined;
@@ -72,6 +73,37 @@ describe('prepareReducer', () => {
     expect(prepareReducer(s, { type: 'opened', projectId: 'p2', disclosure: disc() })).toBe(s);
     const sub = prepareReducer(s, { type: 'submit' });
     expect(prepareReducer(sub, { type: 'opened', projectId: 'p2', disclosure: disc() })).toBe(sub);
+  });
+
+  it('an account with no plan: submitting goes to the plan step for the same project, and paying goes back to submitting', () => {
+    const submitting = prepareReducer(sheetState(), { type: 'submit' });
+    const plan = prepareReducer(submitting, { type: 'needs-plan' });
+    expect(plan).toEqual({ step: 'plan', projectId: 'p1', disclosure: disc() });
+    expect(prepareReducer(plan, { type: 'plan-paid' })).toEqual({
+      step: 'submitting',
+      projectId: 'p1',
+      disclosure: disc(),
+    });
+  });
+
+  it('needs-plan and plan-paid mean nothing in any other step', () => {
+    for (const s of [idle, { step: 'picking' } as PrepareState, sheetState()]) {
+      expect(prepareReducer(s, { type: 'needs-plan' })).toBe(s);
+      expect(prepareReducer(s, { type: 'plan-paid' })).toBe(s);
+    }
+  });
+
+  it('closing the plan step goes to idle and writes nothing: the sheet is not shown again', () => {
+    const plan = prepareReducer(prepareReducer(sheetState(), { type: 'submit' }), { type: 'needs-plan' });
+    expect(prepareReducer(plan, { type: 'close' })).toEqual(idle);
+  });
+
+  it('a failed prepare after paying returns to the sheet with the message', () => {
+    const paid = prepareReducer(
+      prepareReducer(prepareReducer(sheetState(), { type: 'submit' }), { type: 'needs-plan' }),
+      { type: 'plan-paid' },
+    );
+    expect(prepareReducer(paid, { type: 'failed', message: 'x' })).toMatchObject({ step: 'sheet', error: 'x' });
   });
 
   it('submit moves to submitting once; a second submit is ignored', () => {
@@ -327,7 +359,13 @@ describe('card fixes that need consent open the sheet', () => {
 
 describe('what the sheet text says', () => {
   it('is built from main text only', () => {
-    const d = disclosure({ providerId: 'anthropic', providerName: 'Anthropic', pricing: 'known' });
+    const d = disclosure({
+      providerId: 'anthropic',
+      providerName: 'Anthropic',
+      pricing: 'known',
+      platform: process.platform,
+    });
     expect(disc().lines).toEqual(d.lines);
+    expect(d.lines.join('\n')).toContain(`this ${computerWord(process.platform)}`);
   });
 });

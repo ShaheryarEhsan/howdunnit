@@ -448,6 +448,42 @@ describe('the block, drawn', () => {
     expect(has(draw({ phase: 'testing', mic: live(0) }), 'audio-fell-back')).toBe(false);
   });
 
+  it('on a Mac the check names Mac audio and the Mac default', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'darwin' } };
+    try {
+      const idle = draw({});
+      expect(idle).toContain('>Mac audio<');
+      expect(idle).toContain('>Mac default<');
+      expect(idle).not.toContain('PC audio');
+      expect(idle).not.toContain('Windows default');
+      const failed = { status: 'failed' as const, level: 0 as const, heard: false, error: 'open-failed' as const };
+      expect(draw({ pc: failed })).toContain('Mac audio');
+      expect(draw({ pc: failed })).not.toContain('PC audio');
+      expect(draw({ phase: 'testing', mic: live(0, true), pc: live(0, true) })).toContain('Mac audio');
+      expect(draw({ phase: 'testing', mic: live(0), pc: live(0), pcChimeMissed: true })).toContain('Mac audio');
+      expect(draw({ phase: 'testing', mic: live(0), pc: live(0), pcChimeMissed: true })).not.toContain('PC audio');
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
+  it('on Linux the check offers PC audio and names System default for the microphone', () => {
+    (globalThis as { window?: unknown }).window = { howdunnit: { hostPlatform: () => 'linux' } };
+    try {
+      const noMic = draw({}, { microphone: false });
+      expect(noMic).toContain('data-testid="audio-check-pc"');
+      expect(noMic).not.toMatch(
+        /data-testid="audio-test-toggle"[^>]*disabled|disabled=""[^>]*data-testid="audio-test-toggle"/,
+      );
+      const withMic = draw({});
+      expect(withMic).toContain('data-testid="audio-check-pc"');
+      expect(withMic).toContain('>System default<');
+      expect(withMic).not.toContain('Windows default');
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
   it('greys the button for a screen that is starting a meeting, but never one that is running a test', () => {
     expect(draw({}, { disabled: true })).toMatch(
       /data-testid="audio-test-toggle"[^>]*disabled|disabled=""[^>]*data-testid="audio-test-toggle"/,

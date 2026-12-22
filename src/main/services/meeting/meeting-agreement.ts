@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { MSG_AGREE_RUNNING, MSG_SETTINGS_CHANGED } from '../../../shared/constants';
+import { computerWord } from '../../../shared/platform';
 import type { MeetingDisclosure } from '../../../shared/types';
+import { ACCOUNT_NAME } from '../project/consent-text';
 
 // The agreement to listen. The before-you-start screen shows words written here, from the settings as they are now, and sends back
 // only their fingerprint. Main then keeps a note that lasts 30 seconds and is used once; a meeting starts only with a fresh note.
@@ -46,8 +48,12 @@ export interface MeetingDisclosureInput {
   answersHost: string | null;
   /** The answers go to an address on this PC (`addressIsThisPc`): the sheet says the provider runs here. False for a hosted provider and for another machine. */
   answersHere: boolean;
+  /** The Howdunnit account is the answers provider, so the data goes through Howdunnit's server (`billedByOf`). Absent means false. */
+  billedByHowdunnit?: boolean;
   /** The answers provider caches prompts and a model is set, so one request with the project notes goes out when listening starts (`warmAnswerCache`). */
   warmsCache: boolean;
+  /** Names the computer in the audio row. Absent means Windows wording. */
+  platform?: string;
   /** The answer destination (provider, address and model). */
   destination: string;
   hasKey: boolean;
@@ -80,17 +86,22 @@ export const MEETING_NOTE = 'Tell the people in the meeting that an assistant is
  */
 export function meetingDisclosure(i: MeetingDisclosureInput): MeetingDisclosure {
   // The host is named when the answers leave this PC for an address the user typed, so the sentence never reads as local when it is not.
-  const name = i.answersHost
-    ? `${i.providerName} at ${i.answersHost}`
-    : i.answersHere
-      ? `${i.providerName} on this PC`
-      : i.providerName;
+  const account = i.billedByHowdunnit === true;
+  const name = account
+    ? ACCOUNT_NAME
+    : i.answersHost
+      ? `${i.providerName} at ${i.answersHost}`
+      : i.answersHere
+        ? `${i.providerName} on this ${computerWord(i.platform ?? 'win32')}`
+        : i.providerName;
+  const audio = i.platform === 'darwin' ? 'Mac audio' : 'PC audio';
+  const heard = i.microphone
+    ? `Your ${audio} and your microphone, to transcribe them.`
+    : `Your ${audio}, to transcribe it. Your microphone too, if you switch it on during the meeting.`;
   const map: MeetingDisclosure['map'] = [
     {
-      label: `To ${i.sttName}`,
-      text: i.microphone
-        ? 'Your PC audio and your microphone, to transcribe them.'
-        : 'Your PC audio, to transcribe it. Your microphone too, if you switch it on during the meeting.',
+      label: account ? `Your audio, to ${ACCOUNT_NAME}` : `To ${i.sttName}`,
+      text: heard,
     },
     {
       label: `To ${name}`,

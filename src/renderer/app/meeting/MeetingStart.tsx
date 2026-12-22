@@ -2,10 +2,14 @@ import React, { useEffect, useReducer, useRef } from 'react';
 import type { MeetingDisclosure } from '../../../shared/types';
 import { Icon, Mark } from '../../common/design/Icon';
 import { SettingSwitch } from '../settings/controls';
-import { AUTO_ANSWER_SWITCH, MICROPHONE_SWITCH, SCREEN_SHARE_SWITCH } from '../settings/meeting-switch-words';
+import { rendererPlatform } from '../../common/host-platform';
+import { AUTO_ANSWER_SWITCH, MICROPHONE_SWITCH, microphoneTip } from '../settings/meeting-switch-words';
+import { ScreenShareSwitch } from '../settings/screen-share-switch';
 import type { SettingsProps } from '../useSettings';
 import { AudioCheck, useAudioCheck } from '../audio-test/AudioCheck';
 import { afterMeetingStartChange } from '../focus';
+import type { AccountView } from '../account/account-view';
+import { SignInInPlace } from '../account/SignInInPlace';
 import {
   agreeToStart,
   changeSwitch,
@@ -35,6 +39,8 @@ export interface MeetingStartViewProps {
   onOpenSettings: () => void;
   /** Read the words again after they could not be read. */
   onRetry: () => void;
+  /** Nobody is signed in to the account that answers: the block offers Sign in here instead of a trip to Settings. */
+  signedOut?: boolean;
   /** The Start meeting button, so the screen can move focus to it. */
   startRef?: React.Ref<HTMLButtonElement>;
   /** The audio check block, drawn between the switches and the words. Absent in a plain draw of the screen. */
@@ -81,14 +87,18 @@ export function MeetingStartView(p: MeetingStartViewProps): React.JSX.Element {
         <Mark kind="cross" size={14} />
         <span>{d.blocked}</span>
       </p>
-      <button
-        type="button"
-        className="hd-btn hd-btn--secondary"
-        data-testid="meeting-open-settings"
-        onClick={p.onOpenSettings}
-      >
-        Open Settings
-      </button>
+      {p.signedOut ? (
+        <SignInInPlace />
+      ) : (
+        <button
+          type="button"
+          className="hd-btn hd-btn--secondary"
+          data-testid="meeting-open-settings"
+          onClick={p.onOpenSettings}
+        >
+          Open Settings
+        </button>
+      )}
     </div>
   ) : null;
   return (
@@ -114,7 +124,7 @@ export function MeetingStartView(p: MeetingStartViewProps): React.JSX.Element {
         <div className="meeting-start__switches">
           <SettingSwitch
             label={MICROPHONE_SWITCH.label}
-            tip={MICROPHONE_SWITCH.tip}
+            tip={microphoneTip(rendererPlatform())}
             checked={microphone}
             onChange={p.onMicrophone}
             disabled={waiting}
@@ -128,9 +138,7 @@ export function MeetingStartView(p: MeetingStartViewProps): React.JSX.Element {
             disabled={waiting}
             testId="meeting-auto-answer"
           />
-          <SettingSwitch
-            label={SCREEN_SHARE_SWITCH.label}
-            tip={SCREEN_SHARE_SWITCH.tip}
+          <ScreenShareSwitch
             checked={hideFromScreenShare}
             onChange={p.onHideFromScreenShare}
             disabled={waiting}
@@ -197,6 +205,8 @@ export interface MeetingStartProps extends SettingsProps {
   onOpenSettings: () => void;
   /** The transcription key is gone: the same as Start meeting on the card with no key (Settings, Transcription, with a banner). */
   onNeedsKey: () => void;
+  /** The account state; its changes make the words be read again, so a sign-in here unblocks Start meeting. */
+  account?: AccountView;
   /** How many `meeting:ended` events the page has seen so far; read when Start is pressed (see `noticeAfterAgree`). */
   mark: () => number;
   /** The start was accepted. The window hides by itself once the app is listening; the page only goes back to Home. */
@@ -214,6 +224,7 @@ export function MeetingStart({
   onNeedsKey,
   mark,
   onAgreed,
+  account = 'off',
 }: MeetingStartProps): React.JSX.Element {
   const [state, dispatch] = useReducer(meetingStartReducer, {
     step: 'loading',
@@ -233,6 +244,14 @@ export function MeetingStart({
       token.current++;
     };
   }, [api, projectId, token]);
+
+  // The account changed (a sign-in on this screen, or a session that ended): the words are read again, since what blocks Start comes from them.
+  const lastAccount = useRef(account);
+  useEffect(() => {
+    if (lastAccount.current === account) return;
+    lastAccount.current = account;
+    void loadWords(api, projectId, dispatch, token);
+  }, [account, api, projectId, token]);
 
   // After a refusal, focus goes to Start once it is enabled.
   useEffect(() => {
@@ -254,6 +273,7 @@ export function MeetingStart({
       onNeedsKey={onNeedsKey}
       onBack={onBack}
       onOpenSettings={onOpenSettings}
+      signedOut={account === 'signed-out'}
       onMicrophone={(next) => change('microphone', next)}
       onAutoAnswer={(next) => change('autoAnswer', next)}
       onHideFromScreenShare={(next) => change('hideFromScreenShare', next)}

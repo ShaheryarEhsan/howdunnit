@@ -1,6 +1,6 @@
 import type { CatchUpResult, IndexProgress, NotesStatus } from '../../../shared/types';
-import { IndexCancelledError, UserFacingError } from '../../ipc/user-facing-error';
-import { BUILD_RUNNING, type RefreshReport } from './notes';
+import { IndexCancelledError, PlanRefusedError, UserFacingError } from '../../ipc/user-facing-error';
+import { BUILD_RUNNING, type NotesService, type RefreshReport } from './notes';
 
 // "Catch up on changes": read the project again, run the free staleness pass, and, under the consent already given, rewrite the stale
 // pages and write the missing ones. It never asks for or writes consent, and builds nothing for a project whose agreement is not on record or not on, or whose build is blocked.
@@ -15,10 +15,26 @@ export interface CatchUpDeps {
   /** The staleness pass. `autoStart: false` is always passed: this service is the one place that decides whether to build. */
   onIndexed(id: string, opts: { autoStart: boolean }): RefreshReport | null;
   status(id: string): NotesStatus;
-  /** Start the build in the background (it returns once the job has started). */
+  /** Start the build in the background (it returns once the job has started). It checks the plan first and rejects with PlanRefusedError when there is no room. */
   build(id: string): Promise<void>;
   /** The catch-up is starting: drop an earlier "nothing started" sentence. */
   clearProblem(id: string): void;
+  /** The sentence for an account that is pending or stopped, or null. Asked before the folder is read: such an account can do nothing. */
+  planRefusal?(): Promise<string | null>;
+}
+
+/** The deps a catch-up takes from the notes service, wired the same way in the app and in tests. */
+export function notesCatchUpDeps(
+  notes: Pick<NotesService, 'status' | 'onIndexed' | 'build' | 'clearProblem' | 'planRefusal'>,
+): Omit<CatchUpDeps, 'knows' | 'index'> {
+  return {
+    building: (id) => notes.status(id).running,
+    onIndexed: (id, opts) => notes.onIndexed(id, opts),
+    status: (id) => notes.status(id),
+    build: (id) => notes.build(id),
+    clearProblem: (id) => notes.clearProblem(id),
+    planRefusal: () => notes.planRefusal(),
+  };
 }
 
 export type { CatchUpResult };
@@ -45,6 +61,8 @@ export class CatchUp {
     if (this.busy) throw new UserFacingError('Already catching up.');
     this.busy = true;
     try {
+      const refused = await this.deps.planRefusal?.();
+      if (refused) return { changedFiles: 0, stalePages: 0, started: false, off: false, blocked: refused };
       this.deps.clearProblem(id);
       try {
         await this.deps.index(id, onProgress);
@@ -60,9 +78,20 @@ export class CatchUp {
       const notes = this.deps.status(id);
       if (notes.consent?.on !== true) return { ...base, started: false, off: true, blocked: null };
       if (notes.blocked !== null) return { ...base, started: false, off: false, blocked: notes.blocked };
-      // Missing pages, and important files the map has not seen, are built even when nothing went stale.
-      if (notes.notes.some((n) => n.status === 'stale') || notes.missing > 0 || report.newImportantFiles > 0) {
-        await this.deps.build(id);
+      // Missing pages, unread history, and important files the map has not seen, are built even when nothing went stale.
+      if (
+        notes.notes.some((n) => n.status === 'stale') ||
+        notes.missing > 0 ||
+        notes.pendingHistory > 0 ||
+        report.newImportantFiles > 0
+      ) {
+        try {
+          await this.deps.build(id);
+        } catch (err) {
+          // The build checks the plan itself, while the project already counts as running: its refusal is this catch-up's blocked reason.
+          if (err instanceof PlanRefusedError) return { ...base, started: false, off: false, blocked: err.message };
+          throw err;
+        }
         return { ...base, started: true, off: false, blocked: null };
       }
       return { ...base, started: false, off: false, blocked: null };

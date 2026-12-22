@@ -1,9 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { servicesNamedIn } from '../../../helpers/account-wording';
 import {
   cleanProjectName,
   disclosure,
   prepareDisclosure,
   providerFingerprint,
+  addressIsThisPc,
+  remoteHost,
+  ACCOUNT_BILLER,
   PREPARE_FIRST,
   type DisclosureInfo,
 } from '../../../../src/main/services/project/consent-text';
@@ -32,6 +37,22 @@ const PROVIDERS: DisclosureInfo[] = [
 ];
 
 describe('where the data goes', () => {
+  it('keeps the agreement fingerprint to the provider, the model and the endpoint, so new wording asks for no new consent', () => {
+    const expected = createHash('sha256')
+      .update(JSON.stringify(['anthropic', 'claude-x', '']))
+      .digest('hex')
+      .slice(0, 16);
+    expect(providerFingerprint({ providerId: 'anthropic', model: 'claude-x' })).toBe(expected);
+    // An agreement on record before Cursor was named still counts: the sheet does not ask again.
+    const sheet = prepareDisclosure({
+      ...known,
+      projectName: 'p',
+      fingerprint: expected,
+      notes: { consent: { on: true }, blocked: null },
+    });
+    expect(sheet.hasConsent).toBe(true);
+    expect(sheet.fingerprint).toBe(expected);
+  });
   it.each(PROVIDERS)('names the provider $providerName as the destination of the code and the history', (info) => {
     const d = disclosure(info);
     expect(d.summary[1]).toContain(info.providerName);
@@ -45,7 +66,7 @@ describe('where the data goes', () => {
     expect(d.summary[0]).toMatch(/on this PC/);
     const t = all(known);
     expect(t).toMatch(/redacted/);
-    expect(t).toMatch(/Claude Code history/);
+    expect(t).toMatch(/history/);
     expect(t).toMatch(/secrets? .*removed|Secret removal/i);
   });
 
@@ -76,6 +97,26 @@ describe('where the data goes', () => {
     expect(line).toBeDefined();
     expect(line).toMatch(/decision record/i);
     expect(line).toMatch(/comment/i);
+  });
+
+  it('prepareDisclosure on a Mac says this Mac', () => {
+    const saved = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'darwin' });
+    try {
+      const d = prepareDisclosure({
+        projectName: 'a',
+        providerId: 'anthropic',
+        providerName: 'Anthropic',
+        pricing: 'known',
+        fingerprint: 'abcd1234abcd1234',
+        notes: { consent: null, blocked: null },
+      });
+      const text = [...d.summary, ...d.lines].join('\n');
+      expect(text).toMatch(/this Mac/);
+      expect(text).not.toMatch(/this PC/);
+    } finally {
+      if (saved) Object.defineProperty(process, 'platform', saved);
+    }
   });
 
   it('prepareDisclosure carries the summary and a fingerprint that holds no key', () => {
@@ -118,6 +159,13 @@ describe('providerFingerprint', () => {
 describe('what the disclosure says a build costs', () => {
   it('gives no dollar figure in advance: the cost follows the features, which are not known until the map is made', () => {
     for (const info of PROVIDERS) expect(JSON.stringify(disclosure(info).estimate)).not.toContain('$');
+  });
+  it('does not say the card shows the spend: no such control exists', () => {
+    for (const info of PROVIDERS) {
+      const cost = disclosure(info).estimate.items[0];
+      expect(cost).not.toMatch(/\bcard\b/i);
+      expect(cost).not.toMatch(/shows? the spend|no spend/i);
+    }
   });
   it('names the one who bills for a priced provider, without the bracketed part of its name', () => {
     expect(disclosure(known).estimate.items[0]).toContain('Anthropic');
@@ -244,7 +292,7 @@ describe('"on this PC" only when the model really runs on this PC', () => {
     expect(prepareDisclosure({ ...base, endpoint: 'http://10.0.0.5:11434' }).estimate.items[0]).toContain(
       '10.0.0.5:11434',
     );
-    expect(prepareDisclosure(base).estimate.items[0]).toContain('on this PC');
+    expect(prepareDisclosure({ ...base, platform: 'win32' }).estimate.items[0]).toContain('on this PC');
   });
 });
 
@@ -261,5 +309,78 @@ describe('PREPARE_FIRST does not block the sheet', () => {
     expect(prepareDisclosure({ ...base, notes: { consent: null, blocked: 'A meeting is running.' } }).blocked).toBe(
       'A meeting is running.',
     );
+  });
+});
+
+describe('account mode: where the data goes and who is billed', () => {
+  const account: DisclosureInfo = { providerId: 'howdunnit', providerName: 'Howdunnit account', pricing: 'known' };
+  const others: DisclosureInfo[] = [
+    known,
+    { providerId: 'openai', providerName: 'OpenAI', pricing: 'known' },
+    { providerId: 'openai-compatible', providerName: 'Acme Gateway', pricing: 'unknown', endpoint: 'http://x.test/v1' },
+    ollama('http://box.test:11434'),
+  ];
+  const summaryAndLines = (i: DisclosureInfo): string => {
+    const d = disclosure(i);
+    return [...d.summary, ...d.lines].join('\n');
+  };
+
+  it('the cost line says the cost is included in the account, with no plan or dollar wording, whatever the provider is called', () => {
+    for (const a of [account, { ...account, providerName: 'Account' }]) {
+      const d = disclosure(a);
+      expect(d.estimate.items[0]).toContain(ACCOUNT_BILLER);
+      expect(d.estimate.items[0]).toMatch(/included/i);
+      expect([d.estimate.items[0], d.estimate.note].join(' ')).not.toMatch(/plan|\$|bill/i);
+    }
+    for (const o of others) expect(disclosure(o).estimate.items[0]).not.toContain(ACCOUNT_BILLER);
+  });
+  it('the summary, the lines and the estimate say the data goes to the Howdunnit account, name no service underneath and no provider bill', () => {
+    const d = disclosure(account);
+    const text = [summaryAndLines(account), d.estimate.lead, ...d.estimate.items, d.estimate.note].join('\n');
+    expect(text).toContain('Howdunnit account');
+    expect(servicesNamedIn(text)).toEqual([]);
+    expect(text).not.toMatch(/your (AI )?provider/i);
+    expect(d.estimate.note).not.toMatch(/provider/i);
+    for (const o of others) {
+      expect(summaryAndLines(o)).not.toContain('Howdunnit account');
+      expect(disclosure(o).estimate.note).toMatch(/provider/i);
+    }
+  });
+  it('own keys still name the provider where they did', () => {
+    expect(summaryAndLines(known)).toContain('Anthropic');
+    expect(disclosure(ollama()).estimate.items.join(' ')).toContain('Claude');
+  });
+  it('the destination of the account is never this PC and never an address the user typed', () => {
+    expect(remoteHost('howdunnit', '')).toBeNull();
+    expect(addressIsThisPc('howdunnit', '')).toBe(false);
+  });
+  it('a sheet made for anthropic does not carry over to howdunnit: the sheet fingerprint differs', () => {
+    const f = (providerId: string) => providerFingerprint({ providerId, model: 'claude-sonnet-5-5' });
+    expect(f('howdunnit')).not.toBe(f('anthropic'));
+  });
+});
+
+describe('the line about changing the provider is true in each build', () => {
+  afterEach(() => {
+    vi.resetModules();
+    vi.doUnmock('../../../../src/shared/flavour');
+  });
+  async function linesIn(flavour: 'github' | 'store'): Promise<string[]> {
+    vi.doMock('../../../../src/shared/flavour', () => ({
+      FLAVOUR: flavour,
+      accountAvailable: () => flavour === 'store',
+    }));
+    const m = await import('../../../../src/main/services/project/consent-text');
+    return m.disclosure({ providerId: 'anthropic', providerName: 'Anthropic (Claude)', pricing: 'known' }).lines;
+  }
+
+  it('the GitHub build, which has several providers, says a change is followed without asking; the Store build, which has only the account, says nothing of a change', async () => {
+    vi.resetModules();
+    const github = (await linesIn('github')).filter((l) => /without asking again/.test(l));
+    vi.resetModules();
+    const store = (await linesIn('store')).filter((l) => /without asking again/.test(l));
+    expect(github).toHaveLength(1);
+    expect(github[0]).not.toMatch(/Howdunnit account/);
+    expect(store).toHaveLength(0);
   });
 });

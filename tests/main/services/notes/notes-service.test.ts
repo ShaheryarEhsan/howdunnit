@@ -18,12 +18,14 @@ import {
   fixtureMap,
   fixturePage,
   fixtureOverview,
+  fixtureRun,
   setup,
   storeRecord,
   settled,
   markHistoryMined,
 } from '../../../helpers/notes-service';
 import { MEETING_RUNNING, PREPARE_FIRST } from '../../../../src/main/services/project/consent-text';
+import { ACCOUNT_SENTENCES } from '../../../../src/shared/account-reasons';
 
 describe('the project notes can be used (the one rule: agreement on and a page written)', () => {
   const putPage = (): void => {
@@ -94,6 +96,26 @@ describe('status says when no answers key is usable', () => {
       keyProvider: 'Anthropic (Claude)',
       blocked: expect.stringContaining('Anthropic (Claude)'),
     });
+  });
+
+  it('the account provider with no token stored: the flag asks for a sign-in, with the not-signed-in sentence, and Build, Catch up and the meeting are blocked up front', async () => {
+    const { svc, state } = setup({
+      hasKey: () => state.key !== null,
+      llm: () => ({ provider: 'howdunnit', model: MODEL, apiKey: state.key, pricing: 'known' }),
+    });
+    state.provider = 'howdunnit';
+    state.key = null;
+    // The account needs no key, so the notes model call is built (it is the token that is missing).
+    expect(svc.status('p1')).toMatchObject({
+      needsKey: true,
+      needs: 'sign-in',
+      blocked: ACCOUNT_SENTENCES.not_signed_in,
+    });
+    expect(svc.llmGap()).toEqual({ needs: 'sign-in', sentence: ACCOUNT_SENTENCES.not_signed_in });
+    svc.grantConsent('p1');
+    await expect(svc.build('p1')).rejects.toThrow(ACCOUNT_SENTENCES.not_signed_in);
+    state.key = 'session-token';
+    expect(svc.status('p1')).toMatchObject({ needsKey: false, needs: null, blocked: null });
   });
 
   it('a usable provider needs nothing', () => {
@@ -315,6 +337,35 @@ describe('build', () => {
     await settled(svc);
     expect(svc.status('p1').last).toMatchObject({ reason: 'error' });
     expect(JSON.stringify(svc.status('p1'))).not.toContain('provider words');
+  });
+});
+
+describe('build and the plan check', () => {
+  const room = { kind: 'room' as const, room: { newPages: 1, pageUpdates: 0 }, projects: { limit: 2 } };
+
+  it('hands the build the room the account check found: one page fits, the rest wait', async () => {
+    markHistoryMined();
+    const log: string[] = [];
+    const { svc } = setup({ run: fixtureRun(log), plan: async () => room });
+    svc.grantConsent('p1');
+    await svc.build('p1');
+    await settled(svc);
+    expect(svc.status('p1').last).toMatchObject({ reason: 'plan-pages', pages: { written: 1, planned: 3 } });
+    expect(log.filter((e) => e.startsWith('page:'))).toHaveLength(1);
+  });
+
+  it.each([
+    ['no check at all', undefined],
+    ['a check that found nothing to apply', async () => ({ kind: 'none' as const })],
+  ])('cuts nothing with %s', async (_name, plan) => {
+    markHistoryMined();
+    const log: string[] = [];
+    const { svc } = setup({ run: fixtureRun(log), ...(plan ? { plan } : {}) });
+    svc.grantConsent('p1');
+    await svc.build('p1');
+    await settled(svc);
+    expect(svc.status('p1').last).toMatchObject({ reason: 'finished' });
+    expect(log.filter((e) => e.startsWith('page:'))).toHaveLength(3);
   });
 });
 

@@ -1,26 +1,39 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import type { ProviderInfo, VerifyResult } from '../../../shared/types';
+import { listensThroughAccount } from '../../../shared/account-listening';
 import { requestGate } from '../../common/request-gate';
 import type { SettingsProps } from '../useSettings';
 import { KeyField } from './KeyField';
 import { sttNeedsKeyField } from './stt-key-field';
 import { verifyCall, VerifyResultView } from './LlmSection';
 
-/** The transcription fields: provider, key and a Test button. */
-export function SttSection({
-  settings,
-  update,
-  focus,
-  onFocused,
-  onVerify,
-}: SettingsProps & {
+/** While answers use the account, meetings listen through it: no key, nothing to choose or test. */
+function AccountListeningNote(): React.JSX.Element {
+  return (
+    <p className="body-s hd-muted" data-testid="stt-account-note">
+      Meetings are transcribed through your Howdunnit account.
+    </p>
+  );
+}
+/**
+ * The transcription fields. The Store build has none: meetings listen through the account, so there is nothing to choose, store or test,
+ * and nothing is asked of main (no provider list, no key status).
+ */
+export function SttSection(props: SttSectionProps): React.JSX.Element {
+  return listensThroughAccount() ? <AccountListeningNote /> : <KeyedSttSection {...props} />;
+}
+
+type SttSectionProps = SettingsProps & {
   /** Changes each time something asks for the key field (Start meeting without a key); 0 or absent means no request. */
   focus?: number;
   /** Called once the key field has been scrolled to and focused, so the request is not repeated. */
   onFocused?: (focus: number) => void;
   /** Called with each test result, and with null when a change makes the last result stale (first-run setup waits for a good one). */
   onVerify?: (r: VerifyResult | null) => void;
-}): React.JSX.Element {
+};
+
+/** The own-key transcription fields: provider, key and a Test button. */
+function KeyedSttSection({ settings, update, focus, onFocused, onVerify }: SttSectionProps): React.JSX.Element {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [keyStatus, setKeyStatus] = useState<Record<string, boolean>>({});
   const [verify, setVerifyState] = useState<VerifyResult | null>(null);

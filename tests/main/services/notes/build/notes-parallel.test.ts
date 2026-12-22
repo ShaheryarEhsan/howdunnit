@@ -1,4 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The account provider exists only in the Store build, and the Store build offers no other: the one test on the account switches it on.
+const flavour = vi.hoisted(() => ({ store: false }));
+vi.mock('../../../../../src/shared/flavour', () => ({
+  get FLAVOUR() {
+    return flavour.store ? 'store' : 'github';
+  },
+  accountAvailable: () => flavour.store,
+}));
+
 import type { Store } from '../../../../../src/main/brain/index/store';
 import type { RunAgentOptions } from '../../../../../src/main/services/llm/ai-sdk';
 import { Limiter } from '../../../../../src/main/services/limiter';
@@ -33,6 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  flavour.store = false;
   store.close();
 });
 
@@ -263,6 +274,40 @@ describe('rate limits', () => {
     expect(r.pageConcurrencyUsed).toEqual({ start: 4, end: 2 });
     expect(r.dropped).toEqual([]);
     expect(store.topics.all().every((t) => t.status === 'written')).toBe(true);
+  });
+
+  it("waits out the account's rate limit on one page for its retry-after, then writes that page", async () => {
+    const agent = stagedAgent();
+    const clock = instantClock();
+    let refused = 0;
+    const run: typeof agent.run = async (opts) => {
+      if (idOf(opts) === 'queue' && refused < 2) {
+        refused += 1;
+        throw Object.assign(new Error('m'), {
+          name: 'AI_APICallError',
+          url: 'u',
+          requestBodyValues: {},
+          statusCode: 403,
+          responseBody: JSON.stringify({ type: 'error', error: { type: 'rate_limited', message: 'm' } }),
+          responseHeaders: { 'retry-after': '9' },
+        });
+      }
+      return agent.run(opts);
+    };
+    flavour.store = true;
+    const r = await buildNotes(
+      buildDeps(store, {
+        run,
+        clock,
+        pageConcurrency: 2,
+        llm: () => ({ provider: 'howdunnit', model: MODEL, apiKey: 'session-token', pricing: 'known' }),
+        currentProvider: () => 'howdunnit',
+      }),
+    );
+    expect(r.reason).toBe('finished');
+    expect(store.topics.all().every((t) => t.status === 'written')).toBe(true);
+    expect(r.dropped).toEqual([]);
+    expect(clock.slept).toContain(9000);
   });
 
   it('lowers the limit on model runs of the page stage with the pool, from the start size to the halved one', async () => {

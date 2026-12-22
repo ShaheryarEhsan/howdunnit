@@ -1,4 +1,39 @@
-export type SetupStep = 1 | 2;
+import { computerWord } from '../../../shared/platform';
+import type { SetupAccountStatus } from '../settings/account-flow';
+
+/** 0 is the welcome page, the Store build's whole setup. 1 and 2 are the own-key steps, the GitHub build's setup. */
+export type SetupStep = 0 | 1 | 2;
+
+/** The step setup opens on. */
+export function firstStep(accountListed: boolean): SetupStep {
+  return accountListed ? 0 : 1;
+}
+
+/** What closing the welcome page's sign-in panel leaves: no panel, and nothing remembered of the account it read. */
+export const PANEL_CLOSED = { intent: undefined, account: 'signed-out' } as const;
+
+/** The one-sentence lead under the first screen's heading. macOS says this Mac. */
+export function welcomeLead(platform: string): string {
+  return `Answers about your project, in your meetings. Your code is read on this ${computerWord(platform)}; only redacted parts are sent.`;
+}
+
+/** The first screen of both builds: the heading, and the one-sentence lead under it. */
+export const WELCOME = {
+  heading: 'You dunnit. Now for the how.',
+  lead: welcomeLead('win32'),
+} as const;
+
+/** Whether the account is signed in and not stopped: active, pending (a new account), or paused or unreachable, which is the service's state and not the person's. */
+const usable = (s: SetupAccountStatus): boolean =>
+  s === 'active' || s === 'pending' || s === 'unavailable' || s === 'unreadable';
+
+/**
+ * Whether the account on the welcome page ends setup: a signed-in account that is not stopped. A paused or
+ * unreachable service does not keep a signed-in person out: Home says it. A stopped or signed-out account stays on the page.
+ */
+export function finishesSetup(status: SetupAccountStatus): boolean {
+  return usable(status);
+}
 
 interface AdvanceState {
   /** The last connection test of this step's provider passed. */

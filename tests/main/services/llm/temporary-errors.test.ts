@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ACCOUNT_REASONS } from '../../../../src/shared/account-reasons';
 import { classifyAgentError, retryAfterMs } from '../../../../src/main/services/llm/errors';
 import {
   abortableSleep,
@@ -20,13 +21,15 @@ const retryError = (last: unknown): Error =>
 
 describe('classifyAgentError: temporary overload', () => {
   it.each([500, 502, 503, 529])('says overloaded for HTTP %i, with the status', (status) => {
-    expect(classifyAgentError(Object.assign(new Error('x'), { statusCode: status }))).toEqual({
+    expect(classifyAgentError(Object.assign(new Error('x'), { statusCode: status }), 'anthropic')).toEqual({
       category: 'overloaded',
       status,
     });
   });
   it('says overloaded for a 503 inside a RetryError', () => {
-    expect(classifyAgentError(retryError(Object.assign(new Error('high demand'), { statusCode: 503 })))).toEqual({
+    expect(
+      classifyAgentError(retryError(Object.assign(new Error('high demand'), { statusCode: 503 })), 'anthropic'),
+    ).toEqual({
       category: 'overloaded',
       status: 503,
     });
@@ -35,17 +38,19 @@ describe('classifyAgentError: temporary overload', () => {
     const typed = Object.assign(new Error('x'), {
       data: { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } },
     });
-    expect(classifyAgentError(retryError(typed))).toEqual({ category: 'overloaded' });
+    expect(classifyAgentError(retryError(typed), 'anthropic')).toEqual({ category: 'overloaded' });
     expect(
-      classifyAgentError(Object.assign(new Error('x'), { status: 200, data: { error: { type: 'overloaded_error' } } }))
-        .category,
+      classifyAgentError(
+        Object.assign(new Error('x'), { status: 200, data: { error: { type: 'overloaded_error' } } }),
+        'anthropic',
+      ).category,
     ).toBe('overloaded');
   });
   it('keeps a 400 as a provider error, and 429, 504 and 401 as they were', () => {
-    expect(classifyAgentError({ statusCode: 400 })).toEqual({ category: 'provider error', status: 400 });
-    expect(classifyAgentError({ statusCode: 429 }).category).toBe('rate limit');
-    expect(classifyAgentError({ statusCode: 504 }).category).toBe('timeout');
-    expect(classifyAgentError({ statusCode: 401 }).category).toBe('auth');
+    expect(classifyAgentError({ statusCode: 400 }, 'anthropic')).toEqual({ category: 'provider error', status: 400 });
+    expect(classifyAgentError({ statusCode: 429 }, 'anthropic').category).toBe('rate limit');
+    expect(classifyAgentError({ statusCode: 504 }, 'anthropic').category).toBe('timeout');
+    expect(classifyAgentError({ statusCode: 401 }, 'anthropic').category).toBe('auth');
   });
   it('returns nothing from the response text', () => {
     const e = Object.assign(new Error('secret-sk-123'), {
@@ -53,13 +58,19 @@ describe('classifyAgentError: temporary overload', () => {
       responseBody: 'secret-sk-123',
       data: { error: { message: 'secret-sk-123' } },
     });
-    expect(JSON.stringify(classifyAgentError(e))).not.toContain('secret');
+    expect(JSON.stringify(classifyAgentError(e, 'anthropic'))).not.toContain('secret');
   });
   it('tells which categories are temporary', () => {
     expect(isTemporary('overloaded')).toBe(true);
     expect(isTemporary('rate limit')).toBe(true);
     expect(isTemporary('network')).toBe(true);
     expect(['provider error', 'auth', 'timeout', 'aborted', undefined].some((c) => isTemporary(c))).toBe(false);
+  });
+  it('waits for the account rate limit and for nothing else the account says', () => {
+    expect(isTemporary('account:rate_limited')).toBe(true);
+    for (const r of ACCOUNT_REASONS) if (r !== 'rate_limited') expect(isTemporary(`account:${r}`)).toBe(false);
+    expect(mayWait('account:rate_limited', 'a', new Map())).toBe(true);
+    expect(mayWait('account:allowance_used', 'a', new Map())).toBe(false);
   });
   it('allows a timeout to be retried up to its limit per work item, then no more; other categories never use the allowance', () => {
     const tries = new Map<string, number>();

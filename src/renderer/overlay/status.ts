@@ -1,3 +1,4 @@
+import { rendererPlatform } from '../common/host-platform';
 import {
   MIC_UNAVAILABLE_NOTICE,
   PC_UNAVAILABLE_NOTICE,
@@ -64,7 +65,10 @@ export function noticeCodesShown(fromMain: readonly MeetingNoticeCode[], failed:
 }
 
 export function noticeSentence(code: MeetingNoticeCode): string {
-  return code === 'pc-unavailable' ? PC_UNAVAILABLE_NOTICE : MIC_UNAVAILABLE_NOTICE;
+  if (code !== 'pc-unavailable') return MIC_UNAVAILABLE_NOTICE;
+  return rendererPlatform() === 'darwin'
+    ? 'Mac audio could not be captured. Typed questions still work.'
+    : PC_UNAVAILABLE_NOTICE;
 }
 
 export const AUTO_PAUSED_LINE = 'Auto answer paused: the AI provider changed. Press Answer.';

@@ -1,9 +1,12 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { NotesStatus, Settings } from '../../../shared/types';
 import { AskBox } from '../../common/AskBox';
 import { askBoxKey, askProjectId } from '../view-state';
 import { MissingBanner } from '../home/MissingBanner';
+import { AccountBanner } from '../account/AccountBanner';
+import { isBlocked, type AccountView } from '../account/account-view';
 import { chooseProject } from './choose';
+import { afterAccountBlockChange } from '../focus';
 
 /**
  * The typed question view: the ask bar and the answer card for the active project. The shell keeps it mounted once shown and passes
@@ -17,6 +20,8 @@ export function AskView({
   onProject,
   onOpenSettings,
   statuses,
+  account = 'off',
+  onAccountRetry = () => undefined,
 }: {
   settings: Settings;
   onHome: () => void;
@@ -25,6 +30,9 @@ export function AskView({
   onProject?: (projectId: string) => void;
   onOpenSettings?: () => void;
   statuses: Record<string, NotesStatus>;
+  /** The account state: when the account cannot be used the view says so above the field, with the way forward, and the field waits. */
+  account?: AccountView;
+  onAccountRetry?: () => void | Promise<void>;
 }): React.JSX.Element {
   // `statuses` are the ones Home shows, from the shell's one reader, so the flag for "no usable answers provider" is the one Home shows.
   // `projectId` is the project whose card opened the view; it wins over the settings, which may not have caught up yet.
@@ -37,8 +45,22 @@ export function AskView({
   const active = settings.projects.find((p) => p.id === (pick ?? shownId)) ?? null;
   const missing = active ? statuses[active.id] : undefined;
   const needs = missing?.needs ?? null;
+  const accountBlock = isBlocked(account) ? account : null;
+  // A change in what the account allows starts a clean box (see askBoxKey), which drops focus if it was in the old one: it goes to the heading.
+  const section = useRef<HTMLElement>(null);
+  const seenBlock = useRef(accountBlock);
+  useEffect(() => {
+    if (seenBlock.current === accountBlock) return;
+    seenBlock.current = accountBlock;
+    const a = document.activeElement;
+    const heading = section.current?.querySelector<HTMLElement>('[data-view-heading]') ?? null;
+    const focus = a === null || a === document.body ? 'none' : a === heading ? 'heading' : 'other';
+    // The banner's first button (Sign in when signed out), else the heading.
+    if (visible && afterAccountBlockChange(focus) === 'banner')
+      (section.current?.querySelector<HTMLElement>('[data-testid="account-banner"] button') ?? heading)?.focus();
+  }, [accountBlock, visible]);
   return (
-    <section className="app-ask" data-testid="ask-view" hidden={!visible}>
+    <section className="app-ask" data-testid="ask-view" hidden={!visible} ref={section}>
       <div className="app-ask__column">
         <h1 className="display-m" tabIndex={-1} data-view-heading>
           Ask a question
@@ -91,7 +113,10 @@ export function AskView({
               </button>
             </div>
             {active === null && <p data-testid="ask-hint">Choose a project to ask about.</p>}
-            {missing && needs !== null && (
+            {accountBlock !== null && (
+              <AccountBanner block={accountBlock} onRetry={onAccountRetry} textId="ask-account-block" />
+            )}
+            {accountBlock === null && missing && needs !== null && (
               <MissingBanner
                 needs={needs}
                 provider={missing.keyProvider}
@@ -102,9 +127,11 @@ export function AskView({
             )}
             {/* keyed by project: switching project starts a fresh box and drops the old answer */}
             <AskBox
-              key={askBoxKey(active?.id ?? null)}
+              key={askBoxKey(active?.id ?? null, accountBlock)}
               projectId={active?.id ?? null}
-              disabled={needs !== null}
+              disabled={needs !== null || accountBlock !== null}
+              visible={visible}
+              describedBy={accountBlock !== null ? 'ask-account-block' : undefined}
               idleHint="Ask in your own words. The answer shows where it came from."
             />
           </>

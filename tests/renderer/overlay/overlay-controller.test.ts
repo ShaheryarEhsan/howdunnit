@@ -130,6 +130,23 @@ describe('overlay controller', () => {
     expect(capture.endCapture).toHaveBeenCalledTimes(1);
   });
 
+  it('a system-audio track that dies after start reports pc-unavailable and does not end the meeting', async () => {
+    onState(live(1));
+    api.meetingStart.mockResolvedValue({ source: 'loopback', microphone: true, meetingId: 1 });
+    let report: (() => void) | undefined;
+    capture.beginCapture.mockImplementation(async (_source: unknown, opts: { onPcUnavailable?: () => void }) => {
+      report = opts.onPcUnavailable;
+    });
+    await startMeeting();
+    expect(report).toEqual(expect.any(Function));
+    report?.();
+    expect(api.meetingCaptureFailed).toHaveBeenCalledTimes(1);
+    expect(useOverlayStore.getState().failed.pc).toBe(true);
+    expect(useOverlayStore.getState().notices).toEqual(['pc-unavailable']);
+    expect(api.meetingStop).not.toHaveBeenCalled();
+    expect(capture.endCapture).not.toHaveBeenCalled();
+  });
+
   it('a reply for a meeting that main already ended starts nothing', async () => {
     onState({ state: 'idle' });
     await startMeeting();
@@ -559,6 +576,23 @@ describe('the two audio controls', () => {
     await pressSource('mic');
     expect(setSource).toHaveBeenCalledExactlyOnceWith('mic', true);
     expect(useOverlayStore.getState().failed.mic).toBe(false);
+  });
+
+  it('turning PC audio back on shows the notice when that track then ends', async () => {
+    onState(listeningWith({ pcOn: false }));
+    let report: (() => void) | undefined;
+    capture.startSource.mockImplementation(async (_name: string, opts: { onPcUnavailable?: () => void }) => {
+      report = opts.onPcUnavailable;
+      return true;
+    });
+    await pressSource('pc');
+    expect(report).toEqual(expect.any(Function));
+    expect(api.meetingCaptureFailed).not.toHaveBeenCalled();
+    report?.();
+    expect(api.meetingCaptureFailed).toHaveBeenCalledTimes(1);
+    expect(useOverlayStore.getState().failed.pc).toBe(true);
+    expect(useOverlayStore.getState().notices).toEqual(['pc-unavailable']);
+    expect(api.meetingStop).not.toHaveBeenCalled();
   });
 
   it('a PC audio capture that cannot be reopened tells main it failed and keeps the control unavailable', async () => {

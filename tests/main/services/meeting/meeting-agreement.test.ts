@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { answerDestination } from '../../../../src/main/services/llm/destination';
 import { ollamaSpec } from '../../../../src/shared/provider-specs/ollama';
+import { servicesNamedIn } from '../../../helpers/account-wording';
 import {
   AGREEMENT_TTL_MS,
   MEETING_NOTE,
   createAgreementStore,
   meetingDisclosure,
+  meetingFingerprint,
 } from '../../../../src/main/services/meeting/meeting-agreement';
 
 const base = {
@@ -259,5 +262,48 @@ describe('the agreement note', () => {
     s.grant(given);
     given.destination = 'b';
     expect(s.take()?.destination).toBe('a');
+  });
+});
+
+describe('account mode on the meeting sheet', () => {
+  const text = (rows: { label: string; text: string }[]): string => rows.map((r) => `${r.label}\n${r.text}`).join('\n');
+  it('says Howdunnit account, and names no service underneath or billing, only when the account is the answers provider', () => {
+    const account = meetingDisclosure({ ...base, providerName: 'Howdunnit account', billedByHowdunnit: true }).map;
+    expect(text(account)).toContain('Howdunnit account');
+    expect(servicesNamedIn(text(account))).toEqual([]);
+    expect(text(account)).not.toMatch(/plan|billed/i);
+    for (const o of [base, { ...base, providerName: 'OpenAI' }, { ...base, answersHost: 'box.test:1234' }]) {
+      const t = text(meetingDisclosure(o).map);
+      expect(t).not.toContain('Howdunnit account');
+      expect(t).not.toMatch(/billed/i);
+    }
+  });
+  it('an agreement made for another provider does not carry over to the account', () => {
+    const llm = { provider: 'anthropic', model: 'claude-sonnet-5-5', maxTokens: 1 } as never;
+    const own = meetingFingerprint({ ...base, destination: answerDestination(llm) });
+    const account = meetingFingerprint({
+      ...base,
+      destination: answerDestination({ ...(llm as object), provider: 'howdunnit' } as never),
+    });
+    expect(account).not.toBe(own);
+  });
+});
+
+describe('the speech row through the account', () => {
+  const rows = (billedByHowdunnit: boolean) =>
+    meetingDisclosure({ ...base, sttName: 'Deepgram', billedByHowdunnit }).map;
+  it('is labelled with the account, names no speech service and has only the audio sentence', () => {
+    const r = rows(true)[0]!;
+    expect(r.label).toContain('Howdunnit account');
+    expect(servicesNamedIn(`${r.label} ${r.text}`)).toEqual([]);
+    expect(r.text).not.toMatch(/pass|minute/i);
+  });
+  it('has a label of its own, different from the questions row', () => {
+    const labels = rows(true).map((r) => r.label);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(labels[0]).toContain('Howdunnit account');
+  });
+  it('with own keys the row is labelled with the speech service', () => {
+    expect(rows(false)[0]!.label).toBe('To Deepgram');
   });
 });

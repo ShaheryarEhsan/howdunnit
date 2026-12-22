@@ -1,5 +1,7 @@
 import React, { useId, useState } from 'react';
+import { computerWord } from '../../../shared/platform';
 import { Mark } from '../../common/design/Icon';
+import { rendererPlatform } from '../../common/host-platform';
 import { cleanIpcError } from '../../common/format';
 import { SuccessNote, useFlash } from '../../common/Success';
 
@@ -83,7 +85,7 @@ export function KeyField({
           className="hd-field"
           data-testid={`key-input-${providerId}`}
           type="password"
-          placeholder={hasKey ? 'Stored encrypted on this PC' : 'Paste API key'}
+          placeholder={hasKey ? `Stored encrypted on this ${computerWord(rendererPlatform())}` : 'Paste API key'}
           value={value}
           onChange={(e) => {
             setValue(e.target.value);

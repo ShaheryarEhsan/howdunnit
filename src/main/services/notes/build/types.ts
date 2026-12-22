@@ -6,7 +6,9 @@ import type { Embedder } from '../../../brain/embed/embedder';
 import type { BuildStageName, BuildStageRow } from '../../../../shared/types';
 import type { AgentProvider, runAgent } from '../../llm/ai-sdk';
 import type { Pricing } from '../../llm/prices';
+import type { PlanRoom } from '../../../../shared/plan-room';
 import type { Limiter } from '../../limiter';
+import type { PageKeys } from './page-key';
 import type { Clock } from '../../temporary';
 
 /** The stages, in the order they run. The names are what the project card and the build result use. */
@@ -26,6 +28,8 @@ export type StopReason =
   | 'no-model'
   /** The pages are done but the provider stayed too busy for TEMPORARY_GIVE_UP_MS while the history was read: Continue preparing reads what is left. */
   | 'history-busy'
+  /** Some pages did not fit the plan's room this month: Continue preparing writes the rest. */
+  | 'plan-pages'
   | 'error';
 
 export interface Consent {
@@ -104,6 +108,8 @@ export interface BuildContext {
   clock: Clock;
   /** How many model runs of the page stage go at once, over every page and every kind of run (tracing, writing, the single run): the size of the page pool, which is lowered when it is. */
   pageRuns: Limiter;
+  /** The random key of each topic page written in this build, for the account server's page count. */
+  pageKeys: PageKeys;
 }
 
 /** What the context reads to decide whether the build may go on. */
@@ -208,6 +214,8 @@ export interface BuildProgress {
 }
 
 export interface NotesBuildDeps extends RunDeps {
+  /** What the plan still has room for this month, or null when it is not known (no cut is made then). Only the account provider has one. */
+  pageRoom?(): Promise<PlanRoom | null>;
   /** Opened by the caller, who closes it. */
   store: Store;
   projectName: string;

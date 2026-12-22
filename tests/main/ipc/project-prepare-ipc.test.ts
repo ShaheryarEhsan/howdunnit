@@ -55,6 +55,7 @@ const status = (over: Partial<NotesStatus> = {}): NotesStatus =>
     staleNote: null,
     notes: [],
     missing: 0,
+    pendingHistory: 0,
     blocked: null,
     running: false,
     progress: null,
@@ -132,6 +133,12 @@ describe('project:prepare and project:disclosure handlers', () => {
     it('from the main window prepares the project', async () => {
       await invoke(IPC.projectPrepare, event(MAIN), GOOD);
       expect(prepare).toHaveBeenCalledWith('p1', expect.any(Function), expect.any(Function));
+    });
+    it('answers that the prepare started, or that the account has no plan yet and a plan is to be chosen first', async () => {
+      expect(await invoke(IPC.projectPrepare, event(MAIN), GOOD)).toEqual({ ok: true });
+      const { PlanNeededError } = await import('../../../src/main/services/project/project-connect');
+      prepare.mockRejectedValue(new PlanNeededError());
+      expect(await invoke(IPC.projectPrepare, event(MAIN), GOOD)).toEqual({ ok: false, reason: 'plan-needed' });
     });
     it('hands the connect service a check of the agreed fingerprint against the settings at the moment it is asked', async () => {
       await invoke(IPC.projectPrepare, event(MAIN), GOOD);

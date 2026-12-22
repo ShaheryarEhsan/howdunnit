@@ -3,14 +3,15 @@ import { join } from 'path';
 import { copyFile, readFile, rename, writeFile } from 'fs/promises';
 import { CLOUD_PROVIDER_IDS, hostedSpec } from '../../../shared/providers';
 import { STT_SPECS, sttEnvKeysOf } from '../../../shared/stt-providers';
-import { SECRET_IDS } from '../../../shared/secret-ids';
+import { PAGE_SECRET_IDS, SECRET_IDS } from '../../../shared/secret-ids';
 import { UserFacingError } from '../../ipc/user-facing-error';
 import { trackConfigWrite } from './config-writes';
 
-// API keys, encrypted with the OS keychain (DPAPI on Windows) via safeStorage's
-// async API; the sync API is removed in Electron 46. Keys are decrypted once at
-// startup into memory owned by the main process, so getSecret stays synchronous.
-// Without OS encryption we refuse to store keys: no plaintext or base64 fallback.
+// API keys, encrypted with the OS keychain (DPAPI on Windows, a keyring on Linux,
+// Keychain on macOS) via safeStorage's async API; the sync API is removed in Electron 46.
+// Keys are decrypted once at startup into memory owned by the main process, so getSecret
+// stays synchronous. Without OS encryption, or on Linux when the backend is not a keyring,
+// we refuse to store keys: no plaintext or base64 fallback.
 // Falls back to process.env only in unpackaged builds. Raw keys
 // never cross IPC — the renderer only ever sees boolean status.
 
@@ -97,6 +98,29 @@ export async function initSecrets(): Promise<void> {
 // from the same file, and the second write would drop the first one's key.
 let pendingWrites: Promise<unknown> = Promise.resolve();
 
+const KEY_STORAGE_UNAVAILABLE = 'Secure key storage is unavailable on this system, so the key was not saved.';
+
+// basic_text encrypts with a hard-coded password, and unknown means no backend has been chosen.
+const LINUX_KEYRING_BACKENDS: ReadonlySet<string> = new Set(['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6']);
+
+// getSelectedStorageBackend is Linux-only. A test double that omits it predates this check; Electron always provides it.
+function assertLinuxKeyring(): void {
+  if (process.platform !== 'linux') return;
+  if (typeof safeStorage.getSelectedStorageBackend !== 'function') return;
+  let backend: unknown;
+  try {
+    backend = safeStorage.getSelectedStorageBackend();
+  } catch {
+    // The thrown text can echo a key a caller put there. Log a fixed line and drop the cause.
+    console.error('[secrets] the secure storage backend could not be read, so the key was not saved');
+    throw new UserFacingError(KEY_STORAGE_UNAVAILABLE);
+  }
+  if (typeof backend !== 'string' || !LINUX_KEYRING_BACKENDS.has(backend)) {
+    console.error('[secrets] the secure storage backend is not a keyring, so the key was not saved');
+    throw new UserFacingError(KEY_STORAGE_UNAVAILABLE);
+  }
+}
+
 export function setSecret(id: string, value: string): Promise<void> {
   const run = trackConfigWrite(pendingWrites.then(() => saveSecret(id, value)));
   pendingWrites = run.catch(() => {});
@@ -109,8 +133,9 @@ async function saveSecret(id: string, value: string): Promise<void> {
     delete vault.entries[id];
   } else {
     if (!(await safeStorage.isAsyncEncryptionAvailable())) {
-      throw new UserFacingError('Secure key storage is unavailable on this system, so the key was not saved.');
+      throw new UserFacingError(KEY_STORAGE_UNAVAILABLE);
     }
+    assertLinuxKeyring();
     vault.entries[id] = (await safeStorage.encryptStringAsync(value)).toString('base64');
   }
   const tmp = vaultPath() + '.tmp';
@@ -138,10 +163,10 @@ export function getSecret(id: string, rt: SecretRuntime = runtime()): string | n
   return (envName && rt.env[envName]) || null;
 }
 
-/** Which providers have a usable key (stored or, in dev, env). Safe to send to a renderer. */
+/** Which providers have a usable key (stored or, in dev, env). Safe to send to a renderer. Only the slots this build offers are listed: none in the Store build. */
 export function secretsStatus(rt: SecretRuntime = runtime()): Record<string, boolean> {
   const status: Record<string, boolean> = {};
-  for (const id of KEYED_IDS) {
+  for (const id of PAGE_SECRET_IDS) {
     status[id] = getSecret(id, rt) !== null;
   }
   return status;
@@ -164,6 +189,15 @@ export function redactStoredSecrets(text: string, rt: SecretRuntime = runtime())
   for (const id of KEYED_IDS) {
     const v = getSecret(id, rt);
     if (v) values.add(v);
+  }
+  // A stored value may wrap a token with its origin ({ origin, token }: the account session). Redact the token itself too.
+  for (const v of [...values]) {
+    try {
+      const inner = (JSON.parse(v) as { token?: unknown } | null)?.token;
+      if (typeof inner === 'string' && inner.length >= 8) values.add(inner);
+    } catch {
+      // not JSON: a plain key, already in the set
+    }
   }
   let out = text;
   for (const value of values) {

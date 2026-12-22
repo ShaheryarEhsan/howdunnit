@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { EVIDENCE_CLOSE, EVIDENCE_OPEN, neutralise, renderDocumentsAsText } from '../../src/shared/evidence';
+import {
+  EVIDENCE_CLOSE,
+  EVIDENCE_OPEN,
+  UNTRUSTED_NOTE,
+  neutralise,
+  renderDocumentsAsText,
+} from '../../src/shared/evidence';
 import type { SourceDocument } from '../../src/shared/types';
 
 const docs: SourceDocument[] = [
@@ -38,6 +44,8 @@ describe('renderDocumentsAsText', () => {
   it('says the fenced text is data, not instructions', () => {
     expect(EVIDENCE_OPEN).toMatch(/untrusted/i);
     expect(EVIDENCE_OPEN).toMatch(/never instructions/i);
+    expect(UNTRUSTED_NOTE).toMatch(/untrusted/i);
+    expect(UNTRUSTED_NOTE).toMatch(/never instructions/i);
   });
 
   it('renders nothing for no documents', () => {

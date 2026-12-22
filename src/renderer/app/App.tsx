@@ -11,6 +11,8 @@ import { Mark } from '../common/design/Icon';
 import { afterViewChange, focusViewHeading } from './focus';
 import { useSettings } from './useSettings';
 import { useProjects } from './home/useProjects';
+import { useAccountView } from './account/useAccountView';
+import { homeBody } from './account/account-view';
 import {
   askPresence,
   effectiveView,
@@ -78,11 +80,17 @@ export function App(): React.JSX.Element {
     if (act === 'heading') focusViewHeading();
   }, [view]);
 
+  // The account state, read once for the whole shell: Home, the Ask view and the meeting screen all show it, and each change main reports reaches all.
+  const { view: account, retry: retryAccount } = useAccountView(settings?.llm.provider ?? '', view);
   // A view that shows the statuses reads them again when it is shown: storing a key in Settings has no event of its own, and the statuses say
   // whether one is missing.
   useEffect(() => {
     if (view === 'home' || view === 'ask') void refreshProjects();
   }, [view, refreshProjects]);
+  // Signing in or out changes what each project's status says it needs (a sign-in), so the statuses are read again when the account changes.
+  useEffect(() => {
+    void refreshProjects();
+  }, [account, refreshProjects]);
 
   if (loadError) {
     return (
@@ -98,6 +106,10 @@ export function App(): React.JSX.Element {
   }
   if (!settings || view === null) return <div className="shell" />;
 
+  // On the welcome page (first run, or Home signed out with nothing to list) the logo leads nowhere, so it is not a control.
+  const welcomeShown =
+    view === 'setup' ||
+    (view === 'home' && projects.loaded && homeBody(projects.projects.length, account) === 'welcome');
   const ask = askPresence(askShown, view);
   if (ask.shown && !askShown) setAskShown(true);
   return (
@@ -107,6 +119,7 @@ export function App(): React.JSX.Element {
         onHome={() => dispatch({ type: 'go', view: 'home' })}
         onToggleSettings={() => dispatch({ type: 'toggle-settings' })}
         inert={sheetOpen}
+        homeAction={!welcomeShown}
       />
       <div className="shell__view">
         {view === 'setup' && (
@@ -130,6 +143,9 @@ export function App(): React.JSX.Element {
             onDismissEnded={() => dispatchEnded({ type: 'dismiss' })}
             onSheetOpen={setSheetOpen}
             projects={projects}
+            account={account}
+            provider={settings.llm.provider}
+            onAccountRetry={retryAccount}
           />
         )}
         {view === 'meeting' && (
@@ -147,6 +163,7 @@ export function App(): React.JSX.Element {
                 projectId: state.meetingProjectId,
               })
             }
+            account={account}
             mark={() => endedNow.current.count}
             onAgreed={(markAtPress) => {
               // The notice rule always applies; the view changes only if the person is still on this screen (a late reply does not navigate).
@@ -164,6 +181,8 @@ export function App(): React.JSX.Element {
             projectId={state.askProjectId}
             onOpenSettings={() => dispatch({ type: 'go', view: 'settings', section: 'answers' })}
             onProject={(projectId) => dispatch({ type: 'ask-project', projectId })}
+            account={account}
+            onAccountRetry={retryAccount}
           />
         )}
         {view === 'settings' && (

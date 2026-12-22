@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { ModelInfo, ProviderInfo, VerifyResult } from '../../../shared/types';
 import { endpointOf } from '../../../shared/provider-endpoints';
+import { ollamaHint } from '../../../shared/provider-specs/ollama';
+import { rendererPlatform } from '../../common/host-platform';
 import { specOf } from '../../../shared/providers';
 import { Icon, Mark } from '../../common/design/Icon';
 import { cleanIpcError } from '../../common/format';
@@ -61,6 +63,7 @@ export function LlmSection({
   onVerify,
   grouped,
   providerNotice,
+  hideModelHint,
 }: SettingsProps & {
   /** Called with each test result, and with null when a change makes the last result stale. */
   onVerify?: (r: VerifyResult | null) => void;
@@ -68,6 +71,8 @@ export function LlmSection({
   grouped?: boolean;
   /** Settings: say in one line, when the provider, its address or its key is about to change, that prepared projects follow it. */
   providerNotice?: boolean;
+  /** First-run setup says it once, under Next, so the line under the field is left out. */
+  hideModelHint?: boolean;
 }): React.JSX.Element {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [keyStatus, setKeyStatus] = useState<Record<string, boolean>>({});
@@ -127,6 +132,14 @@ export function LlmSection({
   }, [llmId, keyStatus]);
 
   const set = update;
+  const onProvider = providerSelectHandler((patch) => {
+    // At the event, before the save: a reply for the old provider must not land while the save is on its way.
+    settingsChanged();
+    setDestinationChanged(true);
+    setTypingKey(false); // the key box is made again for the new provider
+    modelsGate.invalidate();
+    return set(patch);
+  });
   const testConnection = async (): Promise<void> => {
     const show = verifyGate.guard(setVerify);
     show(await verifyCall(() => window.howdunnit.providerVerify('llm', llmId)));
@@ -144,14 +157,9 @@ export function LlmSection({
             className="hd-field"
             data-testid="llm-provider"
             value={llmId}
-            onChange={providerSelectHandler((patch) => {
-              // At the event, before the save: a reply for the old provider must not land while the save is on its way.
-              settingsChanged();
-              setDestinationChanged(true);
-              setTypingKey(false); // the key box is made again for the new provider
-              modelsGate.invalidate();
-              return set(patch);
-            })}
+            onChange={(e) => {
+              if (e.target.value !== llmId) onProvider(e);
+            }}
           >
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
@@ -185,7 +193,7 @@ export function LlmSection({
                   else void saved.then(reload);
                 }}
               />
-              <div className="hint">{spec.field.hint}</div>
+              <div className="hint">{spec.id === 'ollama' ? ollamaHint(rendererPlatform()) : spec.field.hint}</div>
             </div>
             {spec.keyed && (
               <KeyField
@@ -239,7 +247,7 @@ export function LlmSection({
               <Icon name="refresh" title="Reload models" />
             </button>
           </div>
-          {modelHint(settings.llm.model) && (
+          {!hideModelHint && modelHint(settings.llm.model) && (
             <div className="hint" data-testid="llm-model-needed">
               {modelHint(settings.llm.model)}
             </div>

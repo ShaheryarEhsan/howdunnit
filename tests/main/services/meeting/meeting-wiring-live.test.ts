@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
     endpoints: Record<string, { baseURL: string }>;
   },
   caches: false,
+  autoAnswer: false,
 }));
 vi.mock('electron', () => ({
   app: { isPackaged: false, getPath: () => '', getVersion: () => '0', getAppPath: () => '' },
@@ -25,7 +26,7 @@ vi.mock('../../../../src/main/services/config/settings', () => ({
   settings: () => ({
     get: () => ({
       llm: h.llm,
-      meeting: { microphone: false, autoAnswer: false, hideFromScreenShare: false },
+      meeting: { microphone: false, autoAnswer: h.autoAnswer, hideFromScreenShare: false },
       stt: { provider: 'deepgram' },
     }),
   }),
@@ -55,16 +56,32 @@ vi.mock('../../../../src/main/services/notes/semantic-sync', () => ({ holdIndex:
 vi.mock('../../../../src/main/services/project/indexer', () => ({ isIndexing: vi.fn() }));
 vi.mock('../../../../src/main/brain/index/store', () => ({ Store: class {} }));
 
-const live = async () => {
+const live = async (captureSource?: 'loopback' | 'synthetic' | 'silent') => {
   const { realAgreeDeps } = await import('../../../../src/main/services/meeting/meeting-wiring');
-  return realAgreeDeps(() => ({ llmGap: () => null, usable: () => true })).live();
+  return realAgreeDeps(
+    () => ({ llmGap: () => null, usable: () => true }),
+    captureSource ? { captureSource } : {},
+  ).live();
 };
 
 beforeEach(() => {
   vi.resetModules();
+  vi.unstubAllEnvs();
   h.llm = { provider: 'ollama', model: 'm', endpoints: { ollama: { baseURL: '' } } };
   h.caches = false;
+  h.autoAnswer = false;
 });
+
+/** Puts Linux on `process` for one assertion, then puts the real host back. */
+async function onLinux<T>(run: () => Promise<T>): Promise<T> {
+  const saved = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+  try {
+    return await run();
+  } finally {
+    if (saved) Object.defineProperty(process, 'platform', saved);
+  }
+}
 
 describe('what the before-you-start screen is written from', () => {
   it('names no host for the default Ollama address or localhost, and the host and port for another machine', async () => {
@@ -88,6 +105,18 @@ describe('what the before-you-start screen is written from', () => {
   it('names no host for a hosted provider', async () => {
     h.llm.provider = 'anthropic';
     expect((await live()).answersHost).toBeNull();
+  });
+
+  it('keeps automatic answers enabled on linux when the setting is on', async () => {
+    await onLinux(async () => {
+      h.autoAnswer = true;
+      expect((await live()).autoAnswer).toBe(true);
+      for (const audio of ['loopback', 'synthetic', 'silent'] as const) {
+        expect((await live(audio)).autoAnswer, audio).toBe(true);
+      }
+      h.autoAnswer = false;
+      expect((await live()).autoAnswer).toBe(false);
+    });
   });
 
   it('says the cache request happens only when the provider caches prompts and a model is chosen', async () => {

@@ -10,6 +10,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PROD_CSP } from '../../src/shared/csp';
+import { screenShareHiding } from '../../src/shared/platform';
 import { createFixtureProject } from '../helpers/fixture-project';
 import {
   DUMMY_KEY,
@@ -313,13 +314,19 @@ test.describe('built app', () => {
       await main.evaluate(() => window.howdunnit.settingsSet({ setupDone: true }));
       await main.getByTestId('open-settings').click();
       await main.getByTestId('settings-nav-meetings').click();
+      const hiding = screenShareHiding(await main.evaluate(() => window.howdunnit.hostPlatform()));
       const get = () => main.evaluate(() => window.howdunnit.settingsGet().then((s) => s.meeting));
       const before = await get();
-      for (const [testId, key] of [
+      const rows: [
+        'microphone' | 'auto-answer' | 'hide-from-share',
+        'microphone' | 'autoAnswer' | 'hideFromScreenShare',
+      ][] = [
         ['microphone', 'microphone'],
         ['auto-answer', 'autoAnswer'],
-        ['hide-from-share', 'hideFromScreenShare'],
-      ] as const) {
+      ];
+      if (hiding !== 'unavailable') rows.push(['hide-from-share', 'hideFromScreenShare']);
+      else await expect(main.getByTestId('screen-share-hiding')).toHaveAttribute('data-state', 'unavailable');
+      for (const [testId, key] of rows) {
         const sw = main.getByTestId(testId);
         expect(before[key], key).toBe(false); // every meeting choice starts off
         await expect(sw).toHaveAttribute('aria-checked', String(before[key]));
@@ -495,24 +502,37 @@ test.describe('built app', () => {
       await main.evaluate(() => window.howdunnit.settingsSet({ setupDone: true }));
       await main.getByTestId('open-settings').click();
       await main.getByTestId('settings-nav-meetings').click();
+      const hiding = screenShareHiding(await main.evaluate(() => window.howdunnit.hostPlatform()));
+      const ids = ['microphone', 'auto-answer', ...(hiding === 'unavailable' ? [] : ['hide-from-share'])];
       const get = (page: Page) => page.evaluate(() => window.howdunnit.settingsGet().then((s) => s.meeting));
       expect(await get(main)).toMatchObject({ microphone: false, autoAnswer: false, hideFromScreenShare: false }); // all off to begin with
-      for (const testId of ['microphone', 'auto-answer', 'hide-from-share']) {
+      for (const testId of ids) {
         await main.getByTestId(testId).click();
         await expect(main.getByTestId(testId)).toHaveAttribute('aria-checked', 'true');
       }
+      if (hiding === 'unavailable')
+        await expect(main.getByTestId('screen-share-hiding')).toHaveAttribute('data-state', 'unavailable');
       await expect
         .poll(() => get(main))
-        .toMatchObject({ microphone: true, autoAnswer: true, hideFromScreenShare: true });
+        .toMatchObject({
+          microphone: true,
+          autoAnswer: true,
+          hideFromScreenShare: hiding !== 'unavailable',
+        });
       await app.close();
 
       app = await launchApp(userData); // same userData: the choices must come back from disk
       const again = await mainPage(app);
-      expect(await get(again)).toMatchObject({ microphone: true, autoAnswer: true, hideFromScreenShare: true });
+      expect(await get(again)).toMatchObject({
+        microphone: true,
+        autoAnswer: true,
+        hideFromScreenShare: hiding !== 'unavailable',
+      });
       await again.getByTestId('open-settings').click();
       await again.getByTestId('settings-nav-meetings').click();
-      for (const testId of ['microphone', 'auto-answer', 'hide-from-share'])
-        await expect(again.getByTestId(testId)).toHaveAttribute('aria-checked', 'true');
+      for (const testId of ids) await expect(again.getByTestId(testId)).toHaveAttribute('aria-checked', 'true');
+      if (hiding === 'unavailable')
+        await expect(again.getByTestId('screen-share-hiding')).toHaveAttribute('data-state', 'unavailable');
     } finally {
       await app.close();
       removeTempDir(userData);

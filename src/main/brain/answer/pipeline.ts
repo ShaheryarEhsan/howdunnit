@@ -50,9 +50,11 @@ export function historyLabeller(store: Store): (link: HistoryLink) => { label: s
     }
     const source = store.docs.sourceOfLocator(link.locator, [...SESSION_KINDS]);
     const first = source === undefined ? undefined : store.docs.docsByLocator(source, link.locator)[0];
+    const fallback =
+      source && store.files.sessionSource(source) === 'cursor' ? 'Cursor session' : 'Claude Code session';
     return source === undefined || !first
       ? null
-      : { label: oneLine(store.docs.sessionTitle(source) ?? 'Claude Code session'), date: day(first.ts) };
+      : { label: oneLine(store.docs.sessionTitle(source) ?? fallback), date: day(first.ts) };
   };
 }
 
@@ -204,6 +206,7 @@ export function prepareAsk(
       : buildEvidence(found.hits, {
           projectDir: o.projectDir,
           sessionTitle: (s) => store.docs.sessionTitle(s),
+          sessionSource: (s) => store.files.sessionSource(s),
           historyLabel: historyLabeller(store),
           decision: decisionLabeller(store),
           commitFiles: commitFilesOf(store),
@@ -217,6 +220,7 @@ export function prepareAsk(
     evidence = buildEvidence(hits, {
       projectDir: o.projectDir,
       sessionTitle: (s) => store.docs.sessionTitle(s),
+      sessionSource: (s) => store.files.sessionSource(s),
       decision: decisionLabeller(store),
       commitFiles: commitFilesOf(store),
       supplement,
@@ -278,6 +282,7 @@ export function buildCachePrefixRequest(
   const evidence = buildEvidence([], {
     projectDir: o.projectDir,
     sessionTitle: (s) => store.docs.sessionTitle(s),
+    sessionSource: (s) => store.files.sessionSource(s),
     historyLabel: historyLabeller(store),
     decision: decisionLabeller(store),
     commitFiles: commitFilesOf(store),

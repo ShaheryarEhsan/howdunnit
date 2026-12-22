@@ -1,13 +1,17 @@
 import React, { useId } from 'react';
 import type { ThemeSetting } from '../../../../shared/types';
+import { rendererPlatform } from '../../../common/host-platform';
 import type { SettingsProps } from '../../useSettings';
 import { SettingsGroup } from '../controls';
 
 const THEMES: { id: ThemeSetting; label: string }[] = [
   { id: 'dark', label: 'Graphite' },
   { id: 'light', label: 'Lab white' },
-  { id: 'system', label: 'Follow Windows' },
 ];
+
+function systemThemeLabel(): string {
+  return rendererPlatform() === 'win32' ? 'Follow Windows' : 'Follow system';
+}
 
 export function chooseTheme(update: SettingsProps['update'], theme: ThemeSetting): void {
   void update({ appearance: { theme } });
@@ -23,7 +27,7 @@ export function AppearanceSection({ settings, update }: SettingsProps): React.JS
           Theme
         </span>
         <div role="group" aria-labelledby={labelId} className="app-theme">
-          {THEMES.map((t) => (
+          {[...THEMES, { id: 'system' as const, label: systemThemeLabel() }].map((t) => (
             <button
               key={t.id}
               type="button"

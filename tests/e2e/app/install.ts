@@ -36,18 +36,33 @@ export function install({
   registerSttProvider,
   appendSwitch,
 }: InstallDeps): ServiceOverrides {
-  for (const name of MEDIA_SWITCHES) appendSwitch(name);
+  const captureSource = captureSourceOf(env.HOWDUNNIT_E2E_AUDIO);
+  // Real loopback must go through setDisplayMediaRequestHandler and the host audio stack, not Chromium's fake stream.
+  if (captureSource !== 'loopback') {
+    for (const name of MEDIA_SWITCHES) appendSwitch(name);
+  }
   registerLlmProvider(fakeProvider);
   registerSttProvider(fakeSttProvider);
   const overrides: ServiceOverrides = {
     sttProviderId: FAKE_STT_ID,
-    captureSource: captureSourceOf(env.HOWDUNNIT_E2E_AUDIO),
+    captureSource,
   };
   const folder = env.HOWDUNNIT_E2E_PICK_FOLDER;
   if (folder) overrides.pickFolder = () => folder;
+  // The loader only reaches this file when the app is unpackaged and HOWDUNNIT_E2E=1, so the variable is not a user option.
+  if (env.HOWDUNNIT_E2E_CURSOR_DIR) overrides.cursorDir = env.HOWDUNNIT_E2E_CURSOR_DIR;
   const maxRetries = maxRetriesOf(env.HOWDUNNIT_E2E_MAX_RETRIES);
   if (maxRetries !== undefined) overrides.maxRetries = maxRetries;
   if (env.HOWDUNNIT_E2E_NOTES === 'scripted') overrides.notes = scriptedNotes();
+  // The account sign-in opens a page in the system browser; a test reads the address from the main process
+  // (app.evaluate(() => globalThis.__howdunnitOpenedUrls)) and opens nothing.
+  if (env.HOWDUNNIT_E2E_OPEN_EXTERNAL === 'capture') {
+    const opened: string[] = [];
+    (globalThis as { __howdunnitOpenedUrls?: string[] }).__howdunnitOpenedUrls = opened;
+    overrides.openExternal = async (url) => {
+      opened.push(url);
+    };
+  }
   // With the gate on, a test reaches it from the main process: app.evaluate(() => globalThis.__howdunnitE2E.releaseAnswer()).
   answerGate.reset(env.HOWDUNNIT_E2E_ANSWER_GATE === '1');
   if (answerGate.enabled) {

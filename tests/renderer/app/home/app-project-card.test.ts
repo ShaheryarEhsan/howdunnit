@@ -209,7 +209,7 @@ describe('cardView, rule by rule', () => {
     });
   });
 
-  it('preparing: the rows main reported, start disabled, no fix, Stop ends the build, the spend so far', () => {
+  it('preparing: the rows main reported, start disabled, no fix, Stop ends the build, no dollar figure', () => {
     const rows = [
       { name: 'map' as const, state: 'done' as const, ms: 50_000, topics: 12 },
       { name: 'decisions' as const, state: 'running' as const, startedAt: NOW - 10_000, done: 3, total: 40 },
@@ -230,7 +230,7 @@ describe('cardView, rule by rule', () => {
       ask: false,
     });
     expect(keys(v)).toEqual(['index:done', 'map:done', 'decisions:running']);
-    expect(v.progress?.cost).toContain('0.20');
+    expect(JSON.stringify(v)).not.toContain('$');
   });
 
   it('preparing with nothing reported yet: the four build rows wait', () => {
@@ -451,6 +451,16 @@ describe('cardView, rule by rule', () => {
     const v = cardView(project(), status({ missing: 2 }), null);
     expect(v).toMatchObject({ status: 'not-finished', ask: true });
     expect(v.fix).toMatchObject({ kind: 'continue', disabled: false });
+  });
+
+  it('history left unread with no stop record: not plain Ready, Continue preparing offered, Start meeting still works', () => {
+    const v = cardView(project(), status({ pendingHistory: 12 }), null);
+    expect(v.status).not.toBe('ready');
+    expect(v.fix).toMatchObject({ kind: 'continue', label: 'Continue preparing', disabled: false });
+    expect(v).toMatchObject({ start: 'start', startDisabled: false, ask: true });
+    expect(v.stoppedLine).toMatchObject({ error: false });
+    expect(v.stoppedLine?.text).toContain('12');
+    expect(cardView(project(), status({ pendingHistory: 0 }), null).status).toBe('ready');
   });
 
   it('a stored stop record after a restart shows stopped, not out of date or not finished', () => {
