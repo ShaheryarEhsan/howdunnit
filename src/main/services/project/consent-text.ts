@@ -6,7 +6,9 @@ import { effectiveAddress, endpointOf, usesCustomAddress } from '../../../shared
 import { clean } from '../../brain/model/text';
 import { accountAvailable } from '../../../shared/flavour';
 import { computerWord } from '../../../shared/platform';
+import { profileOf, projectTypeOf } from '../../../shared/project-profiles';
 import { isAccountProviderId } from '../../../shared/providers';
+import type { ProjectType } from '../../../shared/types';
 
 // The words of the prepare sheet. They are written here, in the main process, and reach the window through one IPC channel:
 // the renderer never supplies the text of what a person agrees to. Keep it in step with docs/privacy-and-consent.md.
@@ -65,6 +67,8 @@ export interface DisclosureInfo {
   endpoint?: string;
   /** macOS says Mac. Absent keeps the Windows word, which is what the existing sheets say. */
   platform?: string;
+  /** The kind of folder. Absent means codebase. */
+  projectType?: ProjectType;
 }
 
 /** Is the provider's model said to run on this PC? Only a locally priced (free) provider whose effective address is this PC. */
@@ -181,8 +185,48 @@ function changeOfProviderLines(): string[] {
       ];
 }
 
+/** What a corpus project agrees to: documents of the named formats, and no coding history. */
+function corpusDisclosure(i: DisclosureInfo): Disclosure {
+  const account = billedByOf(i.providerId);
+  const provider = account ? ACCOUNT_NAME : i.providerName;
+  const local = runsHere(i);
+  const other = otherMachine(i);
+  const word = computerWord(i.platform ?? 'win32');
+  const profile = profileOf(projectTypeOf(i));
+  const formats = profile.extensions.join(', ');
+  const history =
+    profile.disclosureCopy.history ?? 'Git history and coding-assistant history are not read for this project.';
+  return {
+    summary: [
+      profile.disclosureCopy.read(word),
+      account
+        ? `Sent to ${ACCOUNT_NAME}: redacted documents, to write the project notes.`
+        : other
+          ? `Sent to your AI provider, now ${provider} at ${other}: redacted documents, to write the project notes.`
+          : local
+            ? `Used by your AI provider, now ${provider}, on this ${word}: redacted documents, to write the project notes.`
+            : `Sent to your AI provider, now ${provider}: redacted documents, to write the project notes.`,
+      `Kept on this ${word}: the project notes and the index. Questions you ask later ${account ? `send redacted excerpts the same way, to ${ACCOUNT_NAME}` : other ? 'send redacted excerpts to that address' : local ? 'use the same local model' : 'send redacted excerpts to your provider'}.`,
+      'Secrets are removed in common key and password formats.',
+    ],
+    lines: [
+      `This folder is read on this ${word}: its documents (${formats}).`,
+      history,
+      `Its redacted documents are sent to ${provider} to write the project notes.`,
+      `Copies of this project's files, with secrets removed, go to ${provider} while the project notes are written.`,
+      `The project notes are kept on this ${word}, in the project index. Nothing else is sent while they are written.`,
+      `Once written, the project notes go with each question to ${provider}, together with redacted excerpts.`,
+      ...changeOfProviderLines(),
+      'Secret removal covers common key and password formats. It can miss others.',
+      'Remove project, on the project card, deletes the project notes together with the project index.',
+    ],
+    estimate: estimate(i),
+  };
+}
+
 /** What the person agrees to when they press "Prepare project". */
 export function disclosure(i: DisclosureInfo): Disclosure {
+  if (profileOf(projectTypeOf(i)).ingestionMode === 'corpus') return corpusDisclosure(i);
   const account = billedByOf(i.providerId);
   // The account has no provider name to show: the data goes to the person's Howdunnit account.
   const provider = account ? ACCOUNT_NAME : i.providerName;
@@ -243,16 +287,21 @@ export function prepareDisclosure(i: {
   endpoint?: string;
   notes: Pick<NotesStatus, 'consent' | 'blocked'>;
   platform?: string;
+  projectType?: ProjectType;
 }): PrepareDisclosure {
+  const projectType = projectTypeOf({ type: i.projectType });
   const d = disclosure({
     providerId: i.providerId,
     providerName: i.providerName,
     pricing: i.pricing,
     platform: i.platform ?? process.platform,
+    projectType,
     ...(i.endpoint ? { endpoint: i.endpoint } : {}),
   });
   return {
     projectName: cleanProjectName(i.projectName),
+    projectType,
+    projectTypeLabel: profileOf(projectType).label,
     providerId: i.providerId,
     providerName: i.providerName,
     summary: d.summary,

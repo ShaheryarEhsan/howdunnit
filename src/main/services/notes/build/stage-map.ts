@@ -15,6 +15,7 @@ import {
 } from '../../../brain/understand/map';
 import type { MapDigest } from '../../../brain/understand/map-digest';
 import { PLANNER_INSTRUCTIONS, plannerMessage } from '../../../brain/understand/prompts';
+import { profileOf, projectTypeOf } from '../../../../shared/project-profiles';
 import { understandTools } from '../../../brain/understand/tools';
 import { endOfRun, failRun, runStage, retryTemporary } from './context';
 import { MAP_ALREADY_HANDED_IN, STORE_STOPPED } from './messages';
@@ -194,7 +195,11 @@ export async function planMap(ctx: BuildContext, digest: MapDigest): Promise<'st
   try {
     const r = await runStage(ctx, {
       name: 'planner',
-      instructions: PLANNER_INSTRUCTIONS,
+      instructions:
+        profileOf(projectTypeOf({ type: ctx.store.meta.get('project-type') })).prompts.mapSystem ===
+        PLANNER_INSTRUCTIONS
+          ? PLANNER_INSTRUCTIONS
+          : profileOf(projectTypeOf({ type: ctx.store.meta.get('project-type') })).prompts.mapSystem,
       message,
       tools,
       maxSteps: PLANNER_STEPS,

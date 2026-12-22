@@ -106,12 +106,14 @@ export function estimateStages(input: EstimateInput): StageEstimates {
   };
 }
 
+const waiting = (names: ReadonlyArray<BuildStageRow['name']>): ReadonlyArray<Readonly<BuildStageRow>> =>
+  Object.freeze(names.map((name) => Object.freeze<BuildStageRow>({ name, state: 'waiting' })));
+
 /** The four build rows as waiting, for the time before the build has reported. */
-export const WAITING_ROWS: ReadonlyArray<Readonly<BuildStageRow>> = Object.freeze(
-  (['map', 'decisions', 'pages', 'system'] as const).map((name) =>
-    Object.freeze<BuildStageRow>({ name, state: 'waiting' }),
-  ),
-);
+export const WAITING_ROWS: ReadonlyArray<Readonly<BuildStageRow>> = waiting(['map', 'decisions', 'pages', 'system']);
+
+/** Waiting rows for a corpus build: map, pages and the overview, with no history stage. */
+export const CORPUS_WAITING_ROWS: ReadonlyArray<Readonly<BuildStageRow>> = waiting(['map', 'pages', 'system']);
 
 const ESTIMATED = ['map', 'decisions', 'pages', 'system'];
 

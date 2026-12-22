@@ -74,7 +74,7 @@ function expectNoFragments(dump: string): void {
   }
 }
 
-const put = (path: string, text: string): void => {
+const put = (path: string, text: string | Buffer): void => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 };
@@ -150,6 +150,35 @@ describe('no secret fragment reaches any table', () => {
     },
     REAL_GIT_LIMIT,
   );
+
+  it('redacts secrets planted in corpus documents before they reach any table', async () => {
+    const base = tempDir('leak-corpus-');
+    const project = join(base, 'papers');
+    mkdirSync(project, { recursive: true });
+    const { slackToken, npmToken } = SECRET_SHAPES;
+    put(join(project, 'notes.md'), `# Setup ${slackToken}\n\nThe token is ${slackToken}.\n`);
+    put(join(project, 'table.csv'), `name,${npmToken}\nrow,${npmToken}\n`);
+    put(join(project, 'paper.tex'), `\\section{Keys ${slackToken}}\napiKey = "${generic}"\n`);
+    const db = join(base, 'i.db');
+    await syncProject({ projectDir: project, dbPath: db, projectType: 'research' });
+    expectNoFragments(dumpAll(db));
+  });
+
+  it('redacts secrets planted in pdf, pptx, docx and xlsx before they reach any table', async () => {
+    const { docxBuffer, pptxBuffer, xlsxBuffer } = await import('../../helpers/ooxml-fixture');
+    const { pdfWithText } = await import('../../helpers/pdf-fixture');
+    const base = tempDir('leak-office-');
+    const project = join(base, 'papers');
+    mkdirSync(project, { recursive: true });
+    const { slackToken, npmToken } = SECRET_SHAPES;
+    put(join(project, 'paper.pdf'), pdfWithText([`token ${slackToken}`]));
+    put(join(project, 'deck.pptx'), pptxBuffer({ slides: ['Slide'], notes: [`note ${npmToken}`] }));
+    put(join(project, 'memo.docx'), docxBuffer({ heading: `Keys ${slackToken}`, paragraphs: ['Counted twice.'] }));
+    put(join(project, 'table.xlsx'), xlsxBuffer({ sheetName: `Keys ${npmToken}`, rows: [['item'], ['pear']] }));
+    const db = join(base, 'i.db');
+    await syncProject({ projectDir: project, dbPath: db, projectType: 'documents' });
+    expectNoFragments(dumpAll(db));
+  });
 
   it('keeps line numbers exact when a redacted span crosses lines', async () => {
     const fx = createFixtureProject(tempDir('leak-lines-'));

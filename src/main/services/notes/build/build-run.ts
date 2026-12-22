@@ -7,6 +7,8 @@ import { readSpent, saveSpent } from '../build-record';
 import { combineMining, type MiningResult } from '../decision-mining';
 import { coverageOf, hasPage, live } from './stored-notes';
 import { SYSTEM_FINAL_KEY, createBuildContext } from './context';
+import { profileOf, projectTypeOf } from '../../../../shared/project-profiles';
+import type { BuildStageName } from '../../../../shared/types';
 import { ERROR_TEXT, stopMessage, withPages } from './messages';
 import type {
   BuildContext,
@@ -142,9 +144,13 @@ export class BuildRun {
     // Decisions is listed only when the history read can run: the provider has an extract model.
     this.estimated = store.meta.get(SYSTEM_FINAL_KEY) !== '1';
     const canReadHistory = extractModelFor(start.llm.provider, start.llm.model) !== null;
-    this.rows = createStageRows(
-      this.estimated ? ['map', ...(canReadHistory ? (['decisions'] as const) : []), 'pages', 'system'] : [],
+    const profile = profileOf(projectTypeOf({ type: store.meta.get('project-type') }));
+    const expected = profile.buildStages.filter(
+      (name): name is BuildStageName =>
+        (name === 'map' || name === 'pages' || name === 'system' || name === 'decisions') &&
+        (name !== 'decisions' || canReadHistory),
     );
+    this.rows = createStageRows(this.estimated ? expected : []);
     this.priced = bc.llm.pricing === 'known';
     bc.progress = () => this.progress();
     return bc;

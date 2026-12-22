@@ -1,5 +1,6 @@
 import React, { useEffect, useReducer, useRef, useState } from 'react';
-import type { IndexProgress, NotesStatus, ProjectInfo } from '../../../shared/types';
+import type { IndexProgress, NotesStatus, ProjectInfo, ProjectType } from '../../../shared/types';
+import { ProjectTypePicker } from './ProjectTypePicker';
 import { isAccountProviderId } from '../../../shared/providers';
 import { cleanIpcError } from '../../common/format';
 import { Mark } from '../../common/design/Icon';
@@ -29,6 +30,8 @@ export interface HomeViewProps {
   connecting: boolean;
   connectError: string | null;
   onConnect: () => void;
+  projectType?: ProjectType;
+  onProjectType?: (type: ProjectType) => void;
   onChanged: () => void;
   /** Ask a question was pressed on a card: the page opens the Ask view for that project. */
   onAsk: (projectId: string) => void;
@@ -66,6 +69,8 @@ export function HomeView({
   connecting,
   connectError,
   onConnect,
+  projectType = 'codebase',
+  onProjectType,
   onChanged,
   onAsk,
   onPrepare,
@@ -108,6 +113,8 @@ export function HomeView({
           inert={sheet !== null}
           notice={accountBanner}
           account={isAccountProviderId(provider)}
+          projectType={projectType}
+          onProjectType={onProjectType}
         />
         {sheet}
       </>
@@ -124,6 +131,13 @@ export function HomeView({
             </h1>
             {/* Picks the folder, then opens the prepare sheet: the person agrees there. */}
             <div className="home__connect">
+              {onProjectType && (
+                <ProjectTypePicker
+                  value={projectType}
+                  onChange={onProjectType}
+                  disabled={connecting || account === 'signed-out'}
+                />
+              )}
               {account === 'signed-out' && (
                 <span className="body-s hd-muted" id="home-connect-needs" data-testid="connect-needs">
                   {ACCOUNT_CARD_LINES['signed-out']}
@@ -272,6 +286,7 @@ export function Home({
   const { projects, notes, unavailable, progress, loaded, loadError, refresh } = read;
   const [flow, dispatch] = useReducer(prepareReducer, { step: 'idle' });
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [projectType, setProjectType] = useState<ProjectType>('codebase');
   // The control that opened the sheet, so focus goes back to it on close.
   const opener = useRef<HTMLElement | null>(null);
   /** Where it came from: a menu item is gone by the time the sheet closes, so its card's menu button stands in. */
@@ -332,7 +347,7 @@ export function Home({
     dispatch({ type: 'pick' });
     try {
       // The folder picker runs in main. A picked folder becomes a project at once ("Not read yet"); nothing is read or sent until the sheet is agreed.
-      const picked = await window.howdunnit.projectPick();
+      const picked = await window.howdunnit.projectPick(projectType);
       if (!picked) {
         dispatch({ type: 'cancelled' });
         return;
@@ -422,6 +437,8 @@ export function Home({
       progress={progress}
       connecting={flow.step !== 'idle'}
       connectError={connectError}
+      projectType={projectType}
+      onProjectType={setProjectType}
       onConnect={() => void connect()}
       onChanged={() => void refresh()}
       onAsk={onAsk}

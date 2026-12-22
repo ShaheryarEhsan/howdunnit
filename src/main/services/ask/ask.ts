@@ -349,6 +349,7 @@ export async function askQuestion(
         heard: o.heard,
         written: o.written,
         likelyAbout: prepared.likelyAbout,
+        projectType: prepared.projectType,
       });
     },
     prepared.trace,

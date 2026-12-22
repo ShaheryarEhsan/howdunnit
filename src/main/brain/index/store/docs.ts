@@ -282,4 +282,21 @@ export class DocRepo {
       score: 0,
     }));
   }
+
+  /** A corpus file's stored document chunks, in store order. */
+  corpusChunksOf(source: string): SearchHit[] {
+    return (
+      this.core
+        .st("SELECT id, kind, locator, ts, text FROM docs WHERE source = ? AND kind = 'doc-chunk' ORDER BY id")
+        .all(source) as Record<string, unknown>[]
+    ).map((r) => ({
+      id: Number(r.id),
+      kind: r.kind as DocKind,
+      source,
+      locator: String(r.locator),
+      ts: Number(r.ts),
+      text: String(r.text),
+      score: 0,
+    }));
+  }
 }

@@ -133,6 +133,11 @@ export const fakeProvider: LlmProvider = {
   verify: async () => ({ ok: true }),
 
   async *stream(req: LlmRequest): AsyncIterable<LlmEvent> {
+    if (req.documents?.some((d) => d.kind === 'document')) {
+      (globalThis as { __howdunnitAnswerSystem?: string }).__howdunnitAnswerSystem = req.system
+        .map((s) => s.text)
+        .join('\n');
+    }
     const content = req.messages.at(-1)?.content ?? '';
     const fenced = req.documents?.length ? (messagesWithEvidence(req).at(-1)?.content ?? '') : content;
     const ordered = replyOrderedOutsideEvidence(fenced);
@@ -173,8 +178,13 @@ export const fakeProvider: LlmProvider = {
     const question =
       written ?? spoken ?? content.replace(/^(?:Voice: [^\n]*\n)?Answer shape: \w+\n/, '').replace(/^Question:\s*/, '');
     // An answer comes from the notes and the history, never from code, so a question that names neither is answered from the page that shares the most words with it, and a question that shares none with any page is not found.
-    const wanted = HISTORY_QUESTION.test(question) && !NOTE_QUESTION.test(question) ? 'history' : 'note';
-    const candidates = (req.documents ?? []).filter((d) => d.kind === wanted);
+    const documents = req.documents ?? [];
+    const wanted = documents.some((d) => d.kind === 'document')
+      ? 'document'
+      : HISTORY_QUESTION.test(question) && !NOTE_QUESTION.test(question)
+        ? 'history'
+        : 'note';
+    const candidates = documents.filter((d) => d.kind === wanted);
     const words = new Set((question.toLowerCase().match(/[a-z]{4,}/g) ?? []).filter((w) => !FILLER.has(w)));
     const overlap = (d: (typeof candidates)[number]): number =>
       new Set(

@@ -65,6 +65,11 @@ export function PrepareSheet({
         <h2 ref={heading} id={titleId} className="title prepare-sheet__title" tabIndex={-1}>
           {`Prepare ${d.projectName}`}
         </h2>
+        {d.projectTypeLabel && (
+          <p className="hd-label" data-testid="prepare-project-type">
+            {d.projectTypeLabel}
+          </p>
+        )}
 
         {/* The body scrolls when it must; the heading above and the footer below never leave the sheet. */}
         <div

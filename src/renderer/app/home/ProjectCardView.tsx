@@ -1,5 +1,6 @@
 import React, { useId } from 'react';
 import { computerWord } from '../../../shared/platform';
+import { profileOf, projectTypeOf } from '../../../shared/project-profiles';
 import type { CatchUpResult, NotesStatus, ProjectInfo } from '../../../shared/types';
 import { rendererPlatform } from '../../common/host-platform';
 import { Icon, Mark } from '../../common/design/Icon';
@@ -164,6 +165,9 @@ export function ProjectCardView({ project: p, notes, view, ui, on, refs }: Proje
       <h2 className="title hd-focus" tabIndex={-1} ref={refs?.heading}>
         {p.name}
       </h2>
+      <p className="hd-label" data-testid="project-type">
+        {profileOf(projectTypeOf(p)).label}
+      </p>
       <p className="hd-path" data-testid="project-path">
         {p.path}
       </p>

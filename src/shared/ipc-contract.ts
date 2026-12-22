@@ -2,7 +2,7 @@
 // preload imports only that file, so it bundles no zod). Main's handle() imports from here so no
 // handler can skip validation.
 import { z } from 'zod';
-import { settingsPatchSchema } from './settings-schema';
+import { projectTypeSchema, settingsPatchSchema } from './settings-schema';
 import { MAX_REFERENCE_PATH_CHARS } from './constants';
 import { AUDIO_FORMAT, AUDIO_SOURCE_TAGS, SOURCE_NAMES, isAudioFrame } from './audio';
 import { IPC } from './ipc-channels';
@@ -58,7 +58,7 @@ export const INVOKE_ARGS = {
   [IPC.overlayResize]: z.tuple([z.number().int().min(1).max(4000)]),
   // The state the bar's page is in: true when it draws the tile, false when it draws the bar. Main sets the window's size to match. The bar only.
   [IPC.overlayCollapse]: z.tuple([z.boolean()]),
-  [IPC.projectPick]: z.tuple([]),
+  [IPC.projectPick]: z.tuple([projectTypeSchema.optional()]),
   // Add a folder to the list and make it active: it reads nothing and sends nothing. Main window only.
   // The words of the prepare sheet, written in main. Main window only.
   [IPC.projectDisclosure]: z.tuple([idSchema]),

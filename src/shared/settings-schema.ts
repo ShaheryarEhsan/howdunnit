@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import { isStoredProjectPath } from './path-rules';
 import { addressSpecs } from './provider-endpoints';
+import { isProjectType } from './project-profiles';
 import { isAccountProviderId } from './providers';
 import type { DeepPartial, ProjectEntry, Settings } from './types';
+
+export const projectTypeSchema = z.enum(['codebase', 'research', 'presentation', 'documents']);
 
 // Every settings patch from a renderer is parsed with settingsPatchSchema.
 // Unknown keys are rejected at every level. Only the addresses of the providers
@@ -119,6 +122,7 @@ export const projectEntry = z.strictObject({
   // Either shape can be stored. Main drops the shape this system cannot open when it loads the file.
   // This schema is also loaded where process.platform may not exist, so it does not choose one.
   path: z.string().max(1024).refine(isStoredProjectPath, 'must be an absolute path'),
+  type: projectTypeSchema.optional(),
 });
 
 /** Stored settings: what a page may patch, except that the answers provider may also be the account provider, which the Store build's own default writes. */
@@ -167,7 +171,12 @@ export function sanitizeStoredSettings(raw: unknown): DeepPartial<Settings> {
     const seen = new Set<string>();
     projects = [];
     for (const item of input.projects.slice(0, 50)) {
-      const p = projectEntry.safeParse(item);
+      // An unknown type is dropped so the project still loads, as a codebase.
+      const cleaned =
+        isPlainObject(item) && item.type !== undefined && !isProjectType(item.type)
+          ? { ...item, type: undefined }
+          : item;
+      const p = projectEntry.safeParse(cleaned);
       if (p.success && !seen.has(p.data.id)) {
         seen.add(p.data.id);
         projects.push(p.data);

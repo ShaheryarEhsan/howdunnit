@@ -1,6 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { ACCOUNT_SENTENCES, AccountRefusal, accountReasonOfResponse } from '../../../shared/account-reasons';
-import { UNTRUSTED_NOTE } from '../../../shared/evidence';
+import { CORPUS_UNTRUSTED_NOTE, UNTRUSTED_NOTE } from '../../../shared/evidence';
 import { anthropicSpec } from '../../../shared/provider-specs/anthropic';
 import { howdunnitSpec } from '../../../shared/provider-specs/howdunnit';
 import type { LlmEvent, LlmRequest, ModelInfo, SourceDocument, StreamEnd, VerifyResult } from '../../../shared/types';
@@ -62,7 +62,7 @@ export function toDocumentBlock(d: SourceDocument, ttl?: '1h'): Anthropic.Docume
   return {
     type: 'document',
     title: d.title,
-    context: UNTRUSTED_NOTE,
+    context: d.kind === 'document' ? CORPUS_UNTRUSTED_NOTE : UNTRUSTED_NOTE,
     citations: { enabled: true },
     ...(d.cacheable ? { cache_control: cacheControl(ttl) } : {}),
     source: { type: 'content', content: d.blocks.map((b) => ({ type: 'text' as const, text: b.text })) },

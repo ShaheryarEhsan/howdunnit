@@ -12,6 +12,9 @@ import { chunkLines } from './chunks';
 import { langOf, roleOf } from './facts';
 import { indexRepoFile, pathTokens } from './repo-index';
 import { contentSkip, HEAD_BYTES, WHOLE_READ_MAX, WINDOW_READ_MAX, type PolicySkip } from './file-policy';
+import { corpusRoleOf, extractCorpusBuffer, extractCorpusFile, isOfficeOrPdf } from './extract';
+import type { ExtractSkip } from './extract/result';
+import { profileOf, projectTypeOf } from '../../../shared/project-profiles';
 import { pathVerdicts } from './path-policy';
 import { addSkipExample, isBinary, listRepoFiles, userExcluder, type RepoFile } from './repo';
 import { readWindows, WindowStop } from './window-reader';
@@ -49,6 +52,8 @@ export interface SyncOptions {
   afterHistory?: (store: Store, o: { prune: boolean }) => Promise<void>;
   /** How every git call of the sync is made; starts the real git when absent. A test that is not about git gives one that answers itself. */
   git?: GitRunner;
+  /** The kind of folder. Absent, or missing from an older index, means codebase. */
+  projectType?: 'codebase' | 'research' | 'presentation' | 'documents';
 }
 
 interface SessionInfo {
@@ -142,11 +147,62 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
 
     // A changed parser version re-reads every file once (new redaction, new parsing), and so does a stored layout stamp that
     // is not the current one: a local re-read, nothing leaves the machine.
+    const projectType = projectTypeOf({ type: o.projectType ?? store.meta.get('project-type') });
+    const profile = profileOf(projectType);
+    store.meta.set('project-type', projectType);
     const rebuild =
       store.meta.get('index-version') !== String(PARSER_VERSION) || !store.fileTable.hasCurrentFileIndex();
     // While a full re-read runs the file table is half old and half new: the marker comes off and goes back on after the pass.
     if (rebuild && store.meta.get('repo-schema') !== undefined) store.meta.set('repo-schema', '0');
-    const repo = await syncRepo(store, projectDir, o.excludeGlobs ?? [], rebuild, git, o.progress);
+    const repo = await syncRepo(
+      store,
+      projectDir,
+      o.excludeGlobs ?? [],
+      rebuild,
+      git,
+      o.progress,
+      profile.ingestionMode === 'corpus' ? profile : undefined,
+    );
+    if (profile.ingestionMode === 'corpus') {
+      const formats = [
+        ...new Set(
+          store.files
+            .all('repo')
+            .filter((f) => f.present && !f.info.includes('"skipped"'))
+            .map((f) => {
+              const base = f.path.split(/[/\\]/).pop() ?? f.path;
+              const dot = base.lastIndexOf('.');
+              return dot >= 0 ? base.slice(dot).toLowerCase() : '';
+            })
+            .filter(Boolean),
+        ),
+      ].sort();
+      let truncatedPages = 0;
+      let pagesWithoutText = 0;
+      for (const f of store.files.all('repo')) {
+        if (!f.present) continue;
+        try {
+          const info = JSON.parse(f.info) as { truncatedPages?: number; pagesWithoutText?: number };
+          truncatedPages += info.truncatedPages ?? 0;
+          pagesWithoutText += info.pagesWithoutText ?? 0;
+        } catch {
+          // A file record that is not JSON holds no page counts.
+        }
+      }
+      const coverage = {
+        ...buildCoverage(store, projectDir, [projectDir], repo, [], 0, Date.now() - started),
+        commits: 0,
+        historyAvailable: false,
+        projectType,
+        documentFiles: repo.files,
+        documentFormats: formats,
+        ...(truncatedPages > 0 ? { truncatedPages } : {}),
+        ...(pagesWithoutText > 0 ? { pagesWithoutText } : {}),
+      };
+      store.meta.set('coverage', JSON.stringify(coverage));
+      if (!repo.problem) store.meta.set('index-version', String(PARSER_VERSION));
+      return coverage;
+    }
     o.progress?.({ phase: 'git' });
     // When git can't read the repo, what earlier runs indexed is kept rather than wiped.
     let commits = repo.problem ? undefined : await gitCommits(projectDir, undefined, git);
@@ -262,9 +318,10 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
       ...(cursorNotice ? { cursorNotice } : {}),
       sharedHistoryWith: shared.paths,
     };
-    store.meta.set('coverage', JSON.stringify(coverage));
+    const stored = { ...coverage, projectType };
+    store.meta.set('coverage', JSON.stringify(stored));
     if (!repo.problem && unfinished.size === 0) store.meta.set('index-version', String(PARSER_VERSION));
-    return coverage;
+    return stored;
   } finally {
     store.close();
   }
@@ -298,7 +355,17 @@ async function spellings(paths: string[]): Promise<string[]> {
   return [...out.values()];
 }
 
-const CONTENT_SKIPS: PolicySkip[] = ['generated', 'minified', 'not-utf8', 'too-many-lines', 'secret-unclosed'];
+const CONTENT_SKIPS: PolicySkip[] = [
+  'generated',
+  'minified',
+  'not-utf8',
+  'too-many-lines',
+  'secret-unclosed',
+  'corrupt',
+  'encrypted',
+  'timeout',
+  'unsafe-archive',
+];
 const contentReason = (info: string | undefined): PolicySkip | undefined =>
   CONTENT_SKIPS.find((r) => info?.includes(`"${r}"`));
 
@@ -306,7 +373,7 @@ const contentReason = (info: string | undefined): PolicySkip | undefined =>
 export async function storeRepoFile(
   store: Store,
   f: RepoFile,
-): Promise<'text' | 'binary' | 'blank' | 'too-large' | PolicySkip> {
+): Promise<'text' | 'binary' | 'blank' | 'too-large' | PolicySkip | ExtractSkip> {
   // The hash is null for a file that is not indexed: the change log then reads it as gone.
   const put = (info: string, hash: string | null = null): void =>
     store.files.putRepoFile(
@@ -314,8 +381,9 @@ export async function storeRepoFile(
       f.rel,
       hash,
     );
-  const skip = <T extends 'binary' | 'too-large' | PolicySkip>(why: T): T => {
+  const skip = <T extends 'binary' | 'too-large' | PolicySkip | ExtractSkip>(why: T): T => {
     store.docs.deleteSource(f.abs);
+    store.docs.deleteSource(f.rel);
     store.fileTable.deleteFileIndex(f.abs);
     put(JSON.stringify({ skipped: why }));
     return why;
@@ -326,8 +394,13 @@ export async function storeRepoFile(
   let windowed = false;
   try {
     const { size } = await fh.stat();
-    if (size > WINDOW_READ_MAX) return skip('too-large');
-    if (size <= WHOLE_READ_MAX) {
+    if (f.corpus) {
+      const max = f.maxFileBytes ?? WINDOW_READ_MAX;
+      if (size > max) return skip('too-large');
+      buf = await fh.readFile();
+      if (buf.length > max) return skip('too-large');
+    } else if (size > WINDOW_READ_MAX) return skip('too-large');
+    else if (size <= WHOLE_READ_MAX) {
       buf = await fh.readFile();
       if (buf.length > WHOLE_READ_MAX) return skip('too-large'); // grew while it was read
     } else {
@@ -342,12 +415,14 @@ export async function storeRepoFile(
   } finally {
     await fh.close();
   }
+  if (f.corpus && isOfficeOrPdf(f.rel)) return storeBinaryCorpusFile(store, f, buf, skip, put);
   if (isBinary(buf)) return skip('binary');
   const head = buf.subarray(0, HEAD_BYTES);
   let content = contentSkip(f.rel, head, !windowed && buf.length <= HEAD_BYTES);
   // A re-included path may be generated or minified; it still has to be text.
   if (f.reincluded && (content === 'generated' || content === 'minified')) content = null;
   if (content) return skip(content);
+  if (f.corpus) return storeCorpusFile(store, f, buf.toString('utf8'), skip, put);
   if (windowed) return storeWindowed(store, f, skip, put);
   const hash = await indexRepoFile(store, f, buf.toString('utf8'));
   if (hash === null) {
@@ -355,6 +430,109 @@ export async function storeRepoFile(
     return 'blank';
   }
   put('{}', hash);
+  return 'text';
+}
+
+/** Extract, redact and store one corpus document. `\input` is never followed: the extractor only strips it. */
+async function storeCorpusFile(
+  store: Store,
+  f: RepoFile,
+  text: string,
+  skip: <T extends 'binary' | 'too-large' | PolicySkip>(why: T) => T,
+  put: (info: string, hash?: string | null) => void,
+): Promise<'text' | 'blank' | PolicySkip> {
+  const clean = (await redactTexts([text.replace(/^\uFEFF/, '')]))[0];
+  if (clean.trim() === '') {
+    store.docs.deleteSource(f.abs);
+    store.docs.deleteSource(f.rel);
+    store.fileTable.deleteFileIndex(f.abs);
+    put('{"skipped":"blank"}');
+    return 'blank';
+  }
+  const extracted = extractCorpusFile(f.rel, clean);
+  const role = corpusRoleOf(f.rel);
+  const headings = await redactTexts(extracted.map((c) => c.locator));
+  const bodies = await redactDocs(
+    extracted.map((c, i) => ({
+      kind: 'doc-chunk' as const,
+      source: f.abs,
+      locator: headings[i] ?? c.locator,
+      ts: f.mtimeMs,
+      text: c.text,
+    })),
+  );
+  if (bodies.length === 0) return skip('not-utf8');
+  store.docs.deleteSource(f.rel);
+  store.docs.replaceSource(f.abs, bodies);
+  const storedText = bodies.map((d) => d.text).join('\n');
+  store.fileTable.replaceFileIndex({
+    path: f.abs,
+    rel: f.rel,
+    lang: (f.rel.split('.').pop() ?? 'text').toLowerCase(),
+    role: 'other',
+    method: 'none',
+    lines: storedText === '' ? 0 : storedText.split('\n').length,
+    pathTokens: f.rel,
+    symbolTokens: role,
+    symbols: [],
+    imports: [],
+  });
+  put(JSON.stringify({ corpusRole: role }), bodies.map((d) => d.text).join('\n'));
+  return 'text';
+}
+
+/** Extract a PDF or Office file, redact every string, then store. A failure is a typed skip. */
+async function storeBinaryCorpusFile(
+  store: Store,
+  f: RepoFile,
+  buf: Buffer,
+  skip: <T extends 'binary' | 'too-large' | PolicySkip | ExtractSkip>(why: T) => T,
+  put: (info: string, hash?: string | null) => void,
+): Promise<'text' | 'blank' | PolicySkip | ExtractSkip> {
+  const extracted = await extractCorpusBuffer(f.rel, buf);
+  if (extracted.skip) return skip(extracted.skip);
+  const chunks = extracted.chunks ?? [];
+  if (chunks.length === 0) {
+    store.docs.deleteSource(f.abs);
+    store.docs.deleteSource(f.rel);
+    store.fileTable.deleteFileIndex(f.abs);
+    put(JSON.stringify({ skipped: 'blank', pagesWithoutText: extracted.pagesWithoutText ?? 0 }));
+    return 'blank';
+  }
+  const role = corpusRoleOf(f.rel);
+  const headings = await redactTexts(chunks.map((c) => c.locator));
+  const bodies = await redactDocs(
+    chunks.map((c, i) => ({
+      kind: 'doc-chunk' as const,
+      source: f.abs,
+      locator: headings[i] ?? c.locator,
+      ts: f.mtimeMs,
+      text: c.text,
+    })),
+  );
+  store.docs.deleteSource(f.rel);
+  store.docs.replaceSource(f.abs, bodies);
+  const storedText = bodies.map((d) => d.text).join('\n');
+  store.fileTable.replaceFileIndex({
+    path: f.abs,
+    rel: f.rel,
+    lang: (f.rel.split('.').pop() ?? 'text').toLowerCase(),
+    role: 'other',
+    method: 'none',
+    lines: storedText === '' ? 0 : storedText.split('\n').length,
+    pathTokens: f.rel,
+    symbolTokens: role,
+    symbols: [],
+    imports: [],
+  });
+  put(
+    JSON.stringify({
+      corpusRole: role,
+      ...(extracted.pagesWithoutText ? { pagesWithoutText: extracted.pagesWithoutText } : {}),
+      ...(extracted.truncatedPages ? { truncatedPages: extracted.truncatedPages } : {}),
+    }),
+    bodies.map((d) => d.text).join('\n'),
+  );
   return 'text';
 }
 
@@ -411,8 +589,12 @@ async function syncRepo(
   rebuild: boolean,
   git: GitRunner,
   progress?: (p: SyncProgress) => void,
+  corpus?: { maxFileBytes: number },
 ): Promise<Coverage['repo']> {
-  const { files, skipped, skippedExamples, tooLarge, policy, problem } = await listRepoFiles(root, excludeGlobs, git);
+  const { files, skipped, skippedExamples, tooLarge, policy, problem } = await listRepoFiles(root, excludeGlobs, git, {
+    mode: corpus ? 'corpus' : 'code',
+    maxFileBytes: corpus?.maxFileBytes,
+  });
   if (problem) return { files: 0, skipped, problem };
   // A changed exclude list or .gitattributes can re-include a cached skip or drop a re-include: look at every file again
   // (history and notes are not touched).
@@ -454,14 +636,18 @@ async function syncRepo(
     if (seen.has(row.path)) continue;
     changed = true;
     store.docs.deleteSource(row.path);
+    const rel = store.fileTable.fileIndexRow(row.path)?.rel;
+    if (rel) store.docs.deleteSource(rel);
     store.files.removeRepoFile(row.path);
   }
   // Only a finished pass marks the file table current; a failed listing returned above and never gets here.
-  rebuildGraph(store);
-  // Every call edge names symbol ids and what other files define, so one changed file can change any file's edges: all are resolved again.
-  if (changed || store.meta.get('call-edges') !== String(PARSER_VERSION)) {
-    resolveCalls(store);
-    store.meta.set('call-edges', String(PARSER_VERSION));
+  if (!corpus) {
+    rebuildGraph(store);
+    // Every call edge names symbol ids and what other files define, so one changed file can change any file's edges: all are resolved again.
+    if (changed || store.meta.get('call-edges') !== String(PARSER_VERSION)) {
+      resolveCalls(store);
+      store.meta.set('call-edges', String(PARSER_VERSION));
+    }
   }
   store.meta.set('repo-schema', String(REPO_SCHEMA));
   store.meta.set('policy', policy);

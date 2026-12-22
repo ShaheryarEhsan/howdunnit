@@ -12,9 +12,18 @@ import type { CommentRange, FileIndexRow, Store } from '../index/store';
 
 /** The stored lines of a file, 1-based by position (index 0 is line 1); `held` says which lines the index holds (a blank line is held). */
 export function storedLines(store: Store, row: FileIndexRow): { lines: string[]; held: boolean[] } {
+  const code = store.docs.chunksOf(row.path);
+  if (code.length === 0) {
+    const chunks = store.docs.corpusChunksOf(row.path);
+    const corpus = chunks.length > 0 ? chunks : store.docs.corpusChunksOf(row.rel);
+    if (corpus.length > 0) {
+      const lines = corpus.flatMap((c) => c.text.split('\n'));
+      return { lines, held: lines.map(() => true) };
+    }
+  }
   const lines: string[] = Array.from({ length: row.lines }, () => '');
   const held: boolean[] = Array.from({ length: row.lines }, () => false);
-  for (const c of store.docs.chunksOf(row.path)) {
+  for (const c of code) {
     const m = /^L(\d+)-(\d+)$/.exec(c.locator);
     if (!m) continue;
     const a = Number(m[1]);

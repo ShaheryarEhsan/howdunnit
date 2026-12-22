@@ -1,4 +1,5 @@
 import { REINCLUDE_HINT, canReinclude, skipLabel } from '../../../shared/skip-labels';
+import { profileOf, projectTypeOf } from '../../../shared/project-profiles';
 import type { CoverageSummary } from '../../../shared/types';
 import { plural } from '../../common/format';
 
@@ -17,6 +18,21 @@ export function skipExampleLines(skipped: CoverageSummary['skipped']): string[] 
 /** What the index found, one line each, for the What was read list on a project card. Numbers and dates only. */
 export function summaryLines(s: CoverageSummary): string[] {
   const skipped = s.skipped.map((x) => `${x.count} ${skipLabel(x.reason)}`).join(', ');
+  const corpus = profileOf(projectTypeOf(s)).ingestionMode === 'corpus';
+  if (corpus) {
+    const n = s.documentFiles ?? s.codeFiles;
+    const formats = (s.documentFormats ?? []).join(', ');
+    const lines = [
+      `Documents: ${plural(n, 'file')}${formats ? ` (${formats})` : ''}${skipped ? ` (skipped: ${skipped})` : ''}`,
+    ];
+    lines.push(...skipExampleLines(s.skipped));
+    if (s.tooLarge > 0) lines.push(`Not indexed (too large): ${plural(s.tooLarge, 'file')}`);
+    if ((s.truncatedPages ?? 0) > 0) lines.push(`PDF pages not read (over the 300-page cap): ${s.truncatedPages}`);
+    if ((s.pagesWithoutText ?? 0) > 0) lines.push(`PDF pages with no text layer: ${s.pagesWithoutText}`);
+    lines.push(...(s.notices ?? []));
+    lines.push(...s.problems);
+    return lines;
+  }
   const lines = [`Code: ${plural(s.codeFiles, 'file')}${skipped ? ` (skipped: ${skipped})` : ''}`];
   lines.push(...skipExampleLines(s.skipped));
   if (s.tooLarge > 0) lines.push(`Not indexed (too large): ${plural(s.tooLarge, 'file')}`);

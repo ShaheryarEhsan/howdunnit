@@ -1,6 +1,8 @@
 import React from 'react';
 import { TYPICAL_PREPARE_MINUTES } from '../../../shared/estimate';
+import type { ProjectType } from '../../../shared/types';
 import { ConnectError } from './ConnectError';
+import { ProjectTypePicker } from './ProjectTypePicker';
 
 // The loop path is the one in design-system/components/FilmStrip/preview.html (viewBox 0 0 300 120).
 const LOOP_PATH =
@@ -56,6 +58,8 @@ export function EmptyHome({
   inert = false,
   notice = null,
   account = false,
+  projectType = 'codebase',
+  onProjectType,
 }: {
   onConnect: () => void;
   connecting: boolean;
@@ -65,6 +69,8 @@ export function EmptyHome({
   notice?: React.ReactNode;
   /** Answers use the Howdunnit account: the time estimate then names no model. */
   account?: boolean;
+  projectType?: ProjectType;
+  onProjectType?: (type: ProjectType) => void;
 }): React.JSX.Element {
   return (
     <div className="home-empty" data-testid="home-empty" tabIndex={-1} inert={inert}>
@@ -73,10 +79,12 @@ export function EmptyHome({
           You haven&apos;t dunnit yet.
         </h1>
         <p className="body hd-muted">
-          Connect a project folder. Howdunnit reads the code and your Claude Code and Cursor history for it, and writes
-          project notes and an index of the project, ready for your meetings.
+          {projectType === 'codebase'
+            ? 'Connect a project folder. Howdunnit reads the code and your Claude Code and Cursor history for it, and writes project notes and an index of the project, ready for your meetings.'
+            : 'Connect a project folder. Howdunnit reads the documents in it and writes project notes and an index of those documents, ready for your meetings. Git history and coding-assistant history are not read.'}
         </p>
         {notice}
+        {onProjectType && <ProjectTypePicker value={projectType} onChange={onProjectType} disabled={connecting} />}
         {/* Picks the folder, then opens the prepare sheet: the person agrees there, not here. */}
         <button
           className="hd-btn hd-btn--primary"

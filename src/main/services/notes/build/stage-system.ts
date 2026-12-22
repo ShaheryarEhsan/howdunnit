@@ -5,6 +5,7 @@ import { callEntryPoints, renderEntryPoints } from '../../../brain/understand/en
 import { systemCode } from '../../../brain/understand/flow-code';
 import { buildSystemPage, systemInput, targetSystemChars } from '../../../brain/understand/system-page';
 import { systemInstructions, systemMessage } from '../../../brain/understand/prompts';
+import { profileOf, projectTypeOf } from '../../../../shared/project-profiles';
 import { controlToSpace } from '../../../brain/model/text';
 import { clearStaleReasons } from '../../../brain/understand/refresh';
 import { live, readMap, systemPagePending } from './stored-notes';
@@ -44,7 +45,10 @@ export async function writeSystemPage(ctx: BuildContext): Promise<'written' | 'f
     id: 'system',
     handed: code.handed,
     stage: 'system:final',
-    instructions: systemInstructions(),
+    instructions:
+      projectTypeOf({ type: ctx.store.meta.get('project-type') }) === 'codebase'
+        ? systemInstructions()
+        : profileOf(projectTypeOf({ type: ctx.store.meta.get('project-type') })).prompts.overviewSystem,
     message: systemMessage({
       projectName: ctx.projectName,
       picture: systemPictureOf(store),

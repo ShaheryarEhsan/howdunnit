@@ -51,7 +51,13 @@ export function sourceLines(references: Reference[], canReveal: boolean): Source
   };
   for (const r of references) {
     if (r.kind === 'code') add(r.path);
-    else if (r.kind === 'note' || r.kind === 'history') for (const f of r.files ?? []) add(f);
+    else if (r.kind === 'document') {
+      const label = r.locatorLabel ? `${r.path} (${r.locatorLabel})` : r.path;
+      const text = tidy(label);
+      const key = `${r.path}\0${r.locatorLabel ?? ''}`;
+      if (text === '' || files.has(key)) continue;
+      files.set(key, { kind: 'file', key: `file:${key}`, text, path: canReveal ? r.path : null });
+    } else if (r.kind === 'note' || r.kind === 'history') for (const f of r.files ?? []) add(f);
   }
   return [...files.values()];
 }

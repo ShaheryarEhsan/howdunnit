@@ -268,6 +268,18 @@ describe('generateNotices', () => {
     expect(text).toContain('Copyright holder not declared by the package; see https://github.com/x/gamma');
   });
 
+  it('fallback renders the ISC text with the named copyright holder', () => {
+    pkg(root, 'gamma', '3.0.0', 'ISC', {}, {});
+    const text = generateNotices({
+      root,
+      packages: pkgs(),
+      linguistSource: linguist,
+      fallbacks: [{ name: 'gamma', version: '3.0.0', license: 'ISC', holder: 'Jane Doe' }],
+    });
+    expect(text).toContain('ISC License');
+    expect(text).toContain('Copyright (c) Jane Doe');
+  });
+
   it('fallback with an unknown SPDX id throws', () => {
     pkg(root, 'gamma', '3.0.0', 'BSD-3-Clause', {}, {});
     expect(() =>

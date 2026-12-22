@@ -29,9 +29,11 @@ describe('project id arguments', () => {
     expect(schema.safeParse([42]).success).toBe(false);
   });
 
-  it('no project channel takes a folder path: pick and list take nothing', () => {
+  it('no project channel takes a folder path: pick takes an optional type, list takes nothing', () => {
     expect(INVOKE_ARGS[IPC.projectPick].safeParse([]).success).toBe(true);
+    expect(INVOKE_ARGS[IPC.projectPick].safeParse(['research']).success).toBe(true);
     expect(INVOKE_ARGS[IPC.projectPick].safeParse(['C:\\Windows']).success).toBe(false);
+    expect(INVOKE_ARGS[IPC.projectPick].safeParse(['notes']).success).toBe(false);
     expect(INVOKE_ARGS[IPC.projectList].safeParse(['C:\\Windows']).success).toBe(false);
   });
 });

@@ -48,7 +48,17 @@ export interface NoteReference {
   files?: string[];
 }
 
-export type Reference = CodeReference | HistoryReference | NoteReference;
+/** A passage from a corpus document. `path` is project-relative and is used only to reveal the file. */
+export interface DocumentReference {
+  kind: 'document';
+  blockId: string;
+  /** Project-relative, forward slashes. */
+  path: string;
+  /** Human locator such as `p. 12`, `Slide 4 (speaker notes)`, `Sheet Revenue, rows 1-40` or `§Methodology`. */
+  locatorLabel?: string;
+}
+
+export type Reference = CodeReference | HistoryReference | NoteReference | DocumentReference;
 
 export interface AnswerDone {
   usage: Usage | null;

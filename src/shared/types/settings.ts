@@ -1,6 +1,7 @@
 // Settings: the stored shape, the window views and the helpers that go with them.
 
 import type { EndpointsSettings } from '../provider-endpoints';
+import type { ProjectType } from './project';
 
 /** A project the user picked with the OS folder dialog. Written by main only. */
 export interface ProjectEntry {
@@ -8,6 +9,8 @@ export interface ProjectEntry {
   id: string;
   name: string;
   path: string;
+  /** The kind of folder. Omitted on disk means codebase. */
+  type?: ProjectType;
 }
 
 export interface Settings {

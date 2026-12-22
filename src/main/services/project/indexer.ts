@@ -1,6 +1,7 @@
 import type { EventEmitter } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import type { CoverageSummary, IndexProgress, ProjectEntry } from '../../../shared/types';
+import { projectTypeOf } from '../../../shared/project-profiles';
 import { errorTag } from '../../brain/model/errors';
 import type { IndexJobInput, IndexJobMessage } from '../../brain/index-job';
 import { IndexCancelledError, UserFacingError } from '../../ipc/user-facing-error';
@@ -48,6 +49,7 @@ export function startIndex(o: {
     projectDir: o.project.path,
     dbPath: o.dbPath,
     ...(o.cursorDir ? { cursorDir: o.cursorDir } : {}),
+    projectType: projectTypeOf(o.project),
   });
   running.set(id, worker);
   return new Promise((resolve, reject) => {

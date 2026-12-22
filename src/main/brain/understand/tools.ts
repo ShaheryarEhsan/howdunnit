@@ -4,6 +4,7 @@ import { toFtsQuery } from '../retrieve/query';
 import { chunkAsShown, commentFreeReader, numberedLines } from './comment-free';
 import { isTestPath } from '../model/paths';
 import { clean } from '../model/text';
+import { profileOf, projectTypeOf } from '../../../shared/project-profiles';
 
 // The read tools the notes writer may call. They read only the project index: the file table (relative paths, line
 // counts, symbols) and the stored, already-redacted chunks. They never open a file, so a file the indexer skipped
@@ -120,10 +121,12 @@ export function understandTools(store: Store, opts: { maxCalls?: number } = {}):
     if (!row) return NOT_INDEXED;
     const start = input.start;
     const capped = input.end - start + 1 > MAX_READ_LINES;
-    const end = Math.min(input.end, start + MAX_READ_LINES - 1, row.lines);
-    if (start > row.lines) return `${row.rel} has ${row.lines} lines.`;
+    const stored = reader.lines(row);
+    const last = Math.max(row.lines, stored.length);
+    const end = Math.min(input.end, start + MAX_READ_LINES - 1, last);
+    if (start > last) return `${row.rel} has ${last} lines.`;
     const out = numberedLines(reader, row, start, end);
-    const head = `${row.rel} lines ${start}-${end} of ${row.lines}${capped ? ` (capped at ${MAX_READ_LINES} lines per call)` : ''}`;
+    const head = `${row.rel} lines ${start}-${end} of ${last}${capped ? ` (capped at ${MAX_READ_LINES} lines per call)` : ''}`;
     return out.length ? `${head}\n${out.join('\n')}` : `${head}\n(no stored text for these lines)`;
   });
 
@@ -133,12 +136,15 @@ export function understandTools(store: Store, opts: { maxCalls?: number } = {}):
     const limit = input.limit ?? 8;
     const out: string[] = [];
     // Rows from files outside the file table (history, commits) are skipped: only indexed project files are shown.
-    for (const h of store.docs.search(match, limit * 3, ['code'])) {
-      const row = store.fileTable.fileIndexRow(h.source);
+    const corpus = profileOf(projectTypeOf({ type: store.meta.get('project-type') })).ingestionMode === 'corpus';
+    for (const h of store.docs.search(match, limit * 3, corpus ? ['doc-chunk'] : ['code'])) {
+      const row =
+        store.fileTable.fileIndexRow(h.source) ??
+        store.fileTable.fileIndexRows().find((r) => r.rel === h.source.replaceAll('\\', '/'));
       if (!row) continue;
       const at = /^L(\d+)-/.exec(h.locator);
       const text = at ? chunkAsShown(h.text, Number(at[1]), reader.lines(row), reader.held(row)) : h.text;
-      const body = text.split('\n').slice(1).join(' ').replace(/\s+/g, ' ').trim();
+      const body = (at ? text.split('\n').slice(1) : text.split('\n')).join(' ').replace(/\s+/g, ' ').trim();
       out.push(`${row.rel} ${h.locator}: ${body.slice(0, SNIPPET_CHARS)}`);
       if (out.length === limit) break;
     }
