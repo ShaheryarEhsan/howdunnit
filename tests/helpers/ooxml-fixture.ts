@@ -172,6 +172,39 @@ export function pptxMismatchedNotes(): Buffer {
   ]);
 }
 
+/** Slide 1 has a .rels part with no notesSlide; notesSlide1.xml belongs to slide 2. */
+export function pptxRelsWithoutNotes(): Buffer {
+  return zipBuffer([
+    { name: '[Content_Types].xml', data: '<Types></Types>' },
+    {
+      name: 'ppt/presentation.xml',
+      data: '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>',
+    },
+    { name: 'ppt/slides/slide1.xml', data: slideXml('First slide') },
+    { name: 'ppt/slides/slide2.xml', data: slideXml('Second slide') },
+    { name: 'ppt/notesSlides/notesSlide1.xml', data: notesXml('notes for slide two') },
+    {
+      name: 'ppt/slides/_rels/slide1.xml.rels',
+      data: `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`,
+    },
+    {
+      name: 'ppt/slides/_rels/slide2.xml.rels',
+      data: `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>`,
+    },
+  ]);
+}
+
+/** A table cell whose words are separated by a tab, then a line break. */
+export function docxWithTabAndBreakInCell(): Buffer {
+  return zipBuffer([
+    { name: '[Content_Types].xml', data: '<Types></Types>' },
+    {
+      name: 'word/document.xml',
+      data: `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>left</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>right</w:t></w:r><w:r><w:br/></w:r><w:r><w:t>above</w:t></w:r></w:p><w:p><w:r><w:t>below</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`,
+    },
+  ]);
+}
+
 /** Two words separated by a tab, then a line break, then another word. */
 export function docxWithTabAndBreak(): Buffer {
   return zipBuffer([

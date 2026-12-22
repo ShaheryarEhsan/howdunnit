@@ -27,14 +27,8 @@ function blocksOf(xml: string): { blocks: Block[]; skip?: ExtractResult['skip'] 
       }
       if (local === 'pStyle') style = attrs['w:val'] ?? attrs.val ?? '';
       if (local === 't') inT = true;
-      if (local === 'tab') {
-        para += '\t';
-        if (inCell) cell += '\t';
-      }
-      if (local === 'br') {
-        para += '\n';
-        if (inCell) cell += '\n';
-      }
+      if (local === 'tab') para += '\t';
+      if (local === 'br') para += '\n';
       if (local === 'tr') row = [];
       if (local === 'tc') {
         inCell = true;
@@ -63,10 +57,7 @@ function blocksOf(xml: string): { blocks: Block[]; skip?: ExtractResult['skip'] 
       }
     },
     text(text) {
-      if (inT) {
-        para += text;
-        if (inCell) cell += text;
-      }
+      if (inT) para += text;
     },
   });
   return { blocks, skip: parsed.skip };

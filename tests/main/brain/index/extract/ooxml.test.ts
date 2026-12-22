@@ -59,6 +59,16 @@ describe('OOXML extractors', () => {
     expect(costs?.text).not.toContain('income');
   });
 
+  it('does not attach another slide’s notes when a slide rels part has no notesSlide', async () => {
+    const { pptxRelsWithoutNotes } = await import('../../../../helpers/ooxml-fixture');
+    const result = await extractPptx(pptxRelsWithoutNotes());
+    expect(result.skip).toBeUndefined();
+    expect(result.chunks?.some((c) => c.locator === 'slide:1:notes')).toBe(false);
+    expect(result.chunks?.some((c) => c.locator === 'slide:2:notes' && c.text.includes('notes for slide two'))).toBe(
+      true,
+    );
+  });
+
   it('pairs pptx speaker notes through each slide relationship, not notes numbering', async () => {
     const { pptxMismatchedNotes } = await import('../../../../helpers/ooxml-fixture');
     const result = await extractPptx(pptxMismatchedNotes());
@@ -77,6 +87,19 @@ describe('OOXML extractors', () => {
     const text = result.chunks?.map((c) => c.text).join('\n') ?? '';
     expect(text).toMatch(/left[\t ]right/);
     expect(text).toMatch(/above\nbelow/);
+    expect(text).not.toContain('leftright');
+    expect(text).not.toContain('abovebelow');
+  });
+
+  it('keeps a tab and a line break once inside a docx table cell', async () => {
+    const { docxWithTabAndBreakInCell } = await import('../../../../helpers/ooxml-fixture');
+    const result = await extractDocx(docxWithTabAndBreakInCell());
+    const text = result.chunks?.map((c) => c.text).join('\n') ?? '';
+    expect(text).toMatch(/left\tright/);
+    expect(text).toMatch(/above/);
+    expect(text).toMatch(/below/);
+    expect(text.split('left\tright').length - 1).toBe(1);
+    expect(text).not.toMatch(/left\t\tright/);
     expect(text).not.toContain('leftright');
     expect(text).not.toContain('abovebelow');
   });
