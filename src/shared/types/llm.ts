@@ -21,7 +21,7 @@ export interface SourceBlock {
 /** A file (kind 'code'), a Claude Code session (kind 'history') or a project note (kind 'note'), split into blocks. */
 export interface SourceDocument {
   id: string;
-  kind: 'code' | 'history' | 'note';
+  kind: 'code' | 'history' | 'note' | 'document';
   title: string;
   blocks: SourceBlock[];
   /** Providers with prompt caching mark the request up to and including this document as a cache breakpoint. */

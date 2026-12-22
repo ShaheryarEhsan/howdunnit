@@ -5,6 +5,8 @@ import type { HistoryLink } from '../model/note';
 import type { DocKind, SearchHit } from '../types';
 import { excerptAround } from './excerpt';
 import { queryTerms } from './query';
+import { locatorLabelOf } from '../../../shared/locator-label';
+import { corpusRoleOf } from '../index/extract/role';
 
 /** Characters of block text sent with one question: about 10,000 tokens at ~4 characters per token (an estimate). */
 export const EVIDENCE_BUDGET_CHARS = 40_000;
@@ -43,6 +45,8 @@ const HISTORY_KINDS: ReadonlySet<DocKind> = new Set([
 export const EVIDENCE_KINDS: ReadonlySet<DocKind> = new Set([...CODE_KINDS, ...HISTORY_KINDS]);
 /** What an answer is given besides the pages of the project notes: the history and the decision records. Repository code is never sent with an answer. */
 export const ANSWER_KINDS: ReadonlySet<DocKind> = HISTORY_KINDS;
+/** Corpus answers are given the retrieved document passages. Repository code is never sent with a codebase answer. */
+export const CORPUS_ANSWER_KINDS: ReadonlySet<DocKind> = new Set(['doc-chunk']);
 
 export interface Evidence {
   documents: SourceDocument[];
@@ -72,6 +76,8 @@ export interface EvidenceOptions {
   commitFiles?(sha: string): string[];
   /** The code chunks next to a code hit (previous, then next, from the index). They are added after all hits, only while they fit. */
   neighbours?(hit: SearchHit): SearchHit[];
+  /** When set to a corpus type, document passages are packed as document references. */
+  projectType?: 'codebase' | 'research' | 'presentation' | 'documents';
   /**
    * History hits for a question that is not a "why" question (decision records first). Packed after everything else, in
    * documents of their own, within SUPPLEMENT_BUDGET_CHARS beyond the budget; they never displace a hit or a code block.
@@ -100,7 +106,7 @@ export const MAX_NOTE_HISTORY = 5;
 export const MAX_DECISION_SOURCES = 5;
 
 interface Candidate {
-  kind: 'code' | 'history' | 'note';
+  kind: 'code' | 'history' | 'note' | 'document';
   docTitle: string;
   text: string;
   sortKey: number;
@@ -125,6 +131,32 @@ function codeCandidate(hit: SearchHit, projectDir: string): Candidate | null {
     text: `[repo file] ${path} lines ${startLine}-${endLine}, modified ${date}\n${body}`,
     sortKey: startLine,
     ref: (blockId) => ({ kind: 'code', blockId, path, startLine, endLine, date }),
+  };
+}
+
+function documentRel(hit: SearchHit, projectDir: string): string | null {
+  if (!isAbsolute(hit.source)) {
+    const rel = hit.source.replaceAll('\\', '/');
+    if (rel === '' || rel === '..' || rel.startsWith('../') || rel.includes('/../')) return null;
+    return rel;
+  }
+  const rel = relative(projectDir, hit.source);
+  if (rel === '' || rel === '..' || rel.startsWith('..\\') || rel.startsWith('../') || isAbsolute(rel)) return null;
+  return rel.split('\\').join('/');
+}
+
+function documentCandidate(hit: SearchHit, projectDir: string): Candidate | null {
+  const path = documentRel(hit, projectDir);
+  if (!path) return null;
+  const locatorLabel = locatorLabelOf(hit.locator);
+  const draft = corpusRoleOf(path) === 'draft';
+  const date = day(hit.ts);
+  return {
+    kind: 'document',
+    docTitle: `${path} (${locatorLabel})`,
+    text: `[document] ${path} ${locatorLabel}, modified ${date}${draft ? ', draft' : ''}\n${hit.text}`,
+    sortKey: hit.id,
+    ref: (blockId) => ({ kind: 'document', blockId, path, locatorLabel }),
   };
 }
 
@@ -308,7 +340,10 @@ export function buildEvidence(hits: SearchHit[], o: EvidenceOptions): Evidence {
     return t;
   };
 
-  const groups = new Map<string, { kind: 'code' | 'history' | 'note'; title: string; items: Candidate[] }>();
+  const groups = new Map<
+    string,
+    { kind: 'code' | 'history' | 'note' | 'document'; title: string; items: Candidate[] }
+  >();
   let total = 0;
   const placed = new Set<string>();
   const placedTexts = new Set<string>();
@@ -324,20 +359,23 @@ export function buildEvidence(hits: SearchHit[], o: EvidenceOptions): Evidence {
     hit: SearchHit,
   ): { c: (Candidate & { group?: string }) | null; info: DecisionInfo | null | undefined } => {
     const info = hit.kind === 'decision' ? o.decision?.(hit.locator) : null;
-    const c: (Candidate & { group?: string }) | null = CODE_KINDS.has(hit.kind)
-      ? codeCandidate(hit, o.projectDir)
-      : hit.kind === 'decision'
-        ? info
-          ? decisionCandidate(hit, info)
-          : null
-        : HISTORY_KINDS.has(hit.kind)
-          ? historyCandidate(
-              hit,
-              () => titleOf(hit.source),
-              o.commitFiles,
-              () => o.sessionSource?.(hit.source),
-            )
-          : null;
+    const c: (Candidate & { group?: string }) | null =
+      hit.kind === 'doc-chunk'
+        ? documentCandidate(hit, o.projectDir)
+        : CODE_KINDS.has(hit.kind)
+          ? codeCandidate(hit, o.projectDir)
+          : hit.kind === 'decision'
+            ? info
+              ? decisionCandidate(hit, info)
+              : null
+            : HISTORY_KINDS.has(hit.kind)
+              ? historyCandidate(
+                  hit,
+                  () => titleOf(hit.source),
+                  o.commitFiles,
+                  () => o.sessionSource?.(hit.source),
+                )
+              : null;
     return { c, info };
   };
   for (const hit of hits) {

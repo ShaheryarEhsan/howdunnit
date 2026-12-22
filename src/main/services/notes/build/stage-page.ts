@@ -37,6 +37,7 @@ import {
   writeInstructions,
   writeMessage,
 } from '../../../brain/understand/prompts';
+import { profileOf, projectTypeOf } from '../../../../shared/project-profiles';
 import { savePageRun } from '../../../brain/understand/page-run';
 import {
   handedOf,
@@ -341,7 +342,10 @@ async function tracePage(
     return ctx.pageRuns.run(() =>
       runStage(ctx, {
         name: tr.name,
-        instructions: traceInstructions({ steps: TRACE_STEPS, notes: tr.notesCap }),
+        instructions:
+          projectTypeOf({ type: store.meta.get('project-type') }) === 'codebase'
+            ? traceInstructions({ steps: TRACE_STEPS, notes: tr.notesCap })
+            : profileOf(projectTypeOf({ type: store.meta.get('project-type') })).prompts.pageSystem,
         message: tr.message,
         tools,
         maxSteps: TRACE_STEPS,
@@ -407,7 +411,10 @@ async function writeFromNotes(
   return ctx.pageRuns.run(() =>
     runStage(ctx, {
       name: `${rec.stageName}:write`,
-      instructions: writeInstructions(),
+      instructions:
+        projectTypeOf({ type: ctx.store.meta.get('project-type') }) === 'codebase'
+          ? writeInstructions()
+          : profileOf(projectTypeOf({ type: ctx.store.meta.get('project-type') })).prompts.pageSystem,
       message,
       tools,
       maxSteps: WRITE_STEPS,
@@ -431,7 +438,10 @@ async function writeSingleRun(
   return ctx.pageRuns.run(() =>
     runStage(ctx, {
       name: rec.stageName,
-      instructions: pageInstructions(),
+      instructions:
+        projectTypeOf({ type: ctx.store.meta.get('project-type') }) === 'codebase'
+          ? pageInstructions()
+          : profileOf(projectTypeOf({ type: ctx.store.meta.get('project-type') })).prompts.pageSystem,
       message,
       tools,
       maxSteps: PAGE_STEPS,

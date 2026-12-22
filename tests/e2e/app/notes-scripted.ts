@@ -66,7 +66,12 @@ async function sourceFiles(
   signal: AbortSignal | undefined,
 ): Promise<string[]> {
   const listed = String((await tools.list_tree?.execute({ dir: 'src' }, { signal })) ?? '');
-  return [...new Set([...listed.matchAll(/([\w.-]+\.(?:ts|js|py))/g)].map((m) => `src/${m[1]}`))];
+  const code = [...new Set([...listed.matchAll(/([\w.-]+\.(?:ts|js|py))/g)].map((m) => `src/${m[1]}`))];
+  if (code.length > 0) return code;
+  const root = String((await tools.list_tree?.execute({}, { signal })) ?? '');
+  return [
+    ...new Set([...root.matchAll(/([\w./-]+\.(?:md|txt|csv|tsv|tex|bib|pdf|docx|pptx|xlsx))/gi)].map((m) => m[1])),
+  ];
 }
 
 const genericTitle = (file: string): string => file.replace(/^src\//, '').replace(/\.\w+$/, '');

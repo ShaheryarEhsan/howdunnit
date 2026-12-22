@@ -24,6 +24,7 @@ import { writeTopicPage } from './stage-page';
 import { writeSettingsPage } from './stage-settings';
 import { runSystemStage } from './stage-system';
 import type { BuildContext, BuildResult, StopReason, NotesBuildDeps } from './types';
+import { profileOf, projectTypeOf } from '../../../../shared/project-profiles';
 
 export { PAGE_CONCURRENCY } from './page-pool';
 export { MAX_STEP_OUTPUT_TOKENS } from './context';
@@ -134,11 +135,13 @@ export async function buildNotes(deps: NotesBuildDeps): Promise<BuildResult> {
   if (!('run' in s)) return s;
   const { run, bc } = s;
   try {
+    const profile = profileOf(projectTypeOf({ type: run.store.meta.get('project-type') }));
+    const stages = new Set(profile.buildStages);
     // (1) The map: the planner runs on a first build, and on later ones only for important files that appeared since.
-    const planned = await runMapStage(run, buildMapDigest(run.store));
+    const planned = stages.has('map') ? await runMapStage(run, buildMapDigest(run.store)) : 'stored';
     // (2) Decisions: the mining pass reads code comments and commit messages, the pieces that touch the most important topics first; its
     // spend counts toward the build's. It runs whether or not the map stage ended with a map. Conversations and memory notes come after ready.
-    const decisions = await readHistory(run, 'decisions', FIRST_PASS_KINDS);
+    const decisions = stages.has('decisions') ? await readHistory(run, 'decisions', FIRST_PASS_KINDS) : null;
     if (decisions && decisions.steps > 0) run.reading.decisions = decisions;
     // A stop that came up during the map or the history reading (consent, provider, key, meeting, cancel) is the answer, even
     // when it made the planner fail: a build that was stopped did not fail.
@@ -164,7 +167,7 @@ export async function buildNotes(deps: NotesBuildDeps): Promise<BuildResult> {
       const keptStale = fit.kept.filter((j) => j.topic?.status === 'stale').length;
       if (run.refresh) run.refresh = keptStale > 0 ? { ...run.refresh, total: keptStale } : null;
     }
-    if (queue.length > 0) {
+    if (stages.has('pages') && queue.length > 0) {
       run.enter('pages', queue.length);
       const t0 = Date.now();
       const pool = await writePages(run, queue);
@@ -173,7 +176,7 @@ export async function buildNotes(deps: NotesBuildDeps): Promise<BuildResult> {
       if (pool.stop) return run.ended(pool.stop);
     }
     // (4) The system page; then the project is ready.
-    const systemStop = await runSystemStage(run);
+    const systemStop = stages.has('system') ? await runSystemStage(run) : null;
     if (systemStop) return run.ended(systemStop);
     run.reachReady();
     // A stop that came up since the last stage (a meeting, a key or provider change, consent withdrawn) is the answer, not a finished build.
@@ -181,7 +184,7 @@ export async function buildNotes(deps: NotesBuildDeps): Promise<BuildResult> {
     if (beforeHistory) return run.ended(beforeHistory);
     // (5) History: conversations and memory notes, after the project is ready. No page is rewritten because of what it adds. A provider
     // that gave no answer for TEMPORARY_GIVE_UP_MS in the first pass is not asked again for another TEMPORARY_GIVE_UP_MS: the next build reads what is left.
-    if (!run.reading.busy) {
+    if (stages.has('history') && profile.includeDevHistory && !run.reading.busy) {
       const stats = await readHistory(run, 'history', LATER_PASS_KINDS);
       if (stats && stats.steps > 0) run.reading.history = stats;
       const late = bc.checkStop();

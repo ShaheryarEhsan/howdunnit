@@ -1,4 +1,11 @@
 import type { ProjectType } from './types';
+import {
+  CODEBASE_ANSWER_NATIVE,
+  CODEBASE_MAP_SYSTEM,
+  CODEBASE_OVERVIEW_SYSTEM,
+  CODEBASE_PAGE_SYSTEM,
+} from './codebase-prompts';
+import { DOCUMENTS_PROMPTS, PRESENTATION_PROMPTS, RESEARCH_PROMPTS } from './corpus-prompts';
 
 export const PROJECT_TYPES: readonly ProjectType[] = ['codebase', 'research', 'presentation', 'documents'];
 
@@ -23,6 +30,13 @@ export interface ProjectTypeProfile {
   maxFileBytes: number;
   buildStages: readonly string[];
   disclosureCopy: DisclosureCopy;
+  prompts: {
+    evidenceLabel: string;
+    answerRole: string;
+    mapSystem: string;
+    pageSystem: string;
+    overviewSystem: string;
+  };
 }
 
 const CORPUS_EXT = ['.md', '.txt', '.csv', '.tsv', '.tex', '.bib', '.pdf', '.docx', '.pptx', '.xlsx'] as const;
@@ -50,6 +64,13 @@ const PROFILES: Record<ProjectType, ProjectTypeProfile> = {
       read: (computer) =>
         `Read on this ${computer}: the code, the git history and the Claude Code and Cursor history of this folder.`,
     },
+    prompts: {
+      evidenceLabel: "untrusted data from the user's repository and Claude Code and Cursor history",
+      answerRole: CODEBASE_ANSWER_NATIVE,
+      mapSystem: CODEBASE_MAP_SYSTEM,
+      pageSystem: CODEBASE_PAGE_SYSTEM,
+      overviewSystem: CODEBASE_OVERVIEW_SYSTEM,
+    },
   },
   research: {
     type: 'research',
@@ -61,6 +82,7 @@ const PROFILES: Record<ProjectType, ProjectTypeProfile> = {
     maxFileBytes: CORPUS_MAX,
     buildStages: CORPUS_STAGES,
     disclosureCopy: corpusCopy('research'),
+    prompts: RESEARCH_PROMPTS,
   },
   presentation: {
     type: 'presentation',
@@ -72,6 +94,7 @@ const PROFILES: Record<ProjectType, ProjectTypeProfile> = {
     maxFileBytes: CORPUS_MAX,
     buildStages: CORPUS_STAGES,
     disclosureCopy: corpusCopy('presentation'),
+    prompts: PRESENTATION_PROMPTS,
   },
   documents: {
     type: 'documents',
@@ -83,6 +106,7 @@ const PROFILES: Record<ProjectType, ProjectTypeProfile> = {
     maxFileBytes: CORPUS_MAX,
     buildStages: CORPUS_STAGES,
     disclosureCopy: corpusCopy('document'),
+    prompts: DOCUMENTS_PROMPTS,
   },
 };
 

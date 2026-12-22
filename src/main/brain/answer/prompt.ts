@@ -8,6 +8,8 @@ import {
 import type { LlmRequest } from '../../../shared/types';
 import { SPOKEN_TARGET, answerShape } from './shape';
 import type { Evidence } from '../retrieve/evidence';
+import { profileOf, projectTypeOf } from '../../../shared/project-profiles';
+import type { ProjectType } from '../../../shared/types';
 
 /**
  * How long the cached part of a meeting answer is kept. The provider's default of five minutes is shorter than the gaps between questions in
@@ -75,6 +77,18 @@ export interface AnswerRequestOptions {
   written?: boolean;
   /** Titles of the topics active in the meeting, most relevant first. Used only for a meeting question. */
   likelyAbout?: readonly string[];
+  /** The folder's project type. Absent or codebase keeps the original briefs byte for byte. */
+  projectType?: ProjectType;
+}
+
+function corpusRules(type: ProjectType, nativeCitations: boolean): string {
+  const role = profileOf(type).prompts.answerRole;
+  const cite = nativeCitations
+    ? 'The sources you use are attached to your answer automatically, so you write no labels yourself.'
+    : 'The app shows the listener where each part of your answer comes from by reading labels in your text, so put the label of the block a claim comes from right after the claim, such as [S2], using only labels that appear in what you were given. The labels are shown, not read aloud.';
+  return `${role}
+
+${cite}`;
 }
 
 const NL = '\n';
@@ -129,7 +143,9 @@ export function buildAnswerRequest(o: AnswerRequestOptions): LlmRequest {
   const meeting = o.heard !== undefined;
   // A meeting request never becomes a typed question: its `question` is speech. askQuestion refuses earlier; this is the backstop.
   if (meeting && !hasHeardText(o.heard!)) throw new Error('A meeting request needs heard text.');
-  const base = o.nativeCitations ? RULES_NATIVE : RULES_LABELLED;
+  const type = projectTypeOf({ type: o.projectType });
+  const base =
+    type === 'codebase' ? (o.nativeCitations ? RULES_NATIVE : RULES_LABELLED) : corpusRules(type, o.nativeCitations);
   return {
     system: [{ text: meeting ? `${base}${NL}${NL}${RULES_MEETING}` : base, cacheable: true }],
     documents: o.evidence.documents,

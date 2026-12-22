@@ -3,6 +3,7 @@ import { parseCommitHead } from '../index/commit-branch';
 import type { Store } from '../index/store';
 import {
   ANSWER_KINDS,
+  CORPUS_ANSWER_KINDS,
   MAX_DECISION_SOURCES,
   MAX_HITS,
   buildEvidence,
@@ -17,6 +18,7 @@ import { commentHoldsQuote, parseCodeRef, scanOptionsOf } from '../understand/co
 import { decidedDay } from '../understand/decisions';
 import type { HistoryLink } from '../model/note';
 import { buildAnswerRequest, cleanTitle } from './prompt';
+import { profileOf, projectTypeOf } from '../../../shared/project-profiles';
 
 const LABEL_CHARS = 100;
 /** The most characters of a record's commented lines shown as a code block. */
@@ -174,6 +176,9 @@ export function prepareAsk(
     notes?: { workingContext?: readonly string[]; semantic?: readonly string[]; semanticSections?: readonly string[] };
   },
 ): PreparedAsk {
+  const projectType = projectTypeOf({ type: store.meta.get('project-type') });
+  const corpus = profileOf(projectType).ingestionMode === 'corpus';
+  const answerKinds = corpus ? CORPUS_ANSWER_KINDS : ANSWER_KINDS;
   let evidence: Evidence;
   let hits: SearchHit[];
   let supplement: SearchHit[];
@@ -185,7 +190,7 @@ export function prepareAsk(
     noteChars: 0,
   };
   if (o.notes) {
-    const found = lookupNotes(store, o.question, { kinds: ANSWER_KINDS, k: MAX_HITS, ...o.notes });
+    const found = lookupNotes(store, o.question, { kinds: answerKinds, k: MAX_HITS, ...o.notes });
     hits = found.hits;
     supplement = found.supplement;
     topicIds = found.topicIds;
@@ -213,10 +218,11 @@ export function prepareAsk(
           notes: { system: found.system, features: found.features, perQuestion: found.perQuestion },
           supplement: found.supplement,
           question: o.question,
+          projectType,
         });
   } else {
-    hits = retrieve(store, o.question, MAX_HITS, { kinds: ANSWER_KINDS });
-    supplement = historySupplement(store, o.question, ANSWER_KINDS);
+    hits = retrieve(store, o.question, MAX_HITS, { kinds: answerKinds });
+    supplement = historySupplement(store, o.question, answerKinds);
     evidence = buildEvidence(hits, {
       projectDir: o.projectDir,
       sessionTitle: (s) => store.docs.sessionTitle(s),
@@ -225,6 +231,7 @@ export function prepareAsk(
       commitFiles: commitFilesOf(store),
       supplement,
       question: o.question,
+      projectType,
     });
   }
   // Counted from the hits that were looked up; a hit the packaging left out for the budget still counts.
@@ -257,6 +264,7 @@ export function prepareAsk(
       heard: o.heard,
       written: o.written,
       likelyAbout,
+      projectType,
     }),
   };
 }

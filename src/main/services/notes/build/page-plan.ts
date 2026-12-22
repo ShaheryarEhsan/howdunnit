@@ -11,6 +11,7 @@ import { SYSTEM_FINAL_KEY } from './context';
 import type { PageJob } from './page-pool';
 import { writeSettingsPageRun } from './stage-settings';
 import { writeTopicPageRun } from './stage-page';
+import { profileOf, projectTypeOf } from '../../../../shared/project-profiles';
 
 /** Reasons for a stale page when none were saved: its linked files whose hash differs from the snapshot taken when it was written. */
 function changedFromSnapshot(store: Store, tree: NoteTree, id: string): string[] {
@@ -114,7 +115,9 @@ export function planPages(run: BuildRun): PagePlan | null {
   // page, when the map named settings files and it is missing or stale, is one more run of the same pool, queued after them.
   const settingsNode = tree.node('settings');
   const indexed = new Set(store.fileTable.fileIndexRows().map((r) => r.rel));
-  const needSettings = settingsFilesOf(store).some((rel) => indexed.has(rel)) && settingsNode?.status !== 'ok';
+  const corpus = profileOf(projectTypeOf({ type: store.meta.get('project-type') })).ingestionMode === 'corpus';
+  const needSettings =
+    !corpus && settingsFilesOf(store).some((rel) => indexed.has(rel)) && settingsNode?.status !== 'ok';
   const queue: PageJob[] = [
     ...live(store).filter((t) => t.status === 'stale'),
     ...live(store).filter((t) => t.status === 'planned' || t.status === 'failed'),
