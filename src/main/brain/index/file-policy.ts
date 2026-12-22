@@ -21,7 +21,11 @@ export type PolicySkip =
   | 'not-utf8'
   | 'too-large'
   | 'too-many-lines'
-  | 'secret-unclosed';
+  | 'secret-unclosed'
+  | 'corrupt'
+  | 'encrypted'
+  | 'timeout'
+  | 'unsafe-archive';
 
 export const WHOLE_READ_MAX = 1024 * 1024;
 export const WINDOW_READ_MAX = 8 * 1024 * 1024;
@@ -71,7 +75,8 @@ const TXT_CONFIG = /^(requirements|constraints)[\w.-]*\.txt$|^CMakeLists\.txt$/i
 
 export type PathSkipMode = 'code' | 'corpus';
 
-const CORPUS_EXT = /\.(md|txt|csv|tsv|tex|bib)$/i;
+const CORPUS_EXT = /\.(md|txt|csv|tsv|tex|bib|pdf|docx|pptx|xlsx)$/i;
+const OFFICE_EXT = /\.(pdf|docx|pptx|xlsx)$/i;
 
 /** The rules that need only the path. Null when the path may be indexed. */
 export function pathSkip(
@@ -83,7 +88,7 @@ export function pathSkip(
   if (mode === 'corpus') {
     if (!CORPUS_EXT.test(base)) return 'documentation';
   } else {
-    if (PROSE_EXT.test(base)) return 'documentation';
+    if (PROSE_EXT.test(base) || OFFICE_EXT.test(base)) return 'documentation';
     if (TXT_EXT.test(base) && !TXT_CONFIG.test(base)) return 'documentation';
   }
   const dirs = rel.split('/').slice(0, -1);

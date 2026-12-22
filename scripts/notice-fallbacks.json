@@ -35,5 +35,13 @@
     "holder": "Microsoft Corporation",
     "reason": "Ships no licence file; package.json declares MIT. The upstream repository (microsoft/onnxruntime) is MIT licensed, copyright Microsoft Corporation.",
     "approved": "2026-11-13"
+  },
+  {
+    "name": "saxes",
+    "version": "6.0.0",
+    "license": "ISC",
+    "holder": "Louis-Dominique Dubeau",
+    "reason": "Ships no licence file; package.json declares ISC.",
+    "approved": "2026-12-22"
   }
 ]

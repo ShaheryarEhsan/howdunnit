@@ -6,6 +6,8 @@ import { fakeGit } from '../../../helpers/fake-git';
 import { Store } from '../../../../src/main/brain/index/store';
 import { syncProject } from '../../../../src/main/brain/sync-project';
 import { EXTRACTED_TEXT_MAX } from '../../../../src/main/brain/index/extract/limits';
+import { docxBuffer, pptxBuffer, xlsxBuffer } from '../../../helpers/ooxml-fixture';
+import { pdfWithText } from '../../../helpers/pdf-fixture';
 
 const sync = (project: string, db: string, type: 'research' | 'presentation' | 'documents' | 'codebase' = 'research') =>
   syncProject({
@@ -120,15 +122,44 @@ describe('corpus indexing', () => {
     }
   });
 
+  it('indexes pptx, docx, xlsx and pdf for a corpus project', async () => {
+    const base = tempDir('corpus-office-');
+    const project = join(base, 'docs');
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, 'deck.pptx'), pptxBuffer({ slides: ['Deck claim'], notes: ['Note claim'] }));
+    writeFileSync(join(project, 'memo.docx'), docxBuffer({ heading: 'Scope', paragraphs: ['Memo body text'] }));
+    writeFileSync(join(project, 'table.xlsx'), xlsxBuffer({ sheetName: 'Data', rows: [['item'], ['pear']] }));
+    writeFileSync(join(project, 'paper.pdf'), pdfWithText(['Pdf body text']));
+    const db = join(base, 'i.db');
+    await sync(project, db, 'documents');
+    const store = new Store(db);
+    try {
+      expect(store.docs.search('Deck', 5, ['doc-chunk']).some((d) => d.locator === 'slide:1')).toBe(true);
+      expect(store.docs.search('Memo', 5, ['doc-chunk']).length).toBeGreaterThan(0);
+      expect(store.docs.search('pear', 5, ['doc-chunk']).length).toBeGreaterThan(0);
+      expect(store.docs.search('Pdf', 5, ['doc-chunk']).some((d) => d.locator === 'page:1')).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
   it('still indexes a codebase project as code and skips markdown documentation', async () => {
     const base = tempDir('corpus-code-');
     const project = join(base, 'app');
     mkdirSync(join(project, 'src'), { recursive: true });
     writeFileSync(join(project, 'README.md'), '# App\n');
     writeFileSync(join(project, 'src', 'a.ts'), 'export const a = 1;\n');
+    writeFileSync(join(project, 'paper.pdf'), pdfWithText(['Should stay unread']));
+    writeFileSync(join(project, 'memo.docx'), docxBuffer({ heading: 'Hidden', paragraphs: ['Office unread'] }));
     const db = join(base, 'i.db');
     const coverage = await sync(project, db, 'codebase');
     expect(coverage.repo.skipped.documentation ?? 0).toBeGreaterThan(0);
+    const codeStore = new Store(db);
+    try {
+      expect(codeStore.docs.search('unread', 5).length).toBe(0);
+    } finally {
+      codeStore.close();
+    }
     const store = new Store(db);
     try {
       expect(store.meta.get('project-type')).toBe('codebase');

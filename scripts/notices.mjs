@@ -50,12 +50,21 @@ function parsePackages(json) {
 const productionPackages = (root) => parsePackages(npmTree(root));
 
 function licenceTexts(dir) {
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((d) => d.isFile() && (LICENCE_FILE.test(d.name) || NOTICE_FILE.test(d.name)))
-    .map((d) => d.name)
-    .sort()
-    .map((name) => ({ name, text: readFileSync(join(dir, name), 'utf8').trim(), notice: NOTICE_FILE.test(name) }))
-    .filter((f) => f.text);
+  const from = (folder, prefix = '') =>
+    existsSync(folder)
+      ? readdirSync(folder, { withFileTypes: true })
+          .filter((d) => d.isFile() && (LICENCE_FILE.test(d.name) || NOTICE_FILE.test(d.name)))
+          .map((d) => d.name)
+          .sort()
+          .map((name) => ({
+            name: prefix + name,
+            text: readFileSync(join(folder, name), 'utf8').trim(),
+            notice: NOTICE_FILE.test(name),
+          }))
+          .filter((f) => f.text)
+      : [];
+  // unpdf ships PDF.js and its decoder licences under dist/licenses, not at the package root.
+  return [...from(dir), ...from(join(dir, 'dist', 'licenses'), 'dist/licenses/')];
 }
 
 const MIT_TEXT = (holder) => `MIT License
@@ -79,6 +88,22 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
+
+const ISC_TEXT = (holder) => `ISC License
+
+Copyright (c) ${holder}
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.`;
 
 const APACHE_TEXT = `Apache License
                            Version 2.0, January 2004
@@ -281,8 +306,9 @@ function fallbackText(key, fallback, manifest) {
     return `${holder ? `Copyright (c) ${holder}` : missing}
 
 ${APACHE_TEXT}`;
+  if (fallback.license === 'ISC') return ISC_TEXT(holder || missing);
   throw new Error(
-    `Fallback for ${key} names licence ${fallback.license}, which has no vendored text (MIT and Apache-2.0 only)`,
+    `Fallback for ${key} names licence ${fallback.license}, which has no vendored text (MIT, Apache-2.0 and ISC only)`,
   );
 }
 

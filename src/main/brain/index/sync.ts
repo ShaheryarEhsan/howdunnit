@@ -12,7 +12,8 @@ import { chunkLines } from './chunks';
 import { langOf, roleOf } from './facts';
 import { indexRepoFile, pathTokens } from './repo-index';
 import { contentSkip, HEAD_BYTES, WHOLE_READ_MAX, WINDOW_READ_MAX, type PolicySkip } from './file-policy';
-import { corpusRoleOf, extractCorpusFile } from './extract';
+import { corpusRoleOf, extractCorpusBuffer, extractCorpusFile, isOfficeOrPdf } from './extract';
+import type { ExtractSkip } from './extract/result';
 import { profileOf, projectTypeOf } from '../../../shared/project-profiles';
 import { pathVerdicts } from './path-policy';
 import { addSkipExample, isBinary, listRepoFiles, userExcluder, type RepoFile } from './repo';
@@ -340,7 +341,17 @@ async function spellings(paths: string[]): Promise<string[]> {
   return [...out.values()];
 }
 
-const CONTENT_SKIPS: PolicySkip[] = ['generated', 'minified', 'not-utf8', 'too-many-lines', 'secret-unclosed'];
+const CONTENT_SKIPS: PolicySkip[] = [
+  'generated',
+  'minified',
+  'not-utf8',
+  'too-many-lines',
+  'secret-unclosed',
+  'corrupt',
+  'encrypted',
+  'timeout',
+  'unsafe-archive',
+];
 const contentReason = (info: string | undefined): PolicySkip | undefined =>
   CONTENT_SKIPS.find((r) => info?.includes(`"${r}"`));
 
@@ -348,7 +359,7 @@ const contentReason = (info: string | undefined): PolicySkip | undefined =>
 export async function storeRepoFile(
   store: Store,
   f: RepoFile,
-): Promise<'text' | 'binary' | 'blank' | 'too-large' | PolicySkip> {
+): Promise<'text' | 'binary' | 'blank' | 'too-large' | PolicySkip | ExtractSkip> {
   // The hash is null for a file that is not indexed: the change log then reads it as gone.
   const put = (info: string, hash: string | null = null): void =>
     store.files.putRepoFile(
@@ -356,7 +367,7 @@ export async function storeRepoFile(
       f.rel,
       hash,
     );
-  const skip = <T extends 'binary' | 'too-large' | PolicySkip>(why: T): T => {
+  const skip = <T extends 'binary' | 'too-large' | PolicySkip | ExtractSkip>(why: T): T => {
     store.docs.deleteSource(f.abs);
     store.docs.deleteSource(f.rel);
     store.fileTable.deleteFileIndex(f.abs);
@@ -390,6 +401,7 @@ export async function storeRepoFile(
   } finally {
     await fh.close();
   }
+  if (f.corpus && isOfficeOrPdf(f.rel)) return storeBinaryCorpusFile(store, f, buf, skip, put);
   if (isBinary(buf)) return skip('binary');
   const head = buf.subarray(0, HEAD_BYTES);
   let content = contentSkip(f.rel, head, !windowed && buf.length <= HEAD_BYTES);
@@ -449,6 +461,58 @@ async function storeCorpusFile(
     imports: [],
   });
   put(JSON.stringify({ corpusRole: role }), bodies.map((d) => d.text).join('\n'));
+  return 'text';
+}
+
+/** Extract a PDF or Office file, redact every string, then store. A failure is a typed skip. */
+async function storeBinaryCorpusFile(
+  store: Store,
+  f: RepoFile,
+  buf: Buffer,
+  skip: <T extends 'binary' | 'too-large' | PolicySkip | ExtractSkip>(why: T) => T,
+  put: (info: string, hash?: string | null) => void,
+): Promise<'text' | 'blank' | PolicySkip | ExtractSkip> {
+  const extracted = await extractCorpusBuffer(f.rel, buf);
+  if (extracted.skip) return skip(extracted.skip);
+  const chunks = extracted.chunks ?? [];
+  if (chunks.length === 0) {
+    store.docs.deleteSource(f.rel);
+    store.fileTable.deleteFileIndex(f.abs);
+    put(JSON.stringify({ skipped: 'blank', pagesWithoutText: extracted.pagesWithoutText ?? 0 }));
+    return 'blank';
+  }
+  const role = corpusRoleOf(f.rel);
+  const headings = await redactTexts(chunks.map((c) => c.locator));
+  const bodies = await redactDocs(
+    chunks.map((c, i) => ({
+      kind: 'doc-chunk' as const,
+      source: f.rel,
+      locator: headings[i] ?? c.locator,
+      ts: f.mtimeMs,
+      text: c.text,
+    })),
+  );
+  store.docs.replaceSource(f.rel, bodies);
+  store.fileTable.replaceFileIndex({
+    path: f.abs,
+    rel: f.rel,
+    lang: (f.rel.split('.').pop() ?? 'text').toLowerCase(),
+    role: 'other',
+    method: 'none',
+    lines: bodies.length,
+    pathTokens: f.rel,
+    symbolTokens: role,
+    symbols: [],
+    imports: [],
+  });
+  put(
+    JSON.stringify({
+      corpusRole: role,
+      ...(extracted.pagesWithoutText ? { pagesWithoutText: extracted.pagesWithoutText } : {}),
+      ...(extracted.truncatedPages ? { truncatedPages: extracted.truncatedPages } : {}),
+    }),
+    bodies.map((d) => d.text).join('\n'),
+  );
   return 'text';
 }
 

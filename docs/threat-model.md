@@ -28,7 +28,7 @@ Check this page whenever a data flow, window, IPC channel, network destination o
 
 ## Threats and controls
 
-The ids T1 to T37 are stable: code comments and tests cite them. Each entry gives the threat, its controls and where they are enforced.
+The ids T1 to T39 are stable: code comments and tests cite them. Each entry gives the threat, its controls and where they are enforced.
 
 ### T1. A key reaches a page, a log or plain text on disk
 
@@ -313,6 +313,24 @@ Enforced in `src/main/ipc/account.ts`, `src/shared/ipc-contract.ts` and `Account
 In a Store build, a finished answer can be rated up or down, from the main window or the meeting bar. The rating goes to the account server with that answer's question and text, so a compromised page could try to send other text, such as notes, transcript or file contents, or rate answers it never showed. `answer:feedback` takes exactly two arguments: an answer id (a lowercase UUID) and `up` or `down`, and no text. Main keeps the last 50 finished answers of this run in memory only, each under an id it made itself, and sends only the question, answer, model and time it recorded for that id; an unknown or forgotten id is refused, and signing out or changing the account forgets them all. A page can therefore send only text main produced and already showed, and only for answers still held. The request goes to the fixed account host (T3) with the session token (T35), and nothing is logged. The server keeps a rated question and answer for 90 days. The channel is registered only in a Store build; the GitHub build has no handler.
 
 Enforced in `src/main/ipc/feedback.ts`, `src/main/services/feedback/answer-log.ts`, `src/main/services/account/feedback-client.ts` and `src/shared/ipc-contract.ts`.
+
+### T39. A crafted document exhausts memory, CPU, or disk, or triggers XXE / zip-slip / active content during extraction
+
+A Research, Presentation or Documents project reads Office Open XML (`.docx`, `.pptx`, `.xlsx`) and PDF files. Those files are untrusted archives and parsers. A crafted file could inflate without bound, walk out of the archive with a `..` entry, load an external XML entity, run a macro, follow an external relationship, or hang the indexer.
+
+Controls, all in the indexing worker:
+
+- A corpus file larger than 25 MiB (`MAX_CORPUS_FILE_BYTES`) is skipped as `too-large` and never opened for extraction.
+- An OOXML archive is read with `yauzl`. At most 500 entries are scanned. Only the XML parts the extractor needs are inflated; media, `vbaProject.bin`, embedded OLE objects and relationships with `TargetMode="External"` are ignored.
+- Zip-slip: an entry name that contains `..`, a leading `/` or `\`, a drive letter, or a NUL byte is rejected and the file is skipped as `unsafe-archive`. Nothing is written outside the index.
+- Inflated size is counted from the bytes actually produced, never from the ZIP header `uncompressedSize`. Inflation of one XML entry stops at 5 MiB, of one archive at 20 MiB, and a compression ratio above 100:1 after the first 64 KiB aborts the file as `unsafe-archive`.
+- XML is parsed with streaming `saxes` (`xmlns: false`). Any `doctype` event aborts at once: no DTD, no XXE, no Billion Laughs. Element depth is capped at 64. Extracted text per file is capped at 512 KiB.
+- PDF extraction uses `unpdf` with JavaScript, external fonts, network and rendering disabled. At most 300 pages are read; further pages are left unread and named in coverage. Extraction of one PDF is aborted after 15 seconds. Image-only pages with no text layer are counted, not treated as a crash.
+- Extractors do not throw out to the worker. A corrupt, encrypted, oversized, timed-out or unsafe file is recorded under a typed skip reason (`corrupt`, `encrypted`, `too-large`, `timeout`, `unsafe-archive`) in the coverage summary.
+- Every extracted string (body, heading, sheet name, speaker note) is redacted before it is stored (T9).
+- A Codebase project still skips PDF and Office files.
+
+Enforced in `src/main/brain/index/extract/ooxml-zip.ts`, `src/main/brain/index/extract/pdf.ts`, `src/main/brain/index/extract/docx.ts`, `src/main/brain/index/extract/pptx.ts`, `src/main/brain/index/extract/xlsx.ts`, `src/main/brain/index/file-policy.ts` and `src/main/brain/index/sync.ts`; checked by the corpus extractor tests, the adversarial archive tests, `tests/main/brain/sync-leaks.test.ts` and `tests/built/corpus-worker.test.ts`.
 
 ## Out of scope
 

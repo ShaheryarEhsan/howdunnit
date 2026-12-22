@@ -25,7 +25,7 @@ export interface ProjectTypeProfile {
   disclosureCopy: DisclosureCopy;
 }
 
-const CORPUS_EXT = ['.md', '.txt', '.csv', '.tsv', '.tex', '.bib'] as const;
+const CORPUS_EXT = ['.md', '.txt', '.csv', '.tsv', '.tex', '.bib', '.pdf', '.docx', '.pptx', '.xlsx'] as const;
 const CORPUS_MAX = 25 * 1024 * 1024;
 const CODE_MAX = 8 * 1024 * 1024;
 const CORPUS_STAGES = ['map', 'pages', 'system'] as const;

@@ -25,7 +25,9 @@ describe('project type profiles', () => {
       expect(p.ingestionMode).toBe('corpus');
       expect(p.includeDevHistory).toBe(false);
       expect(p.maxFileBytes).toBe(25 * 1024 * 1024);
-      expect(p.extensions).toEqual(expect.arrayContaining(['.md', '.txt', '.csv', '.tsv', '.tex', '.bib']));
+      expect(p.extensions).toEqual(
+        expect.arrayContaining(['.md', '.txt', '.csv', '.tsv', '.tex', '.bib', '.pdf', '.docx', '.pptx', '.xlsx']),
+      );
       expect(p.buildStages).not.toEqual(expect.arrayContaining(['decisions', 'history', 'settings']));
     },
   );
