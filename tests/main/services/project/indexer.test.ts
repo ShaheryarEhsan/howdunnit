@@ -34,7 +34,10 @@ describe('startIndex', () => {
     const w = new FakeWorker();
     const { result, spawned } = await start(w);
     expect(spawned).toEqual([
-      ['C:\\app\\out\\main\\brain-worker.js', { projectDir: 'C:\\work\\example', dbPath: 'C:\\data\\abc123.db' }],
+      [
+        'C:\\app\\out\\main\\brain-worker.js',
+        { projectDir: 'C:\\work\\example', dbPath: 'C:\\data\\abc123.db', projectType: 'codebase' },
+      ],
     ]);
     w.emit('message', { type: 'done', summary });
     await expect(result).resolves.toBe(summary);

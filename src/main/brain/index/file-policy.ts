@@ -69,11 +69,23 @@ const PROSE_EXT = /\.(md|mdx|markdown|rst|adoc)$/i;
 const TXT_EXT = /\.txt$/i;
 const TXT_CONFIG = /^(requirements|constraints)[\w.-]*\.txt$|^CMakeLists\.txt$/i;
 
+export type PathSkipMode = 'code' | 'corpus';
+
+const CORPUS_EXT = /\.(md|txt|csv|tsv|tex|bib)$/i;
+
 /** The rules that need only the path. Null when the path may be indexed. */
-export function pathSkip(rel: string, isOutputDir?: (dirRel: string) => boolean): PolicySkip | null {
+export function pathSkip(
+  rel: string,
+  isOutputDir?: (dirRel: string) => boolean,
+  mode: PathSkipMode = 'code',
+): PolicySkip | null {
   const base = rel.split('/').pop() ?? rel;
-  if (PROSE_EXT.test(base)) return 'documentation';
-  if (TXT_EXT.test(base) && !TXT_CONFIG.test(base)) return 'documentation';
+  if (mode === 'corpus') {
+    if (!CORPUS_EXT.test(base)) return 'documentation';
+  } else {
+    if (PROSE_EXT.test(base)) return 'documentation';
+    if (TXT_EXT.test(base) && !TXT_CONFIG.test(base)) return 'documentation';
+  }
   const dirs = rel.split('/').slice(0, -1);
   if (dirs.some((d) => DEPENDENCY_DIRS.has(d))) return 'dependency';
   // A folder named like build output is output only when the caller says it is (its manifests, the project's ignore rules); with no caller, by name.

@@ -29,6 +29,7 @@ import type {
   NotesStatus,
   PrepareDisclosure,
   ProjectInfo,
+  ProjectType,
   ProviderInfo,
   SttProviderInfo,
   Reference,
@@ -59,7 +60,7 @@ const api = {
   providerVerify: (kind: 'llm' | 'stt', providerId: string): Promise<VerifyResult> =>
     ipcRenderer.invoke(IPC.providerVerify, kind, providerId),
 
-  projectPick: (): Promise<ProjectInfo | null> => ipcRenderer.invoke(IPC.projectPick),
+  projectPick: (type?: ProjectType): Promise<ProjectInfo | null> => ipcRenderer.invoke(IPC.projectPick, type),
   projectDisclosure: (id: string): Promise<PrepareDisclosure> => ipcRenderer.invoke(IPC.projectDisclosure, id),
   projectPrepare: (req: { projectId: string; fingerprint: string }): Promise<PrepareOutcome> =>
     ipcRenderer.invoke(IPC.projectPrepare, req),

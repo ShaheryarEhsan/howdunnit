@@ -14,7 +14,7 @@ import {
   STOP_WORK_FIRST,
 } from '../services/project/projects';
 import { notesModelFor } from '../../shared/models';
-import type { IndexProgress, PrepareDisclosure, ProjectInfo, Settings } from '../../shared/types';
+import type { IndexProgress, PrepareDisclosure, ProjectInfo, ProjectType, Settings } from '../../shared/types';
 import { pricingOf, type Pricing } from '../services/llm/prices';
 import { getLlmProvider } from '../services/llm/registry';
 import {
@@ -190,6 +190,7 @@ export function registerProjectPrepareIpc(deps: PrepareDeps = realPrepare()): vo
       pricing: deps.pricing(llm),
       ...(llm.baseURL ? { endpoint: llm.baseURL } : {}),
       notes: deps.notes.status(id),
+      projectType: getProject(id)?.type,
     });
   });
   handle(IPC.projectPrepare, INVOKE_ARGS[IPC.projectPrepare], async (event, req): Promise<PrepareOutcome> => {
@@ -248,11 +249,11 @@ export function registerProjectCatchUpIpc(deps: CatchUpIpcDeps = realCatchUpIpc(
 
 /** Adding a folder: main window only. It adds the project to the list and makes it active; it reads nothing and sends nothing. */
 export function registerProjectPickIpc(
-  pick: (parent: BrowserWindow | null) => Promise<unknown> = (parent) =>
-    pickProject(parent, serviceOverrides().pickFolder),
+  pick: (parent: BrowserWindow | null, type?: ProjectType) => Promise<unknown> = (parent, type) =>
+    pickProject(parent, serviceOverrides().pickFolder, type ?? 'codebase'),
 ): void {
-  handle(IPC.projectPick, INVOKE_ARGS[IPC.projectPick], (event) => {
-    return pick(BrowserWindow.fromWebContents(event.sender));
+  handle(IPC.projectPick, INVOKE_ARGS[IPC.projectPick], (event, type) => {
+    return pick(BrowserWindow.fromWebContents(event.sender), type ?? 'codebase');
   });
 }
 

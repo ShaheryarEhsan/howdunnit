@@ -1,5 +1,8 @@
 // A project, its index and its notes, as the windows see them.
 
+/** The kind of folder the user connected. Omitted on disk means a codebase, which is how every earlier project behaved. */
+export type ProjectType = 'codebase' | 'research' | 'presentation' | 'documents';
+
 export interface SyncProgress {
   phase: 'code' | 'git' | 'history' | 'memory';
   done?: number;
@@ -49,6 +52,12 @@ export interface CoverageSummary {
   /** False when no Claude Code sessions or memory notes were found: answers rely on code only. */
   historyAvailable: boolean;
   sessionsNotUsed: number;
+  /** The project type this summary was built for. Absent on a summary stored before types existed: treated as codebase. */
+  projectType?: ProjectType;
+  /** Indexed corpus documents. Absent for a codebase. */
+  documentFiles?: number;
+  /** Extensions of the indexed corpus documents, such as `.md`. Absent for a codebase. */
+  documentFormats?: string[];
   /** Chats whose text could not be read this time. Absent on a summary stored before this was counted. */
   unreadableChats?: number;
   /** Fixed sentences to show once, such as Cursor chats being read for the first time. Absent on an older summary. */
@@ -62,6 +71,8 @@ export interface ProjectInfo {
   id: string;
   name: string;
   path: string;
+  /** The kind of folder. Absent on a project stored before types existed: treated as codebase. */
+  type?: ProjectType;
   /** A finished index with a coverage summary. */
   indexed: boolean;
   /** The index file exists, finished or not (a cancelled or corrupt one can still be deleted). */
@@ -88,6 +99,10 @@ export interface NoteSummary {
 /** What the prepare sheet shows, written in main from the real provider and settings. The window never supplies any of it. */
 export interface PrepareDisclosure {
   projectName: string;
+  /** The kind of folder, so the sheet can name it. Absent means codebase. */
+  projectType?: ProjectType;
+  /** The type's label, written in main. */
+  projectTypeLabel?: string;
   providerId: string;
   providerName: string;
   /** Four sentences: what is read, where it goes, what stays, how secrets are handled. */

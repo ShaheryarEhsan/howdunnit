@@ -1,0 +1,23 @@
+import { describe, expect, it } from 'vitest';
+import { extractCsv } from '../../../../../src/main/brain/index/extract/csv';
+
+describe('csv extractor', () => {
+  it('parses headers and rows into sheet locators', () => {
+    const chunks = extractCsv('name,qty\napple,2\npear,3\n', 'stock.csv', ',');
+    expect(chunks.length).toBeGreaterThan(0);
+    expect(chunks[0]?.locator).toMatch(/^sheet:stock\.csv:\d+-\d+$/);
+    expect(chunks[0]?.text).toContain('name');
+    expect(chunks[0]?.text).toContain('apple');
+  });
+
+  it('parses tsv the same way', () => {
+    const chunks = extractCsv('name\tqty\napple\t2\n', 'stock.tsv', '\t');
+    expect(chunks[0]?.locator).toMatch(/^sheet:stock\.tsv:/);
+    expect(chunks[0]?.text).toContain('apple');
+  });
+
+  it('is deterministic', () => {
+    const text = 'a,b\n1,2\n3,4\n';
+    expect(extractCsv(text, 'n.csv', ',')).toEqual(extractCsv(text, 'n.csv', ','));
+  });
+});

@@ -151,6 +151,19 @@ describe('no secret fragment reaches any table', () => {
     REAL_GIT_LIMIT,
   );
 
+  it('redacts secrets planted in corpus documents before they reach any table', async () => {
+    const base = tempDir('leak-corpus-');
+    const project = join(base, 'papers');
+    mkdirSync(project, { recursive: true });
+    const { slackToken, npmToken } = SECRET_SHAPES;
+    put(join(project, 'notes.md'), `# Setup\n\nThe token is ${slackToken}.\n`);
+    put(join(project, 'table.csv'), `name,key\nrow,${npmToken}\n`);
+    put(join(project, 'paper.tex'), `\\section{Keys}\napiKey = "${generic}"\n`);
+    const db = join(base, 'i.db');
+    await syncProject({ projectDir: project, dbPath: db, projectType: 'research' });
+    expectNoFragments(dumpAll(db));
+  });
+
   it('keeps line numbers exact when a redacted span crosses lines', async () => {
     const fx = createFixtureProject(tempDir('leak-lines-'));
     try {

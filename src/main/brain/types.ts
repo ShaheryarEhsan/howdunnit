@@ -1,7 +1,8 @@
 // Shared shapes for the project index ("brain"). Electron-free: runs in the
 // main process, in Vitest and in the CLI.
 
-export type DocKind = 'message' | 'action' | 'summary' | 'title' | 'memory' | 'code' | 'doc' | 'commit' | 'decision';
+export type DocKind =
+  'message' | 'action' | 'summary' | 'title' | 'memory' | 'code' | 'doc' | 'doc-chunk' | 'commit' | 'decision';
 
 /** The kinds that make up a Claude Code session (not memory notes, not commits). */
 export const SESSION_KINDS: readonly DocKind[] = ['message', 'action', 'summary', 'title'];
@@ -85,6 +86,10 @@ export interface Coverage {
   cursorNotice?: number;
   /** False when no Claude Code or Cursor sessions or memory were found: answers must rely on code only. */
   historyAvailable: boolean;
+  /** The type this sync ran as. Absent on coverage stored before types existed. */
+  projectType?: 'codebase' | 'research' | 'presentation' | 'documents';
+  documentFiles?: number;
+  documentFormats?: string[];
   /** Set when a history source could not be read this time; the index keeps what earlier runs found. */
   historyProblem?: string;
   /** Source id the problem belongs to (`cursor`, `claude-code`). The window sentence is chosen from this, not from the text. */

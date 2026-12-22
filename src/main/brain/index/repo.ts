@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { isBuildOutputDir, isReincluded, pathSkip, WINDOW_READ_MAX } from './file-policy';
+import { isBuildOutputDir, isReincluded, pathSkip, WINDOW_READ_MAX, type PathSkipMode } from './file-policy';
 import { attrRunnerOver, linguistMarks } from './gitattributes';
 import { GIT_LIST_MAX_BUFFER, runGit, SAFE_GIT, type GitRunner } from './git';
 import { isInside, selfAndAncestors } from './paths';
@@ -30,6 +30,9 @@ export interface RepoFile {
   mtimeMs: number;
   /** The user re-included this path (.gitattributes `-linguist-*` or a `!` pattern), so the generated and minified rules don't apply either. */
   reincluded?: boolean;
+  /** Corpus ingestion: extract text instead of parsing code. */
+  corpus?: boolean;
+  maxFileBytes?: number;
 }
 
 export const MAX_SKIP_EXAMPLES = 3;
@@ -155,6 +158,7 @@ export async function listRepoFiles(
   excludeGlobs: string[] = [],
   /** How git is run; the real git unless a test answers the calls itself. */
   git: GitRunner = runGit,
+  opts: { mode?: PathSkipMode; maxFileBytes?: number } = {},
 ): Promise<{
   files: RepoFile[];
   skipped: Record<string, number>;
@@ -212,9 +216,11 @@ export async function listRepoFiles(
       ? await linguistMarks(root, rels, attrRunnerOver(git))
       : { marks: new Map<string, 'generated' | 'vendored'>(), reincluded: new Set<string>() };
   /** Why the path rules skip a path (type rules, marks, documentation), or null. */
+  const mode = opts.mode ?? 'code';
+  const maxFileBytes = opts.maxFileBytes ?? WINDOW_READ_MAX;
   const policyReason = (p: string): string | null => {
     // Order: documentation first, then .gitattributes marks, then the path rules.
-    let policy = pathSkip(p, byManifest);
+    let policy = pathSkip(p, byManifest, mode);
     if (policy !== 'documentation') {
       // -linguist-vendored / -linguist-generated re-includes a file the path rules would skip.
       policy = marks.get(p) ?? (reincluded.has(p) ? null : policy);
@@ -267,7 +273,7 @@ export async function listRepoFiles(
         if (s.isDirectory()) skip('nested-repo'); // git lists a nested repository or submodule as a folder
         continue;
       }
-      if (s.size > WINDOW_READ_MAX) {
+      if (s.size > maxFileBytes) {
         skip('too-large');
         tooLarge.push(rel);
         continue;
@@ -278,6 +284,7 @@ export async function listRepoFiles(
         size: s.size,
         mtimeMs: s.mtimeMs,
         ...(reincluded.has(rel) || isReincluded(rel, reincludes) ? { reincluded: true } : {}),
+        ...(mode === 'corpus' ? { corpus: true, maxFileBytes } : {}),
       });
     } catch (err) {
       // git lists the file but nothing is there: told apart from a file that cannot be read. Why it is gone is not known.

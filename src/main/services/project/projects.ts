@@ -6,6 +6,8 @@ import { storedCoverageSummary } from '../../brain/index/coverage';
 import { Store } from '../../brain/index/store';
 import { projectId, rulesFor } from '../../brain/index/paths';
 import { projectEntry } from '../../../shared/settings-schema';
+import { projectTypeOf } from '../../../shared/project-profiles';
+import type { ProjectType } from '../../../shared/types';
 import { isIndexing } from './indexer';
 import { stopSemanticSync } from '../notes/semantic-sync';
 import { settings } from '../config/settings';
@@ -66,6 +68,7 @@ export function listProjects(): ProjectInfo[] {
     const summary = storedCoverageSummary(db);
     return {
       ...p,
+      type: projectTypeOf(p),
       indexed: summary !== null,
       hasIndexFile: existsSync(db),
       summary,
@@ -76,7 +79,7 @@ export function listProjects(): ProjectInfo[] {
   });
 }
 
-export function addProject(path: string): ProjectEntry {
+export function addProject(path: string, type: ProjectType = 'codebase'): ProjectEntry {
   // The raw string, before resolve turns a relative path or a `..` segment into some other folder.
   if (!rulesFor(process.platform).isAbsoluteProjectPath(path)) throw new UserFacingError('That folder cannot be used.');
   const full = resolve(path);
@@ -87,7 +90,9 @@ export function addProject(path: string): ProjectEntry {
   if (!existing && known.length + settings().foreignCount() >= MAX_PROJECTS) {
     throw new UserFacingError('Too many projects.');
   }
-  const entry = existing ?? { id, name: (basename(full) || full).slice(0, 200), path: full };
+  const entry = existing
+    ? { ...existing, type: projectTypeOf(existing) }
+    : { id, name: (basename(full) || full).slice(0, 200), path: full, type };
   if (!projectEntry.safeParse(entry).success) throw new UserFacingError('That folder cannot be used.');
   settings().set({ projects: [...known.filter((p) => p.id !== id), entry], activeProjectId: id });
   return entry;
@@ -141,6 +146,7 @@ export function removeProject(id: string): void {
 export async function pickProject(
   parent: BrowserWindow | null,
   pickFolder?: () => string | null,
+  type: ProjectType = 'codebase',
 ): Promise<ProjectInfo | null> {
   let chosen = pickFolder?.() ?? null;
   if (!chosen) {
@@ -149,6 +155,6 @@ export async function pickProject(
     if (result.canceled || !result.filePaths[0]) return null;
     chosen = result.filePaths[0];
   }
-  const entry = addProject(chosen);
+  const entry = addProject(chosen, type);
   return listProjects().find((p) => p.id === entry.id) ?? null;
 }

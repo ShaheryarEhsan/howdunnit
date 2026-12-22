@@ -20,6 +20,7 @@ const LANE: Record<DocKind, 'history' | 'project'> = {
   decision: 'history',
   code: 'project',
   doc: 'project',
+  'doc-chunk': 'project',
 };
 /** Decision records that lead the history lane of a "why" question. */
 const MAX_DECISIONS = 5;

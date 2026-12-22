@@ -53,6 +53,21 @@ describe('where the data goes', () => {
     expect(sheet.hasConsent).toBe(true);
     expect(sheet.fingerprint).toBe(expected);
   });
+
+  it.each(['win32', 'darwin', 'linux'] as const)(
+    'names this Mac on darwin and this PC on %s for a corpus project, and says coding history is not read',
+    (platform) => {
+      const word = platform === 'darwin' ? 'Mac' : 'PC';
+      const d = disclosure({ ...known, platform, projectType: 'research' });
+      const t = [...d.summary, ...d.lines].join('\n');
+      expect(t).toContain(`this ${word}`);
+      if (platform === 'darwin') expect(t).not.toContain('this PC');
+      else expect(t).not.toContain('this Mac');
+      expect(t).toMatch(/\.md|\.txt|\.csv|\.tex|\.bib/);
+      expect(t.toLowerCase()).toMatch(/not read|does not read|no git|without .*history/);
+      expect(t).not.toMatch(/Claude Code and Cursor history of this folder/);
+    },
+  );
   it.each(PROVIDERS)('names the provider $providerName as the destination of the code and the history', (info) => {
     const d = disclosure(info);
     expect(d.summary[1]).toContain(info.providerName);

@@ -10,6 +10,8 @@ export interface IndexJobInput {
   claudeDir?: string;
   /** Cursor user folder. Tests and the end-to-end build set it; the app leaves it unset. */
   cursorDir?: string;
+  /** The kind of folder. Absent means codebase. */
+  projectType?: 'codebase' | 'research' | 'presentation' | 'documents';
   /** How git is run; the real git when absent. Set by in-process callers only: a worker's data cannot carry a function. */
   git?: GitRunner;
 }

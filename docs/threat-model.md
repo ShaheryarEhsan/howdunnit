@@ -42,7 +42,7 @@ Enforced in `src/main/services/config/secrets.ts`, `src/main/services/config/pro
 
 Every handler goes through `handle()` or `handleSend()`: the sender must be the top frame of one of the app's pages, the channel's audience in `CHANNEL_AUDIENCE` must match the calling window among those existing at call time, and the arguments must parse against a zod schema with length caps. A channel with no audience does not compile. A refused send is dropped and counted.
 
-The table gives keys, providers, projects, notes, the audio check, the meeting's agreement and, in a Store build, the account to the main window alone; the meeting's capture and window channels to the bar alone; and settings, answers, references and meeting stop and status to either. From the bar, `settings:set` takes only three settings, and any other key refuses the whole patch. `project:remove` is refused while a meeting runs or a bar exists. No channel re-asks or changes an answer.
+The table gives keys, providers, projects, notes, the audio check, the meeting's agreement and, in a Store build, the account to the main window alone; the meeting's capture and window channels to the bar alone; and settings, answers, references and meeting stop and status to either. From the bar, `settings:set` takes only three settings, and any other key refuses the whole patch. `project:pick` takes an optional project type from the closed set `codebase`, `research`, `presentation`, `documents`, never a path. `project:remove` is refused while a meeting runs or a bar exists. No channel re-asks or changes an answer.
 
 Enforced in `src/main/ipc/handle.ts`, `src/shared/ipc-contract.ts` and `src/main/ipc/settings.ts`; an ESLint rule allows `ipcMain` only in `handle.ts`.
 
@@ -132,7 +132,7 @@ Enforced in `src/main/brain/index/git.ts` and `src/main/brain/index/repo.ts`.
 
 ### T14. The index reaches beyond the project
 
-Sessions are matched by project path, tool calls outside the project are reduced to a name and description, nested repositories are excluded, and symbolic links that leave the root are skipped. A worktree's Claude Code session folder is read only while git lists that worktree; once it is removed, what was indexed from it is frozen and nothing new is taken in, because its path may now belong to another repository. A Cursor chat is matched by the workspace folder Cursor recorded for it, which must lie inside the project; a multi-root or remote workspace is not matched.
+Sessions are matched by project path, tool calls outside the project are reduced to a name and description, nested repositories are excluded, and symbolic links that leave the root are skipped. A corpus index never follows a LaTeX `\input` or `\include`, so a document cannot pull in a file outside the project. A worktree's Claude Code session folder is read only while git lists that worktree; once it is removed, what was indexed from it is frozen and nothing new is taken in, because its path may now belong to another repository. A Cursor chat is matched by the workspace folder Cursor recorded for it, which must lie inside the project; a multi-root or remote workspace is not matched.
 
 Enforced in `src/main/brain/index/scope.ts`, `src/main/brain/index/sources/claude-code.ts`, `src/main/brain/index/sources/cursor.ts`, `src/main/brain/index/sources/exchanges.ts` (which reduces stored text to what lies inside the project), `src/main/brain/index/sync.ts` and the walk in `src/main/brain/index/repo.ts`; tested in `tests/main/brain/index/isolation.test.ts`.
 

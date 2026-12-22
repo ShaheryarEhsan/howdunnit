@@ -7,6 +7,7 @@ import {
   WAITING_ROWS,
   type StageEstimates,
 } from '../../../shared/estimate';
+import { profileOf, projectTypeOf } from '../../../shared/project-profiles';
 import type { BuildStageName, BuildStageRow, IndexProgress, NotesStatus, ProjectInfo } from '../../../shared/types';
 import { durationText, plural } from '../../common/format';
 
@@ -17,11 +18,10 @@ const PHASES: Record<IndexProgress['phase'], string> = {
   memory: 'Reading memory notes',
 };
 
-export function progressText(p: IndexProgress | null): string {
+export function progressText(p: IndexProgress | null, corpus = false): string {
   if (!p) return '';
-  return p.done !== undefined && p.total !== undefined
-    ? `${PHASES[p.phase]}: ${p.done} of ${p.total}`
-    : PHASES[p.phase];
+  const phase = corpus && p.phase === 'code' ? 'Reading documents' : PHASES[p.phase];
+  return p.done !== undefined && p.total !== undefined ? `${phase}: ${p.done} of ${p.total}` : phase;
 }
 
 export const PROGRESS_NOTE = 'You can start asking once this is written.';
@@ -138,14 +138,15 @@ export function progressView(
 ): ProgressView | null {
   // A build that runs wins over a reading flag from an older list: the status is read in a separate call.
   if (p.indexing && n?.running !== true) {
+    const corpus = profileOf(projectTypeOf(p)).ingestionMode === 'corpus';
     const build = index?.thenBuild === true;
     const rows: RowView[] = [
       {
         key: 'index',
         state: 'running',
-        label: 'Reading the code',
+        label: corpus ? 'Reading documents' : 'Reading the code',
         time: '',
-        detail: progressText(index) || 'Starting…',
+        detail: progressText(index, corpus) || 'Starting…',
         estimate: '',
       },
     ];
@@ -158,15 +159,17 @@ export function progressView(
   // Ready with no notes stored yet is still the preparing card; the rows after ready are the quiet line.
   if (n === null || !n.running || (n.progress?.ready === true && n.notes.length > 0)) return null;
   const rows: RowView[] = [];
-  if (p.summary)
+  if (p.summary) {
+    const corpus = profileOf(projectTypeOf(p)).ingestionMode === 'corpus';
     rows.push({
       key: 'index',
       state: 'done',
-      label: 'Reading the code',
+      label: corpus ? 'Reading documents' : 'Reading the code',
       time: '',
-      detail: plural(p.summary.codeFiles, 'file'),
+      detail: plural(corpus ? (p.summary.documentFiles ?? p.summary.codeFiles) : p.summary.codeFiles, 'file'),
       estimate: '',
     });
+  }
   // No report yet: the four build rows wait. A report with no rows (a catch-up that has not started a stage) lists none.
   const reported = n.progress?.rows ?? WAITING_ROWS;
   const build = reported.filter((r) => BEFORE_READY.includes(r.name));
