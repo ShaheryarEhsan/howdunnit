@@ -133,6 +133,11 @@ export const fakeProvider: LlmProvider = {
   verify: async () => ({ ok: true }),
 
   async *stream(req: LlmRequest): AsyncIterable<LlmEvent> {
+    if (req.documents?.some((d) => d.kind === 'document')) {
+      (globalThis as { __howdunnitAnswerSystem?: string }).__howdunnitAnswerSystem = req.system
+        .map((s) => s.text)
+        .join('\n');
+    }
     const content = req.messages.at(-1)?.content ?? '';
     const fenced = req.documents?.length ? (messagesWithEvidence(req).at(-1)?.content ?? '') : content;
     const ordered = replyOrderedOutsideEvidence(fenced);

@@ -4,6 +4,7 @@ import {
   remainingText,
   stageRemaining,
   totalRemaining,
+  CORPUS_WAITING_ROWS,
   WAITING_ROWS,
   type StageEstimates,
 } from '../../../shared/estimate';
@@ -53,12 +54,24 @@ const LABELS: Partial<Record<BuildStageName, string>> = {
   system: 'Writing the system page',
 };
 
+const CORPUS_LABELS: Partial<Record<BuildStageName, string>> = {
+  map: 'Mapping the documents',
+  pages: 'Writing each document page',
+  system: 'Writing the overview',
+};
+
 const BEFORE_READY: BuildStageName[] = ['map', 'decisions', 'pages', 'system'];
 
 /** What a stage counts, in the words of a row. */
 const UNIT: Partial<Record<BuildStageName, string>> = { decisions: 'piece', pages: 'page', history: 'piece' };
 
-function buildRowView(row: BuildStageRow, now: number, estimated: boolean, est: StageEstimates): RowView {
+function buildRowView(
+  row: BuildStageRow,
+  now: number,
+  estimated: boolean,
+  est: StageEstimates,
+  corpus = false,
+): RowView {
   const unit = UNIT[row.name];
   let detail = '';
   let time = '';
@@ -81,7 +94,7 @@ function buildRowView(row: BuildStageRow, now: number, estimated: boolean, est: 
   return {
     key: row.name,
     state: row.state,
-    label: LABELS[row.name] ?? '',
+    label: (corpus ? CORPUS_LABELS[row.name] : LABELS[row.name]) ?? LABELS[row.name] ?? '',
     time,
     detail,
     estimate: row.state === 'done' || !estimated ? '' : rowEstimate(row, now, est),
@@ -153,8 +166,9 @@ export function progressView(
     if (!build) return { rows, left: null, note: false };
     // The folder is still being read: whatever an earlier read said is out of date, so the typical figures apply.
     const typical = estimateStages({});
-    rows.push(...WAITING_ROWS.map((r) => buildRowView(r, now, true, typical)));
-    return { rows, left: leftFor(WAITING_ROWS, now, undefined), note: true };
+    const waiting = corpus ? CORPUS_WAITING_ROWS : WAITING_ROWS;
+    rows.push(...waiting.map((r) => buildRowView(r, now, true, typical, corpus)));
+    return { rows, left: leftFor(waiting, now, undefined), note: true };
   }
   // Ready with no notes stored yet is still the preparing card; the rows after ready are the quiet line.
   if (n === null || !n.running || (n.progress?.ready === true && n.notes.length > 0)) return null;
@@ -171,13 +185,14 @@ export function progressView(
     });
   }
   // No report yet: the four build rows wait. A report with no rows (a catch-up that has not started a stage) lists none.
-  const reported = n.progress?.rows ?? WAITING_ROWS;
-  const build = reported.filter((r) => BEFORE_READY.includes(r.name));
+  const corpusReady = profileOf(projectTypeOf(p)).ingestionMode === 'corpus';
+  const reported = n.progress?.rows ?? (corpusReady ? CORPUS_WAITING_ROWS : WAITING_ROWS);
+  const build = reported.filter((r) => BEFORE_READY.includes(r.name) && !(corpusReady && r.name === 'decisions'));
   // Times left are estimates only for a build that listed its stages up front; nothing about a catch-up has been measured.
   const estimated = n.progress?.estimated === true;
   const features = featuresOf(build);
   const est = estimateStages({ topics: features });
-  rows.push(...build.map((r) => buildRowView(r, now, estimated, est)));
+  rows.push(...build.map((r) => buildRowView(r, now, estimated, est, corpusReady)));
   return {
     rows,
     left: estimated ? leftFor(build, now, features) : null,

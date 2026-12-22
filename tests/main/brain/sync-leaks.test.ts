@@ -173,8 +173,8 @@ describe('no secret fragment reaches any table', () => {
     const { slackToken, npmToken } = SECRET_SHAPES;
     put(join(project, 'paper.pdf'), pdfWithText([`token ${slackToken}`]));
     put(join(project, 'deck.pptx'), pptxBuffer({ slides: ['Slide'], notes: [`note ${npmToken}`] }));
-    put(join(project, 'memo.docx'), docxBuffer({ heading: 'Keys', paragraphs: [`apiKey = "${generic}"`] }));
-    put(join(project, 'table.xlsx'), xlsxBuffer({ sheetName: 'Keys', rows: [['secret'], [slackToken]] }));
+    put(join(project, 'memo.docx'), docxBuffer({ heading: `Keys ${slackToken}`, paragraphs: ['Counted twice.'] }));
+    put(join(project, 'table.xlsx'), xlsxBuffer({ sheetName: `Keys ${npmToken}`, rows: [['item'], ['pear']] }));
     const db = join(base, 'i.db');
     await syncProject({ projectDir: project, dbPath: db, projectType: 'documents' });
     expectNoFragments(dumpAll(db));

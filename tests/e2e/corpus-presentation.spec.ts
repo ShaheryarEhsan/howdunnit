@@ -46,7 +46,14 @@ test.describe('presentation corpus flow', () => {
       const sources = main.getByTestId('source-file');
       await expect(sources.first()).toBeVisible();
       await expect(sources.first()).toContainText(/outline\.md|figures\.csv|deck\.pptx|handout\.pdf/);
-      await expect(sources.first()).toContainText(/sec:|sheet:|slide:|page:|§|Slide|p\./);
+      const cited = (await sources.allTextContents()).join('\n');
+      expect(cited).toMatch(/§|Slide |p\. |Sheet /);
+      expect(cited).not.toMatch(/\b(?:sec|sheet|slide|page):/);
+      const system = await app.evaluate(
+        () => (globalThis as { __howdunnitAnswerSystem?: string }).__howdunnitAnswerSystem ?? '',
+      );
+      expect(system.length).toBeGreaterThan(0);
+      expect(system).not.toContain('You are one of the people who built this software project');
     } finally {
       await app.close();
       removeTempDir(base);

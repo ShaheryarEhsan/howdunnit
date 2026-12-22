@@ -1,4 +1,4 @@
-import type { LlmRequest } from '../../../shared/types';
+import type { LlmRequest, ProjectType } from '../../../shared/types';
 import { parseCommitHead } from '../index/commit-branch';
 import type { Store } from '../index/store';
 import {
@@ -156,6 +156,8 @@ export interface PreparedAsk {
   topicIds: string[];
   /** Titles of the active topics (at most 3, in the order given), resolved here because the store closes after this call. */
   likelyAbout: string[];
+  /** The folder's project type, so the outgoing request uses the same brief as the prepared one. */
+  projectType: ProjectType;
 }
 
 /** Lookup (no model), packaging and prompt for one typed question. Shared by the app and the live smoke script. */
@@ -249,12 +251,14 @@ export function prepareAsk(
     if (title && cleanTitle(title) !== '' && !likelyAbout.includes(title)) likelyAbout.push(title);
     if (likelyAbout.length === 3) break;
   }
-  if (evidence.documents.length === 0) return { evidence, trace: full, request: null, likelyAbout, topicIds };
+  if (evidence.documents.length === 0)
+    return { evidence, trace: full, request: null, likelyAbout, topicIds, projectType };
   return {
     evidence,
     trace: full,
     likelyAbout,
     topicIds,
+    projectType,
     request: buildAnswerRequest({
       question: o.question,
       evidence,

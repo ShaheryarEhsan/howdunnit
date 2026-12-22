@@ -168,4 +168,19 @@ describe('corpus coverage and progress', () => {
     expect(labels).not.toMatch(/git history/i);
     expect(labels).not.toMatch(/Claude Code/);
   });
+
+  it('lists corpus build rows without a history stage or codebase page labels', () => {
+    const p = homeProject({ type: 'research', indexing: true, indexed: false, summary: null });
+    const view = progressView(
+      p,
+      notesStatus({ running: false, notes: [] }),
+      { projectId: 'p1', phase: 'code', thenBuild: true },
+      Date.now(),
+    );
+    const labels = view?.rows.map((r) => r.label) ?? [];
+    expect(labels.some((l) => /history/i.test(l))).toBe(false);
+    expect(labels.join('\n')).not.toMatch(/feature page/i);
+    expect(labels.join('\n')).not.toMatch(/system page/i);
+    expect(view?.rows.map((r) => r.key)).toEqual(['index', 'map', 'pages', 'system']);
+  });
 });

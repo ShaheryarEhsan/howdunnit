@@ -54,8 +54,9 @@ export function sourceLines(references: Reference[], canReveal: boolean): Source
     else if (r.kind === 'document') {
       const label = r.locatorLabel ? `${r.path} (${r.locatorLabel})` : r.path;
       const text = tidy(label);
-      if (text === '' || files.has(r.path)) continue;
-      files.set(r.path, { kind: 'file', key: `file:${r.path}`, text, path: canReveal ? r.path : null });
+      const key = `${r.path}\0${r.locatorLabel ?? ''}`;
+      if (text === '' || files.has(key)) continue;
+      files.set(key, { kind: 'file', key: `file:${key}`, text, path: canReveal ? r.path : null });
     } else if (r.kind === 'note' || r.kind === 'history') for (const f of r.files ?? []) add(f);
   }
   return [...files.values()];

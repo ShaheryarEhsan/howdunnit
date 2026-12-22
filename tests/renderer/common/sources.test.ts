@@ -95,6 +95,17 @@ describe('sourceLines', () => {
   it('gives nothing for no references', () => {
     expect(sourceLines([], true)).toEqual([]);
   });
+
+  it('keeps two citations from the same document when their locators differ', () => {
+    const lines = sourceLines(
+      [
+        { kind: 'document', blockId: 'S1', path: 'deck.pptx', locatorLabel: 'Slide 1' },
+        { kind: 'document', blockId: 'S2', path: 'deck.pptx', locatorLabel: 'Slide 1 (speaker notes)' },
+      ],
+      true,
+    );
+    expect(lines.map((l) => l.text)).toEqual(['deck.pptx (Slide 1)', 'deck.pptx (Slide 1 (speaker notes))']);
+  });
 });
 
 describe('sourceLines: hidden and invisible characters', () => {

@@ -50,13 +50,13 @@ export function parseDelimitedRecords(text: string, delimiter: string): string[]
       if (c === '\r' && src[i + 1] === '\n') i++;
       row.push(cur);
       cur = '';
-      if (row.some((cell) => cell !== '') || rows.length > 0) rows.push(row);
+      if (row.some((cell) => cell !== '')) rows.push(row);
       row = [];
     } else cur += c;
   }
   if (cur !== '' || row.length > 0) {
     row.push(cur);
-    rows.push(row);
+    if (row.some((cell) => cell !== '')) rows.push(row);
   }
   return rows;
 }

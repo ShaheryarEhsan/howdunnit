@@ -29,4 +29,12 @@ describe('csv extractor', () => {
     const text = 'a,b\n1,2\n3,4\n';
     expect(extractCsv(text, 'n.csv', ',')).toEqual(extractCsv(text, 'n.csv', ','));
   });
+
+  it('does not let a blank line shift later row locators', () => {
+    const chunks = extractCsv('name,n\napple,1\n\npear,2\n', 'stock.csv', ',');
+    expect(chunks[0]?.locator).toBe('sheet:stock.csv:1-2');
+    expect(chunks[0]?.text).toMatch(/row 1:.*apple/);
+    expect(chunks[0]?.text).toMatch(/row 2:.*pear/);
+    expect(chunks[0]?.text).not.toMatch(/row 3:/);
+  });
 });

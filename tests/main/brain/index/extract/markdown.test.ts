@@ -23,6 +23,15 @@ describe('markdown extractor', () => {
     expect(chunks[0]?.text).toContain('Still real.');
   });
 
+  it('closes a fence only on a matching fence with no info string', () => {
+    const chunks = extractMarkdown(
+      '# Real\n\n````\n```\n# still inside the fence\n````\n\n## After\n\nDone.\n',
+      'notes.md',
+    );
+    expect(chunks.map((c) => c.locator)).toEqual(['sec:Real', 'sec:After']);
+    expect(chunks[0]?.text).toContain('# still inside the fence');
+  });
+
   it('is deterministic across runs', () => {
     const text = '# One\n\nA\n\n# Two\n\nB\n';
     expect(extractMarkdown(text, 'a.md')).toEqual(extractMarkdown(text, 'a.md'));

@@ -37,4 +37,34 @@ describe('notes-writer reads of corpus files', () => {
       store.close();
     }
   });
+
+  it('returns extracted pptx text through read_range', async () => {
+    const { pptxBuffer } = await import('../../../helpers/ooxml-fixture');
+    const base = tempDir('corpus-pptx-');
+    const project = join(base, 'talk');
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, 'deck.pptx'), pptxBuffer({ slides: ['Keep the queue local'] }));
+    const db = join(base, 'i.db');
+    await syncProject({
+      git: fakeGit(),
+      projectDir: project,
+      dbPath: db,
+      claudeDir: join(base, 'claude'),
+      cursorDir: join(base, 'cursor'),
+      projectType: 'presentation',
+    });
+    const store = new Store(db);
+    try {
+      const indexed = store.fileTable.indexedFile('deck.pptx');
+      expect(indexed).toBeDefined();
+      expect(indexed!.lines.some((l) => l.includes('queue local'))).toBe(true);
+      const tools = understandTools(store);
+      const text = String(
+        await tools.tools.read_range.execute({ path: 'deck.pptx', start: 1, end: 20 }, { signal: undefined }),
+      );
+      expect(text).toMatch(/queue local/);
+    } finally {
+      store.close();
+    }
+  });
 });
