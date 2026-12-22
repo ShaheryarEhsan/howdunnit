@@ -46,4 +46,38 @@ describe('OOXML extractors', () => {
     expect(result.chunks?.[0]?.locator).toMatch(/^sheet:Counts:\d+-\d+$/);
     expect(result.chunks?.[0]?.text).toContain('pear');
   });
+
+  it('pairs xlsx sheet names through workbook relationships, not sheet file order', async () => {
+    const { xlsxReorderedSheets } = await import('../../../../helpers/ooxml-fixture');
+    const result = await extractXlsx(xlsxReorderedSheets());
+    expect(result.skip).toBeUndefined();
+    const revenue = result.chunks?.find((c) => c.locator.startsWith('sheet:Revenue:'));
+    const costs = result.chunks?.find((c) => c.locator.startsWith('sheet:Costs:'));
+    expect(revenue?.text).toContain('income');
+    expect(costs?.text).toContain('rent');
+    expect(revenue?.text).not.toContain('rent');
+    expect(costs?.text).not.toContain('income');
+  });
+
+  it('pairs pptx speaker notes through each slide relationship, not notes numbering', async () => {
+    const { pptxMismatchedNotes } = await import('../../../../helpers/ooxml-fixture');
+    const result = await extractPptx(pptxMismatchedNotes());
+    expect(result.skip).toBeUndefined();
+    expect(result.chunks?.some((c) => c.locator === 'slide:1:notes' && c.text.includes('notes for slide one'))).toBe(
+      true,
+    );
+    expect(result.chunks?.some((c) => c.locator === 'slide:2:notes' && c.text.includes('notes for slide two'))).toBe(
+      true,
+    );
+  });
+
+  it('keeps a tab and a line break between neighbouring docx words', async () => {
+    const { docxWithTabAndBreak } = await import('../../../../helpers/ooxml-fixture');
+    const result = await extractDocx(docxWithTabAndBreak());
+    const text = result.chunks?.map((c) => c.text).join('\n') ?? '';
+    expect(text).toMatch(/left[\t ]right/);
+    expect(text).toMatch(/above\nbelow/);
+    expect(text).not.toContain('leftright');
+    expect(text).not.toContain('abovebelow');
+  });
 });

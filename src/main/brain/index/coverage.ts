@@ -157,6 +157,8 @@ export function coverageSummary(c: Coverage): CoverageSummary {
     ...(c.projectType ? { projectType: c.projectType } : {}),
     ...(c.documentFiles !== undefined ? { documentFiles: c.documentFiles } : {}),
     ...(c.documentFormats ? { documentFormats: c.documentFormats } : {}),
+    ...(c.truncatedPages ? { truncatedPages: c.truncatedPages } : {}),
+    ...(c.pagesWithoutText ? { pagesWithoutText: c.pagesWithoutText } : {}),
     unreadableChats: c.unreadableChats ?? 0,
     ...(c.cursorNotice ? { notices: [cursorNoticeLine(c.cursorNotice, process.platform)] } : {}),
     problems,

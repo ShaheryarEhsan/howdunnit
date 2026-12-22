@@ -90,6 +90,10 @@ export interface Coverage {
   projectType?: 'codebase' | 'research' | 'presentation' | 'documents';
   documentFiles?: number;
   documentFormats?: string[];
+  /** PDF pages past the 300-page cap, summed over the corpus. Absent when none. */
+  truncatedPages?: number;
+  /** PDF pages with no text layer, summed over the corpus. Absent when none. */
+  pagesWithoutText?: number;
   /** Set when a history source could not be read this time; the index keeps what earlier runs found. */
   historyProblem?: string;
   /** Source id the problem belongs to (`cursor`, `claude-code`). The window sentence is chosen from this, not from the text. */

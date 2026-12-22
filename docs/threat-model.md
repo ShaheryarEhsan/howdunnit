@@ -322,10 +322,10 @@ Controls, all in the indexing worker:
 
 - A corpus file larger than 25 MiB (`MAX_CORPUS_FILE_BYTES`) is skipped as `too-large` and never opened for extraction.
 - An OOXML archive is read with `yauzl`. At most 500 entries are scanned. Only the XML parts the extractor needs are inflated; media, `vbaProject.bin`, embedded OLE objects and relationships with `TargetMode="External"` are ignored.
-- Zip-slip: an entry name that contains `..`, a leading `/` or `\`, a drive letter, or a NUL byte is rejected and the file is skipped as `unsafe-archive`. Nothing is written outside the index.
+- Zip-slip: an entry name whose path has a `..` segment, a leading `/` or `\`, a drive letter, or a NUL byte is rejected and the file is skipped as `unsafe-archive`. A file name that merely contains two dots, such as `foo/..bar.xml`, is not treated as zip-slip. Nothing is written outside the index.
 - Inflated size is counted from the bytes actually produced, never from the ZIP header `uncompressedSize`. Inflation of one XML entry stops at 5 MiB, of one archive at 20 MiB, and a compression ratio above 100:1 after the first 64 KiB aborts the file as `unsafe-archive`.
 - XML is parsed with streaming `saxes` (`xmlns: false`). Any `doctype` event aborts at once: no DTD, no XXE, no Billion Laughs. Element depth is capped at 64. Extracted text per file is capped at 512 KiB.
-- PDF extraction uses `unpdf` with JavaScript, external fonts, network and rendering disabled. At most 300 pages are read; further pages are left unread and named in coverage. Extraction of one PDF is aborted after 15 seconds. Image-only pages with no text layer are counted, not treated as a crash.
+- PDF extraction uses `unpdf` with JavaScript, external fonts, network and rendering disabled. At most 300 pages are read; further pages are left unread and named in coverage. Extraction of one PDF is aborted after 15 seconds: the timeout returns `timeout`, and the PDF.js document is destroyed so the load or page read does not keep running. Image-only pages with no text layer are counted and named in coverage, not treated as a crash.
 - Extractors do not throw out to the worker. A corrupt, encrypted, oversized, timed-out or unsafe file is recorded under a typed skip reason (`corrupt`, `encrypted`, `too-large`, `timeout`, `unsafe-archive`) in the coverage summary.
 - Every extracted string (body, heading, sheet name, speaker note) is redacted before it is stored (T9).
 - A Codebase project still skips PDF and Office files.

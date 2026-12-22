@@ -16,11 +16,13 @@ export { MAX_CORPUS_FILE_BYTES } from './result';
 
 const OFFICE = /\.(docx|pptx|xlsx|pdf)$/i;
 
-export const isOfficeOrPdf = (rel: string): boolean => OFFICE.test(rel.split('/').pop() ?? rel);
+const baseName = (rel: string): string => rel.replaceAll('\\', '/').split('/').pop() ?? rel;
+
+export const isOfficeOrPdf = (rel: string): boolean => OFFICE.test(baseName(rel));
 
 /** Extract a corpus file by extension. Unknown extensions yield nothing. */
 export function extractCorpusFile(rel: string, text: string): ExtractedChunk[] {
-  const base = rel.split('/').pop() ?? rel;
+  const base = baseName(rel);
   const lower = base.toLowerCase();
   let chunks: ExtractedChunk[] = [];
   if (lower.endsWith('.md') || lower.endsWith('.txt')) chunks = extractMarkdown(text, base);
@@ -33,7 +35,7 @@ export function extractCorpusFile(rel: string, text: string): ExtractedChunk[] {
 
 /** Extract a binary corpus file. Never throws: a failure is a typed skip. */
 export async function extractCorpusBuffer(rel: string, buf: Buffer): Promise<ExtractResult> {
-  const lower = (rel.split('/').pop() ?? rel).toLowerCase();
+  const lower = baseName(rel).toLowerCase();
   try {
     if (lower.endsWith('.docx')) return await extractDocx(buf);
     if (lower.endsWith('.pptx')) return await extractPptx(buf);

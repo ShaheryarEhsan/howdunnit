@@ -27,6 +27,14 @@ function blocksOf(xml: string): { blocks: Block[]; skip?: ExtractResult['skip'] 
       }
       if (local === 'pStyle') style = attrs['w:val'] ?? attrs.val ?? '';
       if (local === 't') inT = true;
+      if (local === 'tab') {
+        para += '\t';
+        if (inCell) cell += '\t';
+      }
+      if (local === 'br') {
+        para += '\n';
+        if (inCell) cell += '\n';
+      }
       if (local === 'tr') row = [];
       if (local === 'tc') {
         inCell = true;

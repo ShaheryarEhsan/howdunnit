@@ -27,6 +27,8 @@ export function summaryLines(s: CoverageSummary): string[] {
     ];
     lines.push(...skipExampleLines(s.skipped));
     if (s.tooLarge > 0) lines.push(`Not indexed (too large): ${plural(s.tooLarge, 'file')}`);
+    if ((s.truncatedPages ?? 0) > 0) lines.push(`PDF pages not read (over the 300-page cap): ${s.truncatedPages}`);
+    if ((s.pagesWithoutText ?? 0) > 0) lines.push(`PDF pages with no text layer: ${s.pagesWithoutText}`);
     lines.push(...(s.notices ?? []));
     lines.push(...s.problems);
     return lines;

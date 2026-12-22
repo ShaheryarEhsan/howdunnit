@@ -24,6 +24,15 @@ describe('PDF extractor', () => {
 
   it('skips an encrypted PDF without throwing', async () => {
     const result = await extractPdf(pdfEncrypted());
-    expect(result.skip === 'encrypted' || result.skip === 'corrupt').toBe(true);
+    expect(result.skip).toBe('encrypted');
+  });
+
+  it('reads at most 300 pages and reports the rest as truncated', async () => {
+    const pages = Array.from({ length: 301 }, (_, i) => `Page ${i + 1} claim`);
+    const result = await extractPdf(pdfWithText(pages));
+    expect(result.skip).toBeUndefined();
+    expect(result.chunks?.some((c) => c.locator === 'page:300')).toBe(true);
+    expect(result.chunks?.some((c) => c.locator === 'page:301')).toBe(false);
+    expect(result.truncatedPages).toBe(1);
   });
 });

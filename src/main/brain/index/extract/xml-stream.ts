@@ -14,6 +14,7 @@ export function parseXml(xml: string, handlers: XmlHandlers): { skip?: ExtractSk
   let skip: ExtractSkip | undefined;
   parser.on('doctype', () => {
     skip = 'unsafe-archive';
+    throw new Error('doctype');
   });
   parser.on('error', () => {
     skip ??= 'corrupt';

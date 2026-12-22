@@ -2,8 +2,15 @@
 export const MISSING_ON_DISK = 'missing-on-disk';
 
 /** How a skip reason reads in the coverage text. The internal key stays the same. */
-export const skipLabel = (reason: string): string =>
-  reason === 'documentation' ? 'documentation (not used)' : reason === MISSING_ON_DISK ? 'not on disk' : reason;
+export const skipLabel = (reason: string): string => {
+  if (reason === 'documentation') return 'documentation (not used)';
+  if (reason === MISSING_ON_DISK) return 'not on disk';
+  if (reason === 'corrupt') return 'could not be read';
+  if (reason === 'encrypted') return 'encrypted';
+  if (reason === 'timeout') return 'took too long to read';
+  if (reason === 'unsafe-archive') return 'unsafe archive';
+  return reason;
+};
 
 /** How to bring a skipped file back. Documentation and secrets cannot be re-included, and neither can a file that is not on disk. */
 export const REINCLUDE_HINT =

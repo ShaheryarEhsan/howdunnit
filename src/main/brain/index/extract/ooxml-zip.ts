@@ -23,14 +23,19 @@ const ALLOWED = [
   /^xl\/workbook\.xml$/i,
   /^xl\/sharedStrings\.xml$/i,
   /^xl\/worksheets\/sheet\d+\.xml$/i,
+  /^xl\/_rels\/workbook\.xml\.rels$/i,
+  /^ppt\/slides\/_rels\/slide\d+\.xml\.rels$/i,
 ];
 
 /** True when a ZIP entry name could escape the archive or name a device. */
 export function isUnsafeZipName(name: string): boolean {
-  if (name.includes('\0') || name.includes('..')) return true;
+  if (name.includes('\0')) return true;
   if (name.startsWith('/') || name.startsWith('\\')) return true;
   if (/^[a-zA-Z]:/.test(name)) return true;
-  return false;
+  return name
+    .replaceAll('\\', '/')
+    .split('/')
+    .some((part) => part === '..');
 }
 
 const allowedPart = (name: string): boolean => ALLOWED.some((re) => re.test(name.replaceAll('\\', '/')));

@@ -2,6 +2,7 @@ import { capExtracted, type ExtractedChunk } from './limits';
 import { openOoxml } from './ooxml-zip';
 import type { ExtractResult } from './result';
 import { localName, parseXml } from './xml-stream';
+import { parseRelationships, resolveTarget } from './ooxml-rels';
 
 const slideNum = (name: string, prefix: string): number => {
   const m = new RegExp(`${prefix}(\\d+)\\.xml$`, 'i').exec(name);
@@ -47,8 +48,15 @@ export async function extractPptx(buf: Buffer): Promise<ExtractResult> {
       const parsed = paragraphsOf(files.get(name) ?? '');
       if (parsed.skip) return { skip: parsed.skip };
       if (parsed.paras.length) chunks.push({ locator: `slide:${n}`, text: parsed.paras.join('\n') });
-      const notesName = `ppt/notesSlides/notesSlide${n}.xml`;
-      const notesXml = files.get(notesName) ?? files.get(`ppt/notesSlides/notesSlide${n}.xml`);
+      const relsXml = files.get(`ppt/slides/_rels/slide${n}.xml.rels`);
+      let notesName = `ppt/notesSlides/notesSlide${n}.xml`;
+      if (relsXml) {
+        const rels = parseRelationships(relsXml);
+        if (rels.skip) return { skip: rels.skip };
+        const notesRel = rels.rels.find((r) => !r.external && /notesSlide$/i.test(r.type));
+        if (notesRel) notesName = resolveTarget('ppt/slides', notesRel.target);
+      }
+      const notesXml = files.get(notesName);
       if (notesXml) {
         const notes = paragraphsOf(notesXml);
         if (notes.skip) return { skip: notes.skip };

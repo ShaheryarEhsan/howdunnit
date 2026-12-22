@@ -2,17 +2,22 @@ import { capExtracted, type ExtractedChunk } from './limits';
 import { openOoxml } from './ooxml-zip';
 import type { ExtractResult } from './result';
 import { localName, parseXml } from './xml-stream';
+import { parseRelationships, resolveTarget } from './ooxml-rels';
 
 const ROWS_PER_CHUNK = 40;
 
-function sheetNames(xml: string): { names: string[]; skip?: ExtractResult['skip'] } {
-  const names: string[] = [];
+function sheetNames(xml: string): { sheets: Array<{ name: string; rid: string }>; skip?: ExtractResult['skip'] } {
+  const sheets: Array<{ name: string; rid: string }> = [];
   const parsed = parseXml(xml, {
     open(name, attrs) {
-      if (localName(name) === 'sheet') names.push(attrs.name ?? `Sheet${names.length + 1}`);
+      if (localName(name) === 'sheet')
+        sheets.push({
+          name: attrs.name ?? `Sheet${sheets.length + 1}`,
+          rid: attrs['r:id'] ?? attrs.id ?? '',
+        });
     },
   });
-  return { names, skip: parsed.skip };
+  return { sheets, skip: parsed.skip };
 }
 
 function sharedStrings(xml: string): { strings: string[]; skip?: ExtractResult['skip'] } {
@@ -103,13 +108,20 @@ export async function extractXlsx(buf: Buffer): Promise<ExtractResult> {
     const strings = shared ? sharedStrings(shared) : { strings: [] as string[] };
     if (strings.skip) return { skip: strings.skip };
     const chunks: ExtractedChunk[] = [];
-    const sheets = [...files.keys()]
+    const relsXml = files.get('xl/_rels/workbook.xml.rels');
+    const rels = relsXml ? parseRelationships(relsXml) : { rels: [] };
+    if (rels.skip) return { skip: rels.skip };
+    const byId = new Map(rels.rels.filter((r) => !r.external).map((r) => [r.id, r.target]));
+    const ordered = [...files.keys()]
       .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(n))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    sheets.forEach((path, i) => {
+    names.sheets.forEach((sheet, i) => {
+      const target = sheet.rid ? byId.get(sheet.rid) : undefined;
+      const path = target ? resolveTarget('xl', target) : ordered[i];
+      if (!path) return;
       const parsed = sheetRows(files.get(path) ?? '', strings.strings);
       if (parsed.skip) throw Object.assign(new Error('skip'), { skip: parsed.skip });
-      chunks.push(...batch(names.names[i] ?? `Sheet${i + 1}`, parsed.rows));
+      chunks.push(...batch(sheet.name, parsed.rows));
     });
     return { chunks: capExtracted(chunks) };
   } catch (err) {

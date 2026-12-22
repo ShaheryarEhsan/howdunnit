@@ -26,7 +26,7 @@ describe('corpus indexing', () => {
     mkdirSync(project, { recursive: true });
     writeFileSync(join(project, 'notes.md'), '# Findings\n\nThe sample grew.\n');
     writeFileSync(join(project, 'plain.txt'), 'A plain note.\n');
-    writeFileSync(join(project, 'table.csv'), 'name,n\nrow,1\n');
+    writeFileSync(join(project, 'table.csv'), 'name,n\r\napple,1\r\n');
     writeFileSync(join(project, 'table.tsv'), 'name\tn\nrow\t1\n');
     writeFileSync(join(project, 'paper.tex'), '\\section{Method}\nWe measured.\n');
     writeFileSync(join(project, 'refs.bib'), '@article{doe2020,\n  title={A Study}\n}\n');
@@ -46,7 +46,7 @@ describe('corpus indexing', () => {
       expect(
         docs.some((d) => d.locator === 'sec:Findings' && d.source.replaceAll('\\', '/').endsWith('/notes.md')),
       ).toBe(true);
-      const csv = store.docs.search('row', 10, ['doc-chunk']);
+      const csv = store.docs.search('apple', 10, ['doc-chunk']);
       expect(csv.some((d) => d.locator.startsWith('sheet:table.csv:'))).toBe(true);
       const tex = store.docs.search('measured', 10, ['doc-chunk']);
       expect(tex.some((d) => d.locator === 'sec:Method')).toBe(true);

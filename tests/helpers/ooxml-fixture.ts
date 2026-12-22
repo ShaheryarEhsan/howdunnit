@@ -119,3 +119,66 @@ export function zipSlipDocx(): Buffer {
 export function zipBombDocx(inflatedBytes: number): Buffer {
   return zipBuffer([{ name: 'word/document.xml', data: Buffer.alloc(inflatedBytes, 0x61) }]);
 }
+
+const sheetXml = (rows: string[][]): string => {
+  const body = rows
+    .map(
+      (row, r) =>
+        `<row r="${r + 1}">${row
+          .map((cell, c) => `<c r="${String.fromCharCode(65 + c)}${r + 1}" t="inlineStr"><is><t>${cell}</t></is></c>`)
+          .join('')}</row>`,
+    )
+    .join('');
+  return `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${body}</sheetData></worksheet>`;
+};
+
+/** Revenue is sheet2.xml and Costs is sheet1.xml, so pairing by file order would swap the names. */
+export function xlsxReorderedSheets(): Buffer {
+  return zipBuffer([
+    { name: '[Content_Types].xml', data: '<Types></Types>' },
+    {
+      name: 'xl/workbook.xml',
+      data: `<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Revenue" sheetId="1" r:id="rId2"/><sheet name="Costs" sheetId="2" r:id="rId1"/></sheets></workbook>`,
+    },
+    {
+      name: 'xl/_rels/workbook.xml.rels',
+      data: `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>`,
+    },
+    { name: 'xl/worksheets/sheet1.xml', data: sheetXml([['item'], ['rent']]) },
+    { name: 'xl/worksheets/sheet2.xml', data: sheetXml([['item'], ['income']]) },
+  ]);
+}
+
+/** Slide 1 notes live in notesSlide2.xml and slide 2 notes in notesSlide1.xml. */
+export function pptxMismatchedNotes(): Buffer {
+  return zipBuffer([
+    { name: '[Content_Types].xml', data: '<Types></Types>' },
+    {
+      name: 'ppt/presentation.xml',
+      data: '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>',
+    },
+    { name: 'ppt/slides/slide1.xml', data: slideXml('First slide') },
+    { name: 'ppt/slides/slide2.xml', data: slideXml('Second slide') },
+    { name: 'ppt/notesSlides/notesSlide1.xml', data: notesXml('notes for slide two') },
+    { name: 'ppt/notesSlides/notesSlide2.xml', data: notesXml('notes for slide one') },
+    {
+      name: 'ppt/slides/_rels/slide1.xml.rels',
+      data: `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide2.xml"/></Relationships>`,
+    },
+    {
+      name: 'ppt/slides/_rels/slide2.xml.rels',
+      data: `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>`,
+    },
+  ]);
+}
+
+/** Two words separated by a tab, then a line break, then another word. */
+export function docxWithTabAndBreak(): Buffer {
+  return zipBuffer([
+    { name: '[Content_Types].xml', data: '<Types></Types>' },
+    {
+      name: 'word/document.xml',
+      data: `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>left</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>right</w:t></w:r><w:r><w:br/></w:r><w:r><w:t>above</w:t></w:r></w:p><w:p><w:r><w:t>below</w:t></w:r></w:p></w:body></w:document>`,
+    },
+  ]);
+}

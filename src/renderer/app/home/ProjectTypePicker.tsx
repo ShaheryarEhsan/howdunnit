@@ -20,6 +20,7 @@ export function ProjectTypePicker({
         return (
           <label key={type} className="project-type__option">
             <input
+              className="hd-focus"
               type="radio"
               name="project-type"
               value={type}

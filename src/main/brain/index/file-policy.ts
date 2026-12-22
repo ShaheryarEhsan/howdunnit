@@ -84,14 +84,15 @@ export function pathSkip(
   isOutputDir?: (dirRel: string) => boolean,
   mode: PathSkipMode = 'code',
 ): PolicySkip | null {
-  const base = rel.split('/').pop() ?? rel;
+  const normalized = rel.replaceAll('\\', '/');
+  const base = normalized.split('/').pop() ?? normalized;
   if (mode === 'corpus') {
     if (!CORPUS_EXT.test(base)) return 'documentation';
   } else {
     if (PROSE_EXT.test(base) || OFFICE_EXT.test(base)) return 'documentation';
     if (TXT_EXT.test(base) && !TXT_CONFIG.test(base)) return 'documentation';
   }
-  const dirs = rel.split('/').slice(0, -1);
+  const dirs = normalized.split('/').slice(0, -1);
   if (dirs.some((d) => DEPENDENCY_DIRS.has(d))) return 'dependency';
   // A folder named like build output is output only when the caller says it is (its manifests, the project's ignore rules); with no caller, by name.
   if (dirs.some((d, i) => BUILD_OUTPUT_DIRS.has(d) && (!isOutputDir || isOutputDir(dirs.slice(0, i + 1).join('/')))))

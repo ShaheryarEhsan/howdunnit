@@ -177,6 +177,18 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
             .filter(Boolean),
         ),
       ].sort();
+      let truncatedPages = 0;
+      let pagesWithoutText = 0;
+      for (const f of store.files.all('repo')) {
+        if (!f.present) continue;
+        try {
+          const info = JSON.parse(f.info) as { truncatedPages?: number; pagesWithoutText?: number };
+          truncatedPages += info.truncatedPages ?? 0;
+          pagesWithoutText += info.pagesWithoutText ?? 0;
+        } catch {
+          // A file record that is not JSON holds no page counts.
+        }
+      }
       const coverage = {
         ...buildCoverage(store, projectDir, [projectDir], repo, [], 0, Date.now() - started),
         commits: 0,
@@ -184,6 +196,8 @@ export async function syncIndex(o: SyncOptions): Promise<Coverage> {
         projectType,
         documentFiles: repo.files,
         documentFormats: formats,
+        ...(truncatedPages > 0 ? { truncatedPages } : {}),
+        ...(pagesWithoutText > 0 ? { pagesWithoutText } : {}),
       };
       store.meta.set('coverage', JSON.stringify(coverage));
       if (!repo.problem) store.meta.set('index-version', String(PARSER_VERSION));

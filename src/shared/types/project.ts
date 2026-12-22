@@ -58,6 +58,10 @@ export interface CoverageSummary {
   documentFiles?: number;
   /** Extensions of the indexed corpus documents, such as `.md`. Absent for a codebase. */
   documentFormats?: string[];
+  /** PDF pages past the 300-page cap. Absent when none. */
+  truncatedPages?: number;
+  /** PDF pages with no text layer. Absent when none. */
+  pagesWithoutText?: number;
   /** Chats whose text could not be read this time. Absent on a summary stored before this was counted. */
   unreadableChats?: number;
   /** Fixed sentences to show once, such as Cursor chats being read for the first time. Absent on an older summary. */

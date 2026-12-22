@@ -144,6 +144,17 @@ describe('corpus coverage and progress', () => {
     expect(text).not.toMatch(/Claude Code/);
   });
 
+  it('names truncated PDF pages and pages with no text layer', () => {
+    const lines = summaryLines({
+      ...corpusSummary,
+      truncatedPages: 2,
+      pagesWithoutText: 3,
+    });
+    const text = lines.join('\n');
+    expect(text).toMatch(/\b2\b/);
+    expect(text).toMatch(/\b3\b/);
+  });
+
   it('skips coding-history progress rows for a corpus project', () => {
     const p = homeProject({ type: 'research', indexing: true, indexed: false, summary: null });
     const view = progressView(
